@@ -11,6 +11,8 @@
 // each row shows how its need is covered (bar + "need · on PR …") and the requisitions it is already on;
 // urgency chips (late · today · this week · later) and a units check; a store sees only its own kind; with an
 // order picked one switch says whether quantities are that order's or every order's.
+// 28 Nov 2026 (sample plan phase 2): an order's planned samples are part of its need — "incl. X for samples" on the row and
+// the order's chip; the requisition raised records that part (bought into free stock, never reserved for the order).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { FileSpreadsheet, ShoppingCart, AlertTriangle, CheckCircle2, X, ChevronDown, ChevronRight, Ruler } from 'lucide-react';
@@ -44,7 +46,7 @@ const shape = (r, orderId, scope) => {
     const others = r.orders.length > 1;
     if (scope === 'all' || !others) return { ...r, others: others ? r.orders.length : 0, forAll: others };
     const cover = Object.fromEntries(COVER.map(k => [k, o[k] || 0]));
-    return { ...r, ...cover, to_raise: o.to_raise, purchase_qty: purchaseUnits(o.to_raise, r.factor), needed_by: o.needed_by,
+    return { ...r, ...cover, to_raise: o.to_raise, for_samples: o.for_samples || 0, samples_for: o.samples_for, purchase_qty: purchaseUnits(o.to_raise, r.factor), needed_by: o.needed_by,
         late: Boolean(o.needed_by && o.needed_by < todayIso()), others: r.orders.length, forAll: false };
 };
 
@@ -333,6 +335,7 @@ export default function BuyListPage() {
                                             <td className="px-3 py-3 text-right tabular-nums whitespace-nowrap">
                                                 <span className="font-black text-slate-900">{fmt(r.purchase_qty, 'pcs')}</span> <span className="text-slate-600">{r.purchase_uom}</span>
                                                 {r.purchase_uom !== r.uom && <span className="block text-xs text-slate-500">{fmt(r.to_raise, r.uom)} {r.uom}</span>}
+                                                {r.for_samples > 0.0005 && <span className="block text-[11px] font-bold text-violet-700" title={`For planned samples${r.samples_for ? `: ${r.samples_for}` : ''} — bought into free stock, issued to sampling`}>incl. {fmt(r.for_samples, r.uom)} {r.uom} for samples</span>}
                                                 {orderId && r.forAll && <span className="block text-[11px] font-bold text-amber-700">{r.others} orders</span>}
                                                 {orderId && !r.forAll && r.others > 1 && <span className="block text-[11px] text-slate-500">+ {r.others - 1} other order{r.others === 2 ? '' : 's'}</span>}
                                             </td>
@@ -348,6 +351,7 @@ export default function BuyListPage() {
                                                             <button key={o.order_id} type="button" onClick={() => setParam('order', String(o.order_id))} title={`${o.customer_name} — show only this order`}
                                                                 className="self-start text-xs bg-slate-100 hover:bg-indigo-100 hover:text-indigo-800 text-slate-700 rounded px-1.5 py-0.5 tabular-nums whitespace-nowrap">
                                                                 <b>{o.order_no}</b> {fmt(o.to_raise, r.uom)} {r.uom}
+                                                                {o.for_samples > 0.0005 && <span className="ml-1 font-bold text-violet-700" title={o.samples_for || ''}>· {fmt(o.for_samples, r.uom)} samples</span>}
                                                             </button>
                                                         ))}
                                                     </div>

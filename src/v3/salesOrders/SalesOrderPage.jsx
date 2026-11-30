@@ -3,7 +3,7 @@
 // merchandisers approve or reject. After approval accounts' changes (and a request
 // to cancel) go to the merchandiser as a change request; approved = a numbered revision.
 import { useCallback, useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { Plus, Pencil, Send, Undo2, CheckCircle2, XCircle, Ban, FileDown, FileSpreadsheet } from 'lucide-react';
 import Modal from '../../shared/Modal';
 import { salesOrdersApi } from '../api/salesOrdersApi';
@@ -20,6 +20,8 @@ import { exportPpmTemplate } from './ppmTemplatePdf';
 import { exportPpmTemplateXlsx } from './ppmTemplateXlsx';
 import { planningApi } from '../api/planningApi';
 import OrderBomExcelButton, { OrderBomPdfButton } from '../boms/OrderBomExcelButton';
+import OrderSamplePlan from '../samples/OrderSamplePlan';
+import { samplesApi } from '../api/samplesApi';
 
 const ORDER_TYPES = ['FOB', 'CMT', 'CM', 'DOMESTIC'];   // sales order type (13 Oct 2026)
 
@@ -37,7 +39,10 @@ export default function SalesOrderPage() {
     const [order, setOrder] = useState(null);
     const [perms, setPerms] = useState({ edit: false, approve: false, cancelApproved: false, documents: false });
     const [customers, setCustomers] = useState([]);
-    const [tab, setTab] = useState('lines');
+    const [params] = useSearchParams();
+    const [tab, setTab] = useState(params.get('tab') || 'lines');
+    const [sampleView, setSampleView] = useState(false);   // the Samples tab (sample plan, 27 Nov 2026)
+    const [sampleCount, setSampleCount] = useState(null);
     const [error, setError] = useState('');
     const [problems, setProblems] = useState([]);   // from a refused submit / approve
     const [header, setHeader] = useState(null);     // header edit form
@@ -53,6 +58,7 @@ export default function SalesOrderPage() {
     useEffect(() => {
         load();
         salesOrdersApi.permissions().then(res => setPerms(res.data)).catch(() => {});
+        samplesApi.permissions().then(res => setSampleView(Boolean(res.data.view))).catch(() => {});
     }, [load]);
 
     if (!order) return <div>{error ? <ErrorBox text={error} /> : <Loading />}</div>;
@@ -227,7 +233,7 @@ export default function SalesOrderPage() {
             </div>
 
             <div className="flex gap-1 border-b border-slate-200 mb-4">
-                {[{ key: 'lines', label: `Lines (${activeLines.length})` }, { key: 'documents', label: `Documents (${(order.documents || []).length})` }, { key: 'history', label: `History (${order.history.length})` }].map(t => (
+                {[{ key: 'lines', label: `Lines (${activeLines.length})` }, { key: 'documents', label: `Documents (${(order.documents || []).length})` }, ...(sampleView ? [{ key: 'samples', label: `Samples${sampleCount != null ? ` (${sampleCount})` : ''}` }] : []), { key: 'history', label: `History (${order.history.length})` }].map(t => (
                     <button key={t.key} type="button" onClick={() => setTab(t.key)}
                         className={`px-4 py-2 text-sm font-bold border-b-2 -mb-px ${tab === t.key ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
                         {t.label}
@@ -260,6 +266,8 @@ export default function SalesOrderPage() {
             {tab === 'documents' && (
                 <OrderDocumentsTab order={order} canUpload={perms.documents} onPpmTemplate={ppmTemplate} onChanged={setOrder} askReason={askReason} />
             )}
+
+            {tab === 'samples' && sampleView && <OrderSamplePlan orderId={order.id} orderStatus={order.status} onCount={setSampleCount} />}
 
             {tab === 'history' && (
                 <div className="bg-white border border-slate-200 rounded-xl p-4 divide-y divide-slate-100">

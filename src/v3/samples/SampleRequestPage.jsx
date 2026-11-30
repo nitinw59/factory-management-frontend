@@ -12,11 +12,12 @@ import { apiError } from '../api/mastersApi';
 import { useV3Live } from '../live';
 import { Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading } from '../components/ui';
 import { SAMPLE_STATUS } from './SamplesPage';
+import { PlanChip, Rounds, VERDICT, StockCheck } from './samplePlanShared';
 
 const qty = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 });
 const when = (d) => (d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const TRIM_TEXT = { OPEN: 'to hand over', PARTLY_ISSUED: 'handed over in part', ISSUED: 'handed over', CLOSED: 'closed', CANCELLED: 'cancelled' };
-const ACTION = { CREATED: 'Raised', SUBMITTED: 'Submitted', CANCELLED: 'Cancelled', CLOSED: 'Closed', TRIMS_ISSUED: 'Trims handed to sampling', FABRIC_ISSUED: 'Fabric handed to sampling', FABRIC_CHANGED: 'Fabric need changed', RETURNED: 'Came back' };
+const ACTION = { CREATED: 'Raised', SUBMITTED: 'Submitted', CANCELLED: 'Cancelled', CLOSED: 'Closed', TRIMS_ISSUED: 'Trims handed to sampling', FABRIC_ISSUED: 'Fabric handed to sampling', FABRIC_CHANGED: 'Fabric need changed', RETURNED: 'Came back', VERDICT: 'Buyer\'s verdict' };
 
 export default function SampleRequestPage() {
     const { id } = useParams();
@@ -32,7 +33,8 @@ function Editor({ request = null, onSaved }) {
     const [line, setLine] = useState(request ? { id: request.order_line_id, order_no: request.order_no, line_no: request.line_no, style_code: request.style_code, customer_name: request.customer_name, bom_id: request.bom_id } : null);
     const [grid, setGrid] = useState(request ? request.grid : null);
     const [cells, setCells] = useState(() => new Map((request?.cells || []).map(c => [`${c.colour_id}|${c.size_id}`, String(c.qty)])));
-    const [f, setF] = useState({ sample_type_id: request?.sample_type_id || '', round_no: String(request?.round_no || 1), needed_by: request?.needed_by || '', notes: request?.notes || '' });
+    const [f, setF] = useState({ sample_type_id: request?.sample_type_id || '', round_no: String(request?.round_no || 1), needed_by: request?.needed_by || '', notes: request?.notes || '', unplanned_reason: '' });
+    const planned = Boolean(request?.plan);   // a round of a planned sample: the plan fixes its type and round
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     useEffect(() => { samplesApi.types().then(r => setTypes(r.data)).catch(() => {}); }, []);
@@ -47,7 +49,7 @@ function Editor({ request = null, onSaved }) {
     const set = (c, s, v) => setCells(m => new Map(m).set(`${c}|${s}`, v));
     const total = [...cells.values()].reduce((a, v) => a + (Number(v) || 0), 0);
     const sizeSet = () => setCells(new Map(grid.colours.flatMap(c => grid.sizes.map(s => [`${c.id}|${s.id}`, '1']))));
-    const body = () => ({ ...(request ? {} : { order_line_id: line.id }), sample_type_id: f.sample_type_id, round_no: Number(f.round_no) || 1, needed_by: f.needed_by || null, notes: f.notes.trim() || null,
+    const body = () => ({ ...(request ? {} : { order_line_id: line.id, unplanned_reason: f.unplanned_reason.trim() || null }), sample_type_id: f.sample_type_id, round_no: Number(f.round_no) || 1, needed_by: f.needed_by || null, notes: f.notes.trim() || null,
         cells: [...cells.entries()].filter(([, v]) => Number(v) > 0).map(([k, v]) => { const [colour_id, size_id] = k.split('|'); return { colour_id, size_id, qty: Number(v) }; }) });
     const save = async (submit) => {
         setBusy(true); setError('');
@@ -57,7 +59,7 @@ function Editor({ request = null, onSaved }) {
             if (onSaved) onSaved(r.data); else navigate(`/v3/samples/${r.data.id}`, { replace: true });
         } catch (err) { setError(apiError(err, 'Failed to save.')); } finally { setBusy(false); }
     };
-    const ready = line && grid && f.sample_type_id && total > 0;
+    const ready = line && grid && f.sample_type_id && total > 0 && (request || f.unplanned_reason.trim());
     return (
         <div>
             {!request && <Link to="/v3/samples" className="inline-flex items-center gap-1 text-sm font-semibold text-slate-500 hover:text-indigo-600 mb-3"><ArrowLeft size={15} /> Samples</Link>}
@@ -88,14 +90,21 @@ function Editor({ request = null, onSaved }) {
                 )}
                 <div className="grid sm:grid-cols-4 gap-3">
                     <Field label="Sample type *">
-                        <select className={inputCls} value={f.sample_type_id} onChange={e => setF({ ...f, sample_type_id: e.target.value })}>
+                        <select className={inputCls} value={f.sample_type_id} disabled={planned} onChange={e => setF({ ...f, sample_type_id: e.target.value })}>
                             <option value="">— pick —</option>{types.map(t => <option key={t.id} value={t.id}>{t.name}{t.issues_material ? '' : ' (from bulk)'}</option>)}
                         </select>
                     </Field>
-                    <Field label="Round"><input className={inputCls} type="number" min="1" max="99" value={f.round_no} onChange={e => setF({ ...f, round_no: e.target.value })} /></Field>
+                    <Field label="Round"><input className={inputCls} type="number" min="1" max="99" value={f.round_no} disabled={planned} onChange={e => setF({ ...f, round_no: e.target.value })} /></Field>
                     <Field label="Needed by"><input className={inputCls} type="date" value={f.needed_by} onChange={e => setF({ ...f, needed_by: e.target.value })} /></Field>
                     <Field label="Note"><input className={inputCls} value={f.notes} onChange={e => setF({ ...f, notes: e.target.value })} placeholder="e.g. buyer's size set, with wash" /></Field>
                 </div>
+                {planned && <p className="text-sm text-indigo-900 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2">Round {request.round_no} of the planned <b>{request.plan.type_name}</b>{request.plan.gates_cutting ? ' — the buyer must approve it before the line is cut' : ''}. Type and round come from the order's sample plan.</p>}
+                {!request && (
+                    <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2">
+                        <Field label="Not on the order's sample plan — why is this sample needed? *"><input className={inputCls} value={f.unplanned_reason} onChange={e => setF({ ...f, unplanned_reason: e.target.value })} placeholder="e.g. buyer asked for an extra photo sample" /></Field>
+                        <p className="text-xs text-amber-900 mt-1">An unplanned sample comes from free stock and doesn't count for the buyer's approval before cutting. Planned samples (PP, size set …) are raised from the order's <b>Samples</b> tab{line ? <> — <Link to={`/v3/sales-orders/${line.order_id || ''}?tab=samples`} className="font-bold underline">open it</Link></> : ''}.</p>
+                    </div>
+                )}
                 {type && !type.issues_material && <p className="text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">{type.name} samples are pulled from bulk garments — nothing is issued; the request is recorded and closed on submit.</p>}
                 {line && (!grid ? <Loading /> : (
                     <div>
@@ -119,6 +128,8 @@ function Editor({ request = null, onSaved }) {
                         </div>
                     </div>
                 ))}
+                {/* (28 Nov 2026) the saved draft's garments × the Order BOM against free stock now — save the draft to refresh it */}
+                {request?.stock_check?.length > 0 && <StockCheck rows={request.stock_check} draft />}
                 <ErrorBox text={error} />
                 <div className="flex flex-wrap justify-end gap-2">
                     <SecondaryButton disabled={busy || !ready} onClick={() => save(false)}><Save size={14} /> Save draft</SecondaryButton>
@@ -141,9 +152,10 @@ function RequestView({ id }) {
     const [issue, setIssue] = useState(null);       // fabric issue: { fabrics, picks: Map(roll → qty), name, note, own_reason }
     const [ret, setRet] = useState(null);           // returns: { lines: Map(line → qty), reason }
     const [fline, setFline] = useState(null);       // fabric need change: { line, qty, reason }
+    const [verdict, setVerdict] = useState(null);   // the buyer's verdict: { verdict, comment }
     const load = useCallback(() => samplesApi.get(id).then(x => setR(x.data)).catch(err => setError(apiError(err, 'Failed to load the sample request.'))), [id]);
     useEffect(() => { load(); samplesApi.permissions().then(x => setPerm(x.data)).catch(() => {}); }, [load]);
-    useV3Live(() => { if (!issue && !ret && !fline && !ask) load(); });
+    useV3Live(() => { if (!issue && !ret && !fline && !ask && !verdict) load(); });
     const run = async (fn, close) => {
         setBusy(true); setFormError(''); setError('');
         try { setR((await fn()).data); if (close) close(); } catch (err) { (close ? setFormError : setError)(apiError(err, 'Failed.')); } finally { setBusy(false); }
@@ -192,6 +204,24 @@ function RequestView({ id }) {
             <p className="text-sm text-slate-600 mb-1"><Link to={`/v3/orders/${r.order_id}`} className="font-semibold text-indigo-700 hover:underline">{r.order_no}</Link> · line {r.line_no}{r.style_code ? ` · ${r.style_code} ${r.style_name || ''}` : ''} · {r.customer_name}{r.buyer_po_no ? ` · PO ${r.buyer_po_no}` : ''}</p>
             <p className="text-xs text-slate-500 mb-3">{r.needed_by ? <>Needed by <b className="text-slate-700">{new Date(`${r.needed_by}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</b> · </> : ''}raised by {r.created_by_name || '—'} {when(r.created_at)}{r.submitted_at ? ` · submitted by ${r.submitted_by_name || '—'} ${when(r.submitted_at)}` : ''}{r.notes ? ` · ${r.notes}` : ''}</p>
             {['CLOSED', 'CANCELLED'].includes(r.status) && <p className="mb-3 text-sm text-slate-600"><b>{st.label}</b>{r.closed_by_name ? ` by ${r.closed_by_name}` : ''}: {r.close_reason}</p>}
+            {r.plan ? (
+                <div className={`mb-3 rounded-xl border px-4 py-3 ${r.plan.verdict ? (r.plan.verdict.verdict === 'REJECTED' ? 'border-rose-300 bg-rose-50' : 'border-emerald-300 bg-emerald-50') : 'border-indigo-200 bg-indigo-50'}`}>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Planned sample</span>
+                        <b className="text-slate-800">{r.plan.type_name} · round {r.round_no}</b>
+                        {r.plan.gates_cutting && <span className="text-xs font-bold text-rose-700">must be approved before cutting</span>}
+                        <PlanChip state={r.plan.state} /><span className="text-xs text-slate-600">{r.plan.state_text}</span>
+                        {perm.request && r.plan.latest && !r.plan.verdict && ['SUBMITTED', 'CLOSED'].includes(r.status) && r.plan.state !== 'DROPPED' && (
+                            <span className="ml-auto"><PrimaryButton onClick={() => { setFormError(''); setVerdict({ verdict: '', comment: '' }); }}><CheckCircle2 size={14} /> Record buyer's verdict</PrimaryButton></span>
+                        )}
+                    </div>
+                    {r.plan.verdict && <p className="text-sm mt-1.5"><b className={VERDICT[r.plan.verdict.verdict]?.cls}>Buyer: {VERDICT[r.plan.verdict.verdict]?.label}</b>{r.plan.verdict.comment ? ` — “${r.plan.verdict.comment}”` : ''}<span className="text-xs text-slate-500"> · recorded by {r.plan.verdict.decided_by_name || '—'} {when(r.plan.verdict.decided_at)}</span></p>}
+                    {!r.plan.verdict && r.status === 'DRAFT' && <p className="text-xs text-slate-600 mt-1">Submit the request to get its trims and fabric; record the buyer's verdict once the sample has been sent.</p>}
+                    {r.plan.rounds.length > 1 && <div className="mt-2"><Rounds rounds={r.plan.rounds} /></div>}
+                </div>
+            ) : r.unplanned_reason ? (
+                <p className="mb-3 text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2"><b>Not on the sample plan</b> — {r.unplanned_reason}. From free stock; doesn't count for the buyer's approval before cutting.</p>
+            ) : null}
             <div className="flex flex-wrap gap-2 mb-3">
                 {open && perm.fabric && toIssue.length > 0 && <PrimaryButton onClick={openIssue}><Scissors size={14} /> Issue fabric…</PrimaryButton>}
                 {r.trim_order && <Link to={`/v3/trim-orders/${r.trim_order.id}`}><SecondaryButton><PackageOpen size={14} /> Trims — {r.trim_order.trim_order_no}</SecondaryButton></Link>}
@@ -220,6 +250,8 @@ function RequestView({ id }) {
                     )}
                 </div>
             </div>
+
+            {r.stock_check?.length > 0 && <div className="mb-4"><StockCheck rows={r.stock_check} draft={r.status === 'DRAFT'} /></div>}
 
             {r.fabrics.length > 0 && (
                 <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto mb-4">
@@ -331,6 +363,25 @@ function RequestView({ id }) {
                         <ErrorBox text={formError} />
                         <div className="flex justify-end gap-2"><SecondaryButton onClick={() => setFline(null)}>Back</SecondaryButton>
                             <PrimaryButton busy={busy} disabled={busy || fline.qty === '' || !fline.reason.trim()} onClick={() => run(() => samplesApi.fabricLine(id, fline.line.id, { qty: Number(fline.qty), reason: fline.reason.trim() }), () => setFline(null))}>Save</PrimaryButton></div>
+                    </div>
+                </Modal>
+            )}
+            {verdict && (
+                <Modal title={`Buyer's verdict — ${r.plan.type_name}, round ${r.round_no}`} onClose={() => setVerdict(null)}>
+                    <div className="space-y-3 w-[min(520px,90vw)]">
+                        <div className="grid grid-cols-3 gap-2">
+                            {[['APPROVED', 'Approved', 'border-emerald-400 bg-emerald-50 text-emerald-800'], ['APPROVED_COMMENTS', 'Approved with comments', 'border-emerald-400 bg-emerald-50 text-emerald-800'], ['REJECTED', 'Rejected', 'border-rose-400 bg-rose-50 text-rose-800']].map(([k, label, on]) => (
+                                <button key={k} type="button" onClick={() => setVerdict({ ...verdict, verdict: k })} className={`rounded-lg border-2 px-2 py-3 text-sm font-bold ${verdict.verdict === k ? on : 'border-slate-200 text-slate-600 hover:border-slate-300'}`}>{label}</button>
+                            ))}
+                        </div>
+                        <Field label={`${verdict.verdict === 'REJECTED' ? 'What the buyer rejected' : 'Buyer\'s comments'}${verdict.verdict && verdict.verdict !== 'APPROVED' ? ' *' : ''}`}>
+                            <textarea className={`${inputCls} min-h-[80px]`} value={verdict.comment} onChange={e => setVerdict({ ...verdict, comment: e.target.value })} placeholder={verdict.verdict === 'REJECTED' ? 'e.g. collar too wide, re-make with 2 mm less' : 'e.g. reduce label by 2 mm in bulk'} />
+                        </Field>
+                        <p className="text-xs text-slate-500">{verdict.verdict === 'REJECTED' ? `Round ${r.round_no + 1} is then raised from the order's Samples tab${r.plan.gates_cutting ? '; cutting stays held' : ''}.` : verdict.verdict ? `${r.plan.gates_cutting ? 'The line is then free to cut (as far as this sample goes). ' : ''}Comments go to bulk with the order.` : 'Recorded once — it can\'t be changed afterwards.'}</p>
+                        <ErrorBox text={formError} />
+                        <div className="flex justify-end gap-2"><SecondaryButton onClick={() => setVerdict(null)}>Back</SecondaryButton>
+                            <PrimaryButton busy={busy} disabled={busy || !verdict.verdict || (verdict.verdict !== 'APPROVED' && !verdict.comment.trim())}
+                                onClick={() => run(async () => { await samplesApi.verdict(id, { verdict: verdict.verdict, comment: verdict.comment.trim() || null }); return samplesApi.get(id); }, () => setVerdict(null))}>Record verdict</PrimaryButton></div>
                     </div>
                 </Modal>
             )}

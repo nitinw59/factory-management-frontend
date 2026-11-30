@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { hrApi } from '../../api/hrApi';
+import MovedTo3Banner from './MovedTo3Banner';   // 30 Nov 2026: HR moved to 3.0
 
 // --- TIMEZONE UTILITIES (Enterprise Rigid) ---
 
@@ -327,6 +328,7 @@ export default function DailyAttendancePage() {
 
     return (
         <div className="p-6 sm:p-8 max-w-7xl mx-auto min-h-screen bg-slate-50 font-inter">
+            <MovedTo3Banner to="/v3/hr/attendance" what="Daily attendance" />
             
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
                 <div>
@@ -435,7 +437,7 @@ export default function DailyAttendancePage() {
                                         </td>
                                         <td className="p-4 text-right">
                                             {row.status === 'MISSED_OUT_PUNCH' ? (
-                                                <button onClick={() => setResolvingAnomaly(row)} className="text-blue-600 hover:text-blue-800 bg-blue-50 px-3 py-1.5 rounded-lg font-bold text-xs transition-colors border border-blue-200 hover:bg-blue-100">
+                                                <button onClick={() => window.location.assign('/v3/hr/absentees?tab=missed')} title="Put right in 3.0 → People → Absentees" className="text-blue-600 hover:text-blue-800 bg-blue-50 px-3 py-1.5 rounded-lg font-bold text-xs transition-colors border border-blue-200 hover:bg-blue-100">
                                                     Resolve
                                                 </button>
                                             ) : <span className="text-slate-300 text-xs font-bold">-</span>}

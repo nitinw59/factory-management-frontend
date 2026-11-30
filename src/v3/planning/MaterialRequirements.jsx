@@ -84,6 +84,21 @@ function PoChip({ p, it }) {
     );
 }
 
+// (28 Nov 2026, sample plan phase 2) The order's planned samples need this item too: their own figure, never in the bulk bar
+// (bought on the buy list, issued from free stock, never allocated). Raise covers both — the requisition records the part.
+const withSamples = (it) => (it.samples?.to_raise > 0 ? { ...it, to_raise: (it.to_raise || 0) + it.samples.to_raise } : it);
+function SamplesLine({ s, u }) {
+    if (!s) return null;
+    const open = Math.max(0, s.required - s.issued);
+    const parts = [s.issued > 0 && `${fmtS(s.issued)} issued`, s.from_stock > 0 && `${fmtS(s.from_stock)} free stock`, s.on_po > 0 && `${fmtS(s.on_po)} on PO`, s.on_pr > 0 && `${fmtS(s.on_pr)} on requisition`].filter(Boolean);
+    return (
+        <p className="mt-1 text-[11px] text-violet-800" title={`Planned samples: ${s.for}\nNeeded ${fmt(s.required, u)} ${u}${s.needed_by ? ` by ${dmy(s.needed_by)}` : ''} — issued from free stock, not reserved from bulk`}>
+            <b>Samples</b> {fmtS(s.required)} {u}{parts.length ? ` · ${parts.join(' · ')}` : ''}
+            {s.to_raise > 0 ? <b className="text-rose-700"> · {fmtS(s.to_raise)} to raise</b> : open > 0 ? '' : ' · done'}
+        </p>
+    );
+}
+
 function StatusBar({ it }) {
     const req = Math.max(it.required_display || 0, 0.0001);
     const issued = Math.min(it.issued || 0, req);
@@ -105,6 +120,7 @@ function StatusBar({ it }) {
                 {seg(issued, 'bg-indigo-500')}{seg(alloc, 'bg-emerald-500')}{seg(po, 'bg-sky-600')}{seg(pr, 'bg-sky-300')}{seg(free, 'bg-blue-900')}{seg(raise, 'bg-rose-400')}
             </div>
             <p className={`mt-1 text-xs font-bold ${s.cls}`}>{s.text}</p>
+            <SamplesLine s={it.samples} u={u} />
             {it.incoming_pos?.length > 0 && (
                 <div className="mt-1 flex flex-wrap items-center gap-1">
                     {it.incoming_pos.slice(0, 2).map(p => <PoChip key={p.po_id} p={p} it={it} />)}
@@ -122,7 +138,7 @@ function Actions({ it, canRaise, canAlloc, onAllocate, onRelease, onRolls, onRai
     return (
         <span className="whitespace-nowrap">
             {/* Raise opens the dialog here (25 Oct 2026; was a link to the buy list) */}
-            {canRaise && it.to_raise > 0 && <button type="button" className="text-xs font-bold text-amber-700 hover:underline mr-3" onClick={() => onRaise([it])}>Raise</button>}
+            {canRaise && withSamples(it).to_raise > 0 && <button type="button" className="text-xs font-bold text-amber-700 hover:underline mr-3" onClick={() => onRaise([withSamples(it)])}>Raise</button>}
             {waiting && <span className="text-xs font-bold text-violet-800 mr-3">Waiting for DTM approval</span>}
             {!waiting && canLink && it.kind === 'TRIM' && it.info?.dtm && it.shortfall > 0 && onLink && <button type="button" className="text-xs font-bold text-violet-700 hover:underline mr-3" onClick={() => onLink(it)}>In-house</button>}
             {fabric && canAlloc && it.shortfall > 0 && <button type="button" className="text-xs font-bold text-indigo-700 hover:underline mr-3" onClick={() => onRolls(it)}>Assign rolls</button>}
@@ -318,7 +334,7 @@ export default function MaterialRequirements({ data, kind, approved, showActions
     const bucket = Object.fromEntries(BUCKETS.map(k => [k, 0]));
     items.forEach(i => { bucket[mainOf(i)] += 1; });
     const freeToTake = items.filter(i => i.shortfall > 0 && i.free > 0);
-    const toRaise = items.filter(i => i.to_raise > 0);
+    const toRaise = items.map(withSamples).filter(i => i.to_raise > 0);   // with what planned samples still need
     const late = items.filter(isLateMain);
     // 25 Oct 2026 (owner: the metre / piece totals and "N items on a PO due after needed-by" were "irrelevant data"):
     // the totals added unlike items together (thread metres + fabric metres), so they're gone; what's left is what to

@@ -9,6 +9,7 @@
 //           gives, the metres used and the end bit left. "Create batch" turns a lay into a cut batch.
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { SampleGateBanner } from '../samples/samplePlanShared';
 import { ArrowLeft, Plus, Save, Scissors, Trash2, Pencil, X, AlertTriangle, Layers, ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
 import { cuttingApi } from '../api/cuttingApi';
 import { apiError } from '../api/mastersApi';
@@ -65,6 +66,7 @@ export default function CutPlanPage() {
                     {can && <Link to={`/v3/cutting/lines/${lineId}/new`} className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold border border-slate-300 rounded-lg hover:border-indigo-400">Batch without plan</Link>}
                 </div>} />
             <div className={`mb-3 text-sm rounded-lg px-3 py-2 border ${d.cutting_gate.allowed ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900'}`}><b>Cutting gate:</b> {d.cutting_gate.allowed ? (d.cutting_gate.ready ? 'open — all materials covered.' : `open by override — ${d.cutting_gate.reason}`) : `closed — ${d.cutting_gate.reason}`}</div>
+            <SampleGateBanner gate={d.sample_gate} orderId={d.line.order_id} />
             {d.notes.map(n => <p key={n} className="mb-3 text-sm rounded-lg bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2">{n}</p>)}
             <ErrorBox text={error} />
             {msg && <p className="mb-3 text-sm rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 px-3 py-2">{msg}</p>}
@@ -206,7 +208,7 @@ function LayCard({ lay, d, can, busy, warnings, sizeName, colourName, onSave, on
                                 <SecondaryButton disabled={busy} onClick={() => setEdit(true)}><Pencil size={14} /> Edit</SecondaryButton>
                                 <SecondaryButton disabled={busy} onClick={onRemove}><Trash2 size={14} /> Remove</SecondaryButton>
                                 <select className="px-2 py-2 text-sm border border-slate-300 rounded-lg" value={mode} onChange={e => setMode(e.target.value)} aria-label="Piece numbering"><option value="MODE_1">Numbering per roll</option><option value="MODE_2">Numbering continuous</option></select>
-                                <PrimaryButton disabled={busy || !d.cutting_gate.allowed || !lay.rolls.length || !lay.marker_length_in || !lay.ratio_sum || waits.length > 0} onClick={() => onBatch(mode)} title={waits.length ? `It lays a roll end — cut lay ${waits.join(', ')} first` : undefined}><Scissors size={14} /> Create batch</PrimaryButton>
+                                <PrimaryButton disabled={busy || !d.cutting_gate.allowed || d.sample_gate?.allowed === false || !lay.rolls.length || !lay.marker_length_in || !lay.ratio_sum || waits.length > 0} onClick={() => onBatch(mode)} title={waits.length ? `It lays a roll end — cut lay ${waits.join(', ')} first` : undefined}><Scissors size={14} /> Create batch</PrimaryButton>
                             </>}
                     </span>
                 </div>

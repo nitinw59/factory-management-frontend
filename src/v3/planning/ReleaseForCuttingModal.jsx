@@ -58,9 +58,16 @@ export default function ReleaseForCuttingModal({ order, readiness, onClose, onDo
     return (
         <Modal title={`Release ${order.order_no} for cutting`} onClose={onClose}>
             <div className="space-y-4 w-[min(640px,92vw)]">
-                <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                {readiness.items_total - readiness.items_allocated > 0 && <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                     {readiness.items_total - readiness.items_allocated} of {readiness.items_total} items are not allocated from stock. Releasing lets cutting start anyway; it needs a signed PPM for every order line and a signed undertaking, and is logged with your name and reason.
-                </p>
+                </p>}
+                {chk?.sample_blockers?.length > 0 && (
+                    <div className="rounded-lg border-2 border-rose-300 bg-rose-50 px-3 py-2">
+                        <p className="text-sm font-black text-rose-800 flex items-center gap-1.5"><AlertTriangle size={15} />{chk.sample_blockers.length} sample{chk.sample_blockers.length === 1 ? '' : 's'} not yet approved by the buyer</p>
+                        <ul className="mt-1 text-xs text-rose-900 space-y-0.5">{chk.sample_blockers.map(b => <li key={b.plan_line_id}><b>L{b.line_no}{b.style_code ? ` ${b.style_code}` : ''}</b> · {b.text}</li>)}</ul>
+                        <p className="text-xs text-rose-700 mt-1">Releasing lets these lines be cut before approval — only the factory admin can, and the waiting samples are logged with the release. If the buyer then rejects, bulk already cut may need re-work.</p>
+                    </div>
+                )}
                 {!chk ? (!error && <Loading />) : (<>
                     {chk.unplanned.length > 0 && (
                         <div className="rounded-lg border-2 border-rose-300 bg-rose-50 px-3 py-2">

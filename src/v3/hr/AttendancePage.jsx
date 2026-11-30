@@ -1,0 +1,90 @@
+// Attendance (30 Nov 2026, migration 101; moved from 2.0's daily attendance dashboard): every active person's day — shift,
+// punches, hours, overtime (from their shift end), late (after the grace), status, and the estimated cost (HR, admin,
+// production manager, accountant). Department summary on top (click to filter). A missing punch is put right on Absentees →
+// Missed punches (HR approves; it then goes into this record). A line supervisor sees their own lines.
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import * as XLSX from 'xlsx';
+import { Download } from 'lucide-react';
+import { hrDataApi } from '../api/hrApi';
+import { apiError } from '../api/mastersApi';
+import { PageHeader, ErrorBox, Loading } from '../components/ui';
+import { PersonPanel } from './hrShared';
+
+const ST = { PRESENT: ['Present', 'bg-emerald-100 text-emerald-800'], AT_WORK: ['At work', 'bg-emerald-50 text-emerald-700'], HALF_DAY: ['Half day', 'bg-amber-100 text-amber-800'], MISSED_OUT_PUNCH: ['No punch-out', 'bg-orange-100 text-orange-800'],
+    ABSENT: ['Absent', 'bg-rose-100 text-rose-800'], WEEK_OFF: ['Week off', 'bg-slate-100 text-slate-500'], WEEKOFF: ['Week off', 'bg-slate-100 text-slate-500'], HOLIDAY: ['Holiday', 'bg-slate-100 text-slate-500'] };
+const rs = (v) => `₹${Number(v || 0).toLocaleString('en-IN')}`;
+
+export default function AttendancePage() {
+    const [params, setParams] = useSearchParams();
+    const date = params.get('date') || '';
+    const [data, setData] = useState(null);
+    const [error, setError] = useState('');
+    const [dept, setDept] = useState('');
+    const [status, setStatus] = useState('');
+    const [person, setPerson] = useState(null);
+    const load = useCallback(() => { hrDataApi.attendance(date || undefined).then(r => setData(r.data)).catch(err => setError(apiError(err, 'Failed to load.'))); }, [date]);
+    useEffect(() => { setData(null); setError(''); load(); }, [load]);
+    const t = data?.totals;
+    const list = (data?.list || []).filter(x => (!dept || x.dept === dept) && (!status || (status === 'PRESENT' ? ['PRESENT', 'AT_WORK'].includes(x.status) : status === 'LATE' ? x.late : x.status === status)));
+    const download = () => {
+        const ws = XLSX.utils.json_to_sheet(list.map(x => ({ 'Employee no.': Number(x.id), Name: x.name, Department: x.dept, Labour: x.labour, Shift: x.shift || '', In: x.punch_in || '', Out: x.punch_out || '', Hours: x.hours || 0, Overtime: x.ot || 0, Status: ST[x.status]?.[0] || x.status, Late: x.late ? 'yes' : '', ...(data.money ? { 'Cost (₹)': x.cost } : {}) })));
+        const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Attendance'); XLSX.writeFile(wb, `attendance-${data.date}.xlsx`);
+    };
+    return (
+        <div>
+            <PageHeader title="Attendance" subtitle="Everyone's day from the punches — shift, in, out, hours, overtime from the shift end, late, status. A missing punch is put right on Absentees → Missed punches." />
+            <div className="flex flex-wrap items-center gap-2 mb-3">
+                <input type="date" className="px-2 py-1.5 text-sm border border-slate-300 rounded-lg" value={date || data?.today || ''} max={data?.today} onChange={e => setParams(e.target.value === data?.today ? {} : { date: e.target.value }, { replace: true })} aria-label="Day" />
+                {data && <button type="button" onClick={download} className="ml-auto inline-flex items-center gap-1 text-sm font-bold text-indigo-700"><Download size={15} /> Excel</button>}
+            </div>
+            <ErrorBox text={error} />
+            {!data ? (!error && <Loading />) : (<>
+                <div className="grid grid-cols-3 lg:grid-cols-9 gap-2 mb-3">
+                    {[['', 'Headcount', t.headcount], ['PRESENT', 'Present', t.present], ['HALF_DAY', 'Half day', t.half], ['MISSED_OUT_PUNCH', 'No punch-out', t.missing], ['ABSENT', 'Absent', t.absent], ['WEEK_OFF', 'Week off', t.week_off], ['LATE', 'Late', t.late]].map(([k, l, v]) => (
+                        <button key={l} type="button" onClick={() => setStatus(status === k ? '' : k)} className={`text-left border rounded-xl px-3 py-2 bg-white ${status === k && k ? 'ring-2 ring-indigo-500' : ''} ${k === 'ABSENT' && v ? 'border-rose-200' : k === 'MISSED_OUT_PUNCH' && v ? 'border-orange-200' : 'border-slate-200'}`}><p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{l}</p><p className="text-xl font-black tabular-nums">{v}</p></button>
+                    ))}
+                    <div className="border border-slate-200 rounded-xl px-3 py-2 bg-white"><p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Attendance</p><p className="text-xl font-black tabular-nums">{t.attendance_pct == null ? '—' : `${t.attendance_pct}%`}</p></div>
+                    <div className="border border-slate-200 rounded-xl px-3 py-2 bg-white"><p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{data.money ? 'Cost today' : 'Overtime'}</p><p className="text-xl font-black tabular-nums">{data.money ? rs(t.cost) : `${t.ot_hours} h`}</p>{data.money && <p className="text-[11px] text-slate-500">{t.ot_hours} h overtime</p>}</div>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto mb-3">
+                    <table className="w-full text-sm">
+                        <thead className="bg-slate-50 border-b border-slate-200"><tr>{['Department / line', 'Labour', 'Headcount', 'Present', 'Half day', 'No punch-out', 'Absent', 'Week off', 'Late', 'Overtime (h)', ...(data.money ? ['Cost'] : [])].map((h, i) => <th key={i} className={`px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wider ${i < 2 ? 'text-left' : 'text-right'}`}>{h}</th>)}</tr></thead>
+                        <tbody>{data.departments.map(g => (
+                            <tr key={g.dept} onClick={() => setDept(dept === g.dept ? '' : g.dept)} className={`border-t border-slate-100 cursor-pointer hover:bg-indigo-50/40 ${dept === g.dept ? 'bg-indigo-50' : ''}`}>
+                                <td className="px-3 py-1.5 font-semibold">{g.dept}</td><td className="px-3 py-1.5 text-xs text-slate-500">{g.labour}</td>
+                                {['headcount', 'present', 'half', 'missing', 'absent', 'week_off', 'late', 'ot_hours'].map(k => <td key={k} className={`px-3 py-1.5 text-right tabular-nums ${k === 'absent' && g[k] ? 'text-rose-700 font-bold' : k === 'missing' && g[k] ? 'text-orange-700 font-bold' : ''}`}>{g[k] || '—'}</td>)}
+                                {data.money && <td className="px-3 py-1.5 text-right tabular-nums">{rs(g.cost)}</td>}
+                            </tr>
+                        ))}</tbody>
+                        <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-700"><tr><td className="px-3 py-2" colSpan={2}>{data.departments.length} departments{dept ? ' (click again to clear)' : ''}</td>
+                            {['headcount', 'present', 'half', 'missing', 'absent', 'week_off', 'late', 'ot_hours'].map(k => <td key={k} className="px-3 py-2 text-right tabular-nums">{k === 'headcount' ? t.headcount : k === 'half' ? t.half : k === 'ot_hours' ? t.ot_hours : t[k]}</td>)}
+                            {data.money && <td className="px-3 py-2 text-right tabular-nums">{rs(t.cost)}</td>}</tr></tfoot>
+                    </table>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+                    <table className="w-full text-sm">
+                        <thead className="bg-slate-50 border-b border-slate-200"><tr>{['Employee', 'Department', 'Shift', 'In', 'Out', 'Hours', 'Overtime', 'Status', ...(data.money ? ['Cost'] : []), ''].map((h, i) => <th key={i} className={`px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wider ${['Hours', 'Overtime', 'Cost'].includes(h) ? 'text-right' : 'text-left'}`}>{h}</th>)}</tr></thead>
+                        <tbody>{list.map(x => (
+                            <tr key={x.id} className="border-t border-slate-100">
+                                <td className="px-3 py-1.5"><button type="button" onClick={() => setPerson(x.id)} className="font-semibold hover:text-indigo-700">{x.name}</button> <span className="text-xs text-slate-400">{x.id}</span></td>
+                                <td className="px-3 py-1.5 text-xs">{x.dept}</td>
+                                <td className="px-3 py-1.5 text-xs whitespace-nowrap">{x.shift || <span className="text-amber-700">no shift</span>}{x.shift_start && <span className="block text-slate-400">{x.shift_start}–{x.shift_end}</span>}</td>
+                                <td className={`px-3 py-1.5 tabular-nums ${x.late ? 'text-amber-700 font-bold' : ''}`}>{x.punch_in || '—'}{x.late && <span className="block text-[10px]">late</span>}</td>
+                                <td className="px-3 py-1.5 tabular-nums">{x.punch_out || '—'}</td>
+                                <td className="px-3 py-1.5 text-right tabular-nums">{x.hours ? x.hours.toFixed(1) : '—'}</td>
+                                <td className="px-3 py-1.5 text-right tabular-nums">{x.ot ? x.ot.toFixed(2) : '—'}</td>
+                                <td className="px-3 py-1.5"><span className={`text-xs px-1.5 py-0.5 rounded font-bold ${ST[x.status]?.[1] || ''}`}>{ST[x.status]?.[0] || x.status}</span>{x.fix_status && <span className="block text-[10px] text-emerald-700">fix {x.fix_status.toLowerCase()}</span>}</td>
+                                {data.money && <td className="px-3 py-1.5 text-right tabular-nums text-xs">{x.cost ? rs(x.cost) : '—'}</td>}
+                                <td className="px-3 py-1.5 text-right">{(x.status === 'MISSED_OUT_PUNCH' || x.status === 'ABSENT') && !x.fix_id && <Link to={`/v3/hr/absentees?tab=missed&date=${data.date}`} className="text-xs font-bold text-indigo-700 hover:underline">{x.status === 'ABSENT' ? 'Absentees' : 'Put right'}</Link>}</td>
+                            </tr>
+                        ))}{!list.length && <tr><td colSpan={10} className="px-3 py-8 text-center text-slate-400">Nobody here.</td></tr>}</tbody>
+                        <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-700"><tr><td className="px-3 py-2" colSpan={5}>{list.length} people</td><td className="px-3 py-2 text-right tabular-nums">{list.reduce((s, x) => s + (x.hours || 0), 0).toFixed(1)}</td><td className="px-3 py-2 text-right tabular-nums">{list.reduce((s, x) => s + (x.ot || 0), 0).toFixed(1)}</td><td className="px-3 py-2" />{data.money && <td className="px-3 py-2 text-right tabular-nums">{rs(list.reduce((s, x) => s + (x.cost || 0), 0))}</td>}<td /></tr></tfoot>
+                    </table>
+                    {data.money && <p className="px-3 py-2 text-[11px] text-slate-400 border-t border-slate-100">Cost = monthly salary ÷ working days in the month (the month's days minus the person's week-off days) — per present day, half for a half day, as 2.0's estimate.</p>}
+                </div>
+            </>)}
+            {person && <PersonPanel id={person} onClose={() => setPerson(null)} />}
+        </div>
+    );
+}

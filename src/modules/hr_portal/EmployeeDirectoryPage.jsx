@@ -4,6 +4,7 @@ import {
     LuSearch, LuFilter, LuUser, LuPhone, LuMail, 
     LuMapPin, LuSeparatorVertical, LuActivity, LuClock
 } from 'react-icons/lu';
+import MovedTo3Banner from './MovedTo3Banner';   // 30 Nov 2026: HR moved to 3.0
 
 // --- HELPER: Generate Initials for Avatar ---
 const getInitials = (name) => {
@@ -97,6 +98,7 @@ export default function EmployeeDirectoryPage() {
 
     return (
         <div className="p-6 sm:p-8 bg-slate-50 min-h-screen font-inter">
+            <MovedTo3Banner to="/v3/hr/employees" what="The employee directory" />
             
             {/* --- HEADER --- */}
             <div className="mb-6 flex justify-between items-end">

@@ -132,6 +132,7 @@ export default function OrderRequirementsPage() {
     }, [load, loadCheck]);
 
     if (!data) return <div>{error ? <ErrorBox text={error} /> : <Loading />}</div>;
+    const sampleWaits = check?.sample_blockers || [];   // planned samples not approved by the buyer (sample plan, 27 Nov 2026)
     const { order } = data;
     const approved = order.status === 'APPROVED';
 
@@ -197,7 +198,7 @@ export default function OrderRequirementsPage() {
                         {(() => {   // release / revoke for cutting moved here from the chips row (25 Oct 2026, two-row header)
                             const r = data.readiness;
                             const more = [
-                                perms.release && r && !r.override && r.status !== 'READY' ? { label: 'Release for cutting…', hint: 'Let cutting start although materials are not all covered (reason asked)', run: () => setReleasing(true) } : null,
+                                perms.release && r && !r.override && (r.status !== 'READY' || sampleWaits.length > 0) ? { label: 'Release for cutting…', hint: sampleWaits.length && !myRoles.includes('factory_admin') ? 'Samples wait for the buyer\'s approval — only the factory admin can release' : sampleWaits.length && r.status === 'READY' ? 'Let cutting start before the buyer approves the samples (reason asked)' : 'Let cutting start although materials are not all covered (reason asked)', disabled: sampleWaits.length > 0 && !myRoles.includes('factory_admin'), run: () => setReleasing(true) } : null,
                                 perms.release && r && r.override ? { label: 'Revoke release', hint: 'Cutting waits for the materials again', run: () => { setFormError(''); setOv({ mode: 'revoke', reason: '' }); } } : null,
                                 perms.settings && approved ? { label: 'Recalculate', hint: 'Repair tool — requirements are normally recalculated by themselves', run: recalc } : null,
                             ].filter(Boolean);
@@ -216,6 +217,14 @@ export default function OrderRequirementsPage() {
                                 title={r.override ? `Released by ${r.override.by_name || '—'} on ${new Date(r.override.at).toLocaleString()}: ${r.override.reason}${r.override.stale ? ' (given before the latest revision)' : ''}` : undefined}>
                                 {r.override ? <><ShieldCheck size={11} className="inline -mt-0.5" /> cutting released{r.override.stale ? ' (old)' : ''}</> : r.status === 'READY' ? 'cutting cleared' : 'cutting blocked'}
                             </span>
+                            {sampleWaits.length > 0 && (() => { const held = sampleWaits.filter(b => !b.covered).length; return (
+                                <span className={`text-xs font-bold rounded px-1.5 py-0.5 ${held ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-800'}`} title={sampleWaits.map(b => `L${b.line_no} ${b.text}${b.covered ? ' (released)' : ''}`).join('\n')}>
+                                    {held ? `${held} sample(s) hold cutting — not approved by the buyer${r.override ? ' (planned after the release; revoke and release again)' : ''}` : `${sampleWaits.length} sample(s) wait for buyer approval (released)`}</span>); })()}
+                            {data.totals?.sample_items > 0 && (
+                                <Link to={`/v3/sales-orders/${order.id}?tab=samples`} className={`text-xs font-bold rounded px-1.5 py-0.5 hover:underline ${data.totals.sample_to_raise ? 'bg-violet-100 text-violet-900' : 'bg-violet-50 text-violet-800'}`}
+                                    title="What the order's planned samples still need — bought on the buy list, issued from free stock, never reserved from bulk. Each item row shows its Samples line.">
+                                    Planned samples need {data.totals.sample_items} item(s){data.totals.sample_to_raise ? ` · ${data.totals.sample_to_raise} to raise` : ' · covered'}{data.totals.sample_only_items ? ` · ${data.totals.sample_only_items} not on the bulk sheet` : ''}</Link>
+                            )}
                         </>;
                     })()}
                     {!approved && <span className="text-xs font-bold text-amber-700 flex items-center gap-1"><AlertTriangle size={12} />{order.status === 'CANCELLED' ? 'Cancelled — requirements closed' : 'Calculated when the order is approved (estimate)'}</span>}

@@ -112,6 +112,14 @@ const InitialRedirect = () => {
             // 3.0-only role (18 Oct 2026): approves stage completion over rejected pieces.
             return <Navigate to="/v3" replace />;
 
+        case 'industrial_engineer':
+            // 3.0-only role (28 Nov 2026): Operation Bulletins per style.
+            return <Navigate to="/v3" replace />;
+
+        case 'section_tablet':
+            // 3.0-only floor role (28 Nov 2026): the scan station (3.0 sends floor users to their screen).
+            return <Navigate to="/v3" replace />;
+
         default:
             // If a user has a valid login but their role is not recognized
             // by the application's portals, they are sent to an unauthorized page.

@@ -2,7 +2,7 @@
 // answers for (controllers/v3/access.js pageRoles). The layout shows only the
 // pages the user may open; the home page shows them as tiles; the page guard
 // maps any /v3 address (detail pages too) to its key by the longest prefix.
-import { Home, Radar, Building2, Ruler, Network, MonitorSmartphone, Bug, Landmark, Palette, SlidersHorizontal, Tags, Package, ClipboardList, Layers, Shirt, Route, ClipboardCheck, FileText, Calculator, Settings2, Boxes, ShoppingCart, FileCheck, Gauge, Warehouse, CalendarDays, Truck, ShoppingBag, PackageCheck, PackageOpen, BadgeCheck, Wrench, PackageMinus, ListRestart, ClipboardPlus, PackageX, Receipt, BarChart3, Forklift, Scissors, ScanLine, RotateCcw, Container, UserCog, Inbox, Activity, LifeBuoy, LayoutDashboard, Ban, KeyRound, Scale, Undo2, Map as MapIcon, FileMinus } from 'lucide-react';
+import { Home, Radar, Building2, Ruler, Network, MonitorSmartphone, Bug, Landmark, Palette, SlidersHorizontal, Tags, Package, ClipboardList, Layers, Shirt, Route, ClipboardCheck, FileText, Calculator, Settings2, Boxes, ShoppingCart, FileCheck, Gauge, Warehouse, CalendarDays, Truck, ShoppingBag, PackageCheck, PackageOpen, BadgeCheck, Wrench, PackageMinus, ListRestart, ClipboardPlus, PackageX, Receipt, BarChart3, Forklift, Scissors, ScanLine, RotateCcw, Container, UserCog, Inbox, Activity, LifeBuoy, LayoutDashboard, Ban, KeyRound, Scale, Undo2, Map as MapIcon, FileMinus, Timer, Cog, Users, IdCard, PhoneCall, UserPlus, UserX, CalendarCheck, Contact, Clock3, Upload } from 'lucide-react';
 
 export const NAV = [
     { section: 'Home' },
@@ -19,6 +19,9 @@ export const NAV = [
     { to: '/v3/styles', label: 'Styles', icon: Shirt, key: 'styles.styles', text: 'Sizes, parts, route and style BOMs' },
     { to: '/v3/boms', label: 'Style BOMs', icon: ClipboardList, key: 'styles.boms', text: 'Fabric and trims per garment, by colour — versions, approval, trim cards' },
     { to: '/v3/bom-approvals', label: 'Style BOM approvals', icon: ClipboardCheck, key: 'styles.bomApprovals', hidden: true },
+    { section: 'Industrial engineering' },   // Operation Bulletins per style (28 Nov 2026, migration 96); line layout, scanning, pay come in later phases
+    { to: '/v3/ie/bulletins', label: 'Operation bulletins', icon: Timer, key: 'ie.bulletins', text: 'Operations, SAM, grade, machine and workstations per style — targets, balance, piece rates' },
+    { to: '/v3/ie/machine-types', label: 'Machine types', icon: Cog, key: 'ie.machineTypes', text: 'SNUBT, SNEC, 3T O/L … and manual work (tables, press)' },
     { section: 'Materials' },
     { to: '/v3/planning', label: 'Order BOMs', icon: Calculator, end: true, key: 'planning.requirements', text: 'Quantities each order needs (order × style BOM), allocate, Order BOM PDF' },
     { to: '/v3/planning/readiness', label: 'Material readiness', icon: Gauge, key: 'planning.readiness', text: 'Ready / short per order, cutting gate' },
@@ -54,8 +57,22 @@ export const NAV = [
     { to: '/v3/store/issues', label: 'Store issue slips', icon: PackageMinus, key: 'store.issues', text: 'Spares and general items issued and returned' },
     { to: '/v3/store/reorder', label: 'Reorder list', icon: ListRestart, key: 'store.reorder', text: 'Store items below minimum' },
     { to: '/v3/store/requisitions', label: 'Store requisitions', icon: ClipboardPlus, key: 'store.requisitions', text: 'Spares and general items to buy' },
+    { section: 'People' },
+    { to: '/v3/hr/attendance', label: 'Attendance', icon: CalendarCheck, key: 'hr.attendance', text: 'Everyone\'s day from the punches — shift, in, out, hours, overtime, late; department summary and cost' },
+    { to: '/v3/hr/absentees', label: 'Absentees', icon: PhoneCall, key: 'hr.absentees', text: 'Who is absent today — call, visit, treat as left; missed punches put right and entered in the HR software' },
+    { to: '/v3/hr/joiners', label: 'New joiners', icon: UserPlus, key: 'hr.joiners', text: 'Buddy and check-ins on day 3, 7, 15, 30, 60, 90; survival per month\'s intake' },
+    { to: '/v3/hr/exits', label: 'Exits', icon: UserX, key: 'hr.exits', text: 'Every leaver\'s reason, exit call, full and final, rehire — and who still needs one' },
+    { to: '/v3/hr/employees', label: 'Employees', icon: Contact, key: 'hr.employees', text: 'The employee directory — line, shift, grade, ID card, joining date, last punch' },
+    { to: '/v3/hr/shifts', label: 'Shifts', icon: Clock3, key: 'hr.shifts', text: 'Shift times (paste from the HR software) and who is on which shift' },
+    { to: '/v3/hr/imports', label: 'HR imports', icon: Upload, key: 'hr.imports', text: 'Employees, attendance and shift assignment files from the HR software — preview, then apply' },
     { section: 'Production' },
     { to: '/v3/floor', label: 'Floor', icon: LayoutDashboard, key: 'production.floor', text: 'WIP per line, waiting to load, rework, replacements, priorities' },
+    { to: '/v3/production/line-layout', label: 'Line layout', icon: Users, key: 'production.lineLayout', text: 'Who works which operation on your line today — balance against the operation bulletin, the bottleneck' },
+    { to: '/v3/production/scan', label: 'Scan station', icon: ScanLine, key: 'production.scan', text: 'The section tablet: workers scan their card and the bundles they finish' },
+    { to: '/v3/production/claims', label: 'Operation claims', icon: ClipboardCheck, key: 'production.claims', text: 'What the workers recorded today — confirm held claims, void a wrong one' },
+    { to: '/v3/production/efficiency', label: 'Efficiency', icon: Gauge, key: 'production.efficiency', text: 'Hourly board against target, operators\' efficiency per hour, day and month, WIP and the bottleneck' },
+    { to: '/v3/production/lost-time', label: 'Lost time', icon: Timer, key: 'production.lostTime', text: 'Machine breakdown, no work, power cut — START / STOP on the tablet; it comes off the minutes efficiency is measured on' },
+    { to: '/v3/production/operators', label: 'Operators & ID cards', icon: IdCard, key: 'production.operators', text: 'Operators\' skill grade and the ID card they scan — issue, reissue, print' },
     { to: '/v3/production/floor-layout', label: 'Floor layout', icon: MapIcon, key: 'production.floorLayout', text: 'Lines, workstations in order, responsible supervisor and line loader' },
     { to: '/v3/floor/rework', label: 'Rework & replacement', icon: Ban, key: 'production.reworkStatus', text: 'Pieces and garments in rework or waiting for new material; floor in-charge reject' },
     { to: '/v3/reconciliations', label: 'Reconciliations', icon: Scale, key: 'production.reconciliations', text: 'Fabric per order, each stage per batch, trims per batch — approve and acknowledge' },

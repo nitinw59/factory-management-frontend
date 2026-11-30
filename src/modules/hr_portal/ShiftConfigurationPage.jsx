@@ -4,6 +4,7 @@ import {
     Clock, AlertTriangle, CheckCircle, Edit2, 
     Plus, X, Save, Loader2, Moon, Sun
 } from 'lucide-react';
+import MovedTo3Banner from './MovedTo3Banner';   // 30 Nov 2026: HR moved to 3.0
 
 // Helper to format "18:00:00" into "06:00 PM"
 const formatTime = (timeStr) => {
@@ -42,12 +43,14 @@ export default function ShiftConfigurationPage() {
 
     useEffect(() => { fetchShifts(); }, [fetchShifts]);
 
+    // eslint-disable-next-line no-unused-vars -- shifts are edited in 3.0 since 30 Nov 2026
     const openCreateModal = () => {
         setEditingShift(null);
         setFormData({ name: '', start_time: '', end_time: '', grace_time_minutes: 15 });
         setIsModalOpen(true);
     };
 
+    // eslint-disable-next-line no-unused-vars -- shifts are edited in 3.0 since 30 Nov 2026
     const openEditModal = (shift) => {
         setEditingShift(shift);
         setFormData({
@@ -84,6 +87,7 @@ export default function ShiftConfigurationPage() {
 
     return (
         <div className="p-6 md:p-8 max-w-7xl mx-auto bg-slate-50 min-h-screen">
+            <MovedTo3Banner to="/v3/hr/shifts" what="Shift configuration" />
             
             {/* Header */}
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-4 bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
@@ -95,7 +99,7 @@ export default function ShiftConfigurationPage() {
                     <p className="text-slate-500 mt-1 font-medium">Define working hours and grace periods for attendance tracking.</p>
                 </div>
                 <button 
-                    onClick={openCreateModal}
+                    onClick={() => window.location.assign('/v3/hr/shifts')}
                     className="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-3 rounded-xl font-bold flex items-center justify-center shadow-md transition-all active:scale-95"
                 >
                     <Plus className="mr-2" size={20} /> ADD NEW SHIFT
@@ -140,7 +144,7 @@ export default function ShiftConfigurationPage() {
                                     </h3>
                                 </div>
                                 <button 
-                                    onClick={() => openEditModal(shift)}
+                                    onClick={() => window.location.assign('/v3/hr/shifts')}
                                     className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
                                     title="Edit Shift"
                                 >

@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { useDropzone } from 'react-dropzone';
 import { hrApi } from '../../api/hrApi';
+import MovedTo3Banner from './MovedTo3Banner';   // 30 Nov 2026: HR moved to 3.0
 
 const FileUploader = ({ title, description, icon: Icon, apiMethod, accept, colorClass }) => {
     const [isUploading, setIsUploading] = useState(false);
@@ -144,6 +145,7 @@ export default function HRDataImportPage() {
 
     return (
         <div className="p-6 sm:p-8 max-w-7xl mx-auto min-h-screen bg-slate-50">
+            <MovedTo3Banner to="/v3/hr/imports" what="HR data import" />
             <div className="mb-8">
                 <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-800 tracking-tight">HR Data Imports</h1>
                 <p className="text-slate-500 mt-1 text-sm sm:text-base">

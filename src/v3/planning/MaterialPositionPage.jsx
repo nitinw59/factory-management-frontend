@@ -193,7 +193,9 @@ export default function MaterialPositionPage() {
                                             <td className="px-2.5 py-2.5">{fmt(r.allocated, r.uom)}</td>
                                             <td className={`px-2.5 py-2.5 font-semibold ${r.free < 0 ? 'text-rose-700' : ''}`}>{fmt(r.free, r.uom)}<Pu r={r} q={r.free} />
                                                 {r.over_allocated && <span className="flex justify-end items-center gap-1 text-[11px] font-bold text-rose-700"><AlertTriangle size={11} /> over-allocated</span>}</td>
-                                            <td className="px-2.5 py-2.5">{r.no_demand ? <span className="text-slate-400">—</span> : <>{fmt(r.required, r.uom)} <span className="text-xs text-slate-500">{r.uom}</span></>}</td>
+                                            <td className="px-2.5 py-2.5">{r.no_demand ? <span className="text-slate-400">—</span> : <>{fmt(r.required, r.uom)} <span className="text-xs text-slate-500">{r.uom}</span></>}
+                                                {/* (28 Nov 2026) planned samples: their own need, never allocated — not in required / shortfall */}
+                                                {r.samples_open > 0 && <span className="block text-[11px] font-semibold text-violet-700" title="Orders' planned samples still need this — issued from free stock, bought on the buy list">+ {fmt(r.samples_open, r.uom)} for samples{r.samples_to_raise > 0 ? ` (${fmt(r.samples_to_raise, r.uom)} to raise)` : ''}</span>}</td>
                                             {r.no_demand ? (
                                                 <td className="px-2.5 py-2.5 text-xs font-semibold text-slate-500">no order needs it</td>
                                             ) : (

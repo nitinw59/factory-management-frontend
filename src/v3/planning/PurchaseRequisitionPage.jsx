@@ -384,11 +384,14 @@ function OrderSplit({ l, live }) {
                 <tbody>
                     {l.orders.map(o => {
                         const p = o.position;
+                        const bulkRaised = o.raised_for - (o.samples?.raised_for || 0);   // position (needs) is the order's bulk
                         const has = p ? [p.issued > 0 && `${fmt(p.issued, u)} issued`, p.allocated > 0 && `${fmt(p.allocated, u)} allocated`, p.from_stock > 0 && `${fmt(p.from_stock, u)} free stock — allocate it`].filter(Boolean) : [];
                         const note = [
                             o.order_status === 'CANCELLED' && <span key="c" className="font-bold text-rose-600">order cancelled</span>,
                             o.from_surplus && <span key="s" className="text-sky-700">not in the request — uses this line’s spare</span>,
-                            !o.from_surplus && p?.only_line && Math.abs(p.needs - o.raised_for) >= 1   /* below a unit is rounding */ && <span key="g" className="text-slate-600">need {p.needs > o.raised_for ? 'grew' : 'dropped'} {fmt(Math.abs(p.needs - o.raised_for), u)} since raised</span>,
+                            !o.from_surplus && p?.only_line && Math.abs(p.needs - bulkRaised) >= 1   /* below a unit is rounding */ && <span key="g" className="text-slate-600">need {p.needs > bulkRaised ? 'grew' : 'dropped'} {fmt(Math.abs(p.needs - bulkRaised), u)} since raised</span>,
+                            // (28 Nov 2026) the order's planned samples: part of its share, bought into free stock, not reserved for the order
+                            o.samples && <span key="sm" className="font-semibold text-violet-700">incl. {fmt(o.samples.raised_for, u)} raised for planned samples{Math.abs(o.samples.covers - o.samples.raised_for) >= 0.0005 ? ` · covers ${fmt(o.samples.covers, u)} of theirs now` : ''}</span>,
                         ].filter(Boolean);
                         return (
                             <tr key={o.order_id} className="border-t border-slate-200 align-top">

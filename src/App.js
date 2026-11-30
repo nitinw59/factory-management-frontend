@@ -68,7 +68,6 @@ import PurchaseDepartmentLayout from './shared/PurchaseDepartmentLayout';
 
 
 
-import HRLayout from './shared/HRLayout'; // Create a layout similar to AdminLayout with a sidebar
 import HRProtectedRoute from './shared/HRProtectedRoute'; // Restrict to 'hr_manager', 'factory_admin'
 
 
@@ -188,10 +187,8 @@ const TrimsLedgerPage = lazyPage(() => import('./modules/purchase_department/Tri
 const PurchaseFlowPage = lazyPage(() => import('./modules/purchase_department/PurchaseFlowPage'));
 const InwardsPage = lazyPage(() => import('./modules/purchase_department/InwardsPage'));
 const GrnInvoiceByDatePage = lazyPage(() => import('./modules/purchase_department/GrnInvoiceByDatePage'));
-const HRDataImportPage = lazyPage(() => import('./modules/hr_portal/HRDataImportPage'));
-const DailyAttendancePage = lazyPage(() => import('./modules/hr_portal/DailyAttendancePage'));
-const EmployeeDirectoryPage = lazyPage(() => import('./modules/hr_portal/EmployeeDirectoryPage'));
-const ShiftConfigurationPage = lazyPage(() => import('./modules/hr_portal/ShiftConfigurationPage'));
+// 1 Dec 2026: the 2.0 HR portal is taken down — every HR page (and the dispatch portal's attendance) shows where it went in 3.0.
+const HrPortalMovedPage = lazyPage(() => import('./modules/hr_portal/HrPortalMovedPage'));
 const ProductionCostingDashboard = lazyPage(() => import('./modules/production/ProductionCostingDashboard'));
 const LineStaffCostingPage = lazyPage(() => import('./modules/lineManager/LineStaffCostingPage'));
 const OutputLogsPage = lazyPage(() => import('./modules/lineManager/OutputLogsPage'));
@@ -294,6 +291,28 @@ const V3TrimKitsPage = lazyPage(() => import('./v3/production/TrimKitsPage'));
 const V3TrimKitPage = lazyPage(() => import('./v3/production/TrimKitPage'));
 const V3TrimKitDetailPage = lazyPage(() => import('./v3/production/TrimKitDetailPage'));   // the loader's kit page (26 Nov 2026; was a redirect to the trim order)
 const V3SamplesPage = lazyPage(() => import('./v3/samples/SamplesPage'));
+// industrial engineering: Operation Bulletins, machine types (28 Nov 2026, migration 96)
+const V3BulletinsPage = lazyPage(() => import('./v3/ie/BulletinsPage'));
+const V3BulletinPage = lazyPage(() => import('./v3/ie/BulletinPage'));
+const V3MachineTypesPage = lazyPage(() => import('./v3/ie/MachineTypesPage'));
+// the day's line layout, operators & ID cards (28 Nov 2026, migration 97)
+const V3LineLayoutPage = lazyPage(() => import('./v3/production/LineLayoutPage'));
+const V3OperatorsPage = lazyPage(() => import('./v3/production/OperatorsPage'));
+// operation claims: the scan station and the supervisor's review (28 Nov 2026, migration 98)
+const V3ScanStationPage = lazyPage(() => import('./v3/production/ScanStationPage'));
+const V3ClaimsPage = lazyPage(() => import('./v3/production/ClaimsPage'));
+// efficiency (hourly board, operators, month) and lost time (30 Nov 2026, migration 99)
+const V3EfficiencyPage = lazyPage(() => import('./v3/production/EfficiencyPage'));
+const V3LostTimePage = lazyPage(() => import('./v3/production/LostTimePage'));
+// HR: absentees, new joiners, exits (30 Nov 2026, migration 100)
+const V3AbsenteesPage = lazyPage(() => import('./v3/hr/AbsenteesPage'));
+const V3JoinersPage = lazyPage(() => import('./v3/hr/JoinersPage'));
+const V3ExitsPage = lazyPage(() => import('./v3/hr/ExitsPage'));
+// the HR portal moved from 2.0 (30 Nov 2026, migration 101)
+const V3HrAttendancePage = lazyPage(() => import('./v3/hr/AttendancePage'));
+const V3HrEmployeesPage = lazyPage(() => import('./v3/hr/EmployeesPage'));
+const V3HrShiftsPage = lazyPage(() => import('./v3/hr/ShiftsPage'));
+const V3HrImportsPage = lazyPage(() => import('./v3/hr/HrImportsPage'));
 const V3SampleRequestPage = lazyPage(() => import('./v3/samples/SampleRequestPage'));
 const V3UserAccessPage = lazyPage(() => import('./v3/access/UserAccessPage'));
 const V3BomListPage = lazyPage(() => import('./v3/boms/BomListPage'));
@@ -427,6 +446,22 @@ const appRoutes = (
           <Route path="trim-kits/slips/:id" element={<V3MaterialIssueSlipPage />} />
           <Route path="trim-kits/:kitId" element={<V3TrimKitDetailPage />} />
           {/* Samples — fabric and trims for PP, size set … (26 Nov 2026, migration 91) */}
+          <Route path="ie/bulletins" element={<V3BulletinsPage />} />
+          <Route path="ie/bulletins/:id" element={<V3BulletinPage />} />
+          <Route path="ie/machine-types" element={<V3MachineTypesPage />} />
+          <Route path="production/line-layout" element={<V3LineLayoutPage />} />
+          <Route path="production/operators" element={<V3OperatorsPage />} />
+          <Route path="production/scan" element={<V3ScanStationPage />} />
+          <Route path="production/claims" element={<V3ClaimsPage />} />
+          <Route path="production/efficiency" element={<V3EfficiencyPage />} />
+          <Route path="production/lost-time" element={<V3LostTimePage />} />
+          <Route path="hr/absentees" element={<V3AbsenteesPage />} />
+          <Route path="hr/joiners" element={<V3JoinersPage />} />
+          <Route path="hr/exits" element={<V3ExitsPage />} />
+          <Route path="hr/attendance" element={<V3HrAttendancePage />} />
+          <Route path="hr/employees" element={<V3HrEmployeesPage />} />
+          <Route path="hr/shifts" element={<V3HrShiftsPage />} />
+          <Route path="hr/imports" element={<V3HrImportsPage />} />
           <Route path="samples" element={<V3SamplesPage />} />
           <Route path="samples/:id" element={<V3SampleRequestPage />} />
           <Route path="admin/access" element={<V3UserAccessPage />} />
@@ -727,7 +762,7 @@ const appRoutes = (
         <Route path="production-workflow" element={<ProductionWorkflowDashboard />} />
         <Route path="scorecard" element={<ScoreboardPage />} />
         <Route path="scorecard-detailed" element={<ScorecardDetailedPage />} />
-        <Route path="attendance" element={<DailyAttendancePage />} />
+        <Route path="attendance" element={<HrPortalMovedPage embedded />} />
     </Route>
 
     <Route path="/fabric-store-portal" element={<FabricStoreProtectedRoute><FabricStoreLayout /></FabricStoreProtectedRoute>}>
@@ -739,17 +774,8 @@ const appRoutes = (
     </Route>
 
 
-    <Route path="/hr-portal" element={<HRProtectedRoute><HRLayout /></HRProtectedRoute>}>
-            {/* Redirect /hr-portal to dashboard */}
-            <Route index element={<Navigate to="dashboard" />} />
-
-            <Route path="dashboard" element={<DailyAttendancePage />} />
-            <Route path="attendance" element={<DailyAttendancePage />} />
-            <Route path="data-import" element={<HRDataImportPage />} />
-            <Route path="shifts" element={<ShiftConfigurationPage />} />
-            {/* Future routes: <Route path="payroll" element={<PayrollDashboard />} /> */}
-            <Route path="employees" element={<EmployeeDirectoryPage />} />
-    </Route>
+    {/* 2.0 HR portal taken down 1 Dec 2026 — any /hr-portal address shows the move to 3.0 → People */}
+    <Route path="/hr-portal/*" element={<HRProtectedRoute><HrPortalMovedPage /></HRProtectedRoute>} />
 
     <Route path="/maintenance/sewing-machine-complaints" element={<SewingMachineComplaintPage />} />
 

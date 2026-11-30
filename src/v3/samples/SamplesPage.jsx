@@ -5,12 +5,13 @@
 // login yet). Everything comes from free stock and shows apart in the order's cost.
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Plus, Settings2 } from 'lucide-react';
+import { Plus, Settings2, Lock, Unlock } from 'lucide-react';
 import Modal from '../../shared/Modal';
 import { samplesApi } from '../api/samplesApi';
 import { apiError } from '../api/mastersApi';
 import { useV3Live } from '../live';
 import { PageHeader, SearchInput, ErrorBox, Loading, PrimaryButton, SecondaryButton, inputCls } from '../components/ui';
+import { PlanChip, Rounds, day as dayOf } from './samplePlanShared';
 
 export const SAMPLE_STATUS = {
     DRAFT: { label: 'Draft', cls: 'bg-slate-100 text-slate-700 border-slate-300' },
@@ -19,7 +20,7 @@ export const SAMPLE_STATUS = {
     CANCELLED: { label: 'Cancelled', cls: 'bg-slate-50 text-slate-400 border-slate-200 line-through' },
 };
 const TRIM_TEXT = { OPEN: 'to hand over', PARTLY_ISSUED: 'handed in part', ISSUED: 'handed over', CLOSED: 'closed', CANCELLED: 'cancelled' };
-const TABS = [['SUBMITTED', 'Open'], ['trims', 'Trims to hand over'], ['fabric', 'Fabric to issue'], ['DRAFT', 'Drafts'], ['CLOSED,CANCELLED', 'Done'], ['ALL', 'All']];
+const TABS = [['approval', 'Buyer approval'], ['SUBMITTED', 'Open'], ['trims', 'Trims to hand over'], ['fabric', 'Fabric to issue'], ['DRAFT', 'Drafts'], ['CLOSED,CANCELLED', 'Done'], ['ALL', 'All']];
 const day = (d) => (d ? new Date(`${String(d).slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '—');
 
 export default function SamplesPage() {
@@ -32,7 +33,7 @@ export default function SamplesPage() {
     useEffect(() => { samplesApi.permissions().then(r => setPerm(r.data)).catch(() => setPerm({})); }, []);
     const tab = params.get('tab') || params.get('status') || (perm ? (perm.trims && !perm.request ? 'trims' : perm.fabric && !perm.request ? 'fabric' : 'SUBMITTED') : null);
     const load = useCallback(() => {
-        if (!tab) return;
+        if (!tab || tab === 'approval') return;
         setError('');
         const status = ['trims', 'fabric'].includes(tab) ? 'SUBMITTED' : tab === 'ALL' ? undefined : tab;
         samplesApi.list({ status, q: search.trim() || undefined }).then(r => setRows(r.data)).catch(err => setError(apiError(err, 'Failed to load the samples.')));
@@ -56,7 +57,7 @@ export default function SamplesPage() {
                 ))}
             </div>
             <ErrorBox text={error} />
-            {!shown ? <Loading /> : shown.length === 0 ? <p className="text-sm text-slate-500 bg-white border border-slate-200 rounded-xl p-6 text-center">No sample requests here.</p> : (
+            {tab === 'approval' ? <ApprovalList search={search} /> : !shown ? <Loading /> : shown.length === 0 ? <p className="text-sm text-slate-500 bg-white border border-slate-200 rounded-xl p-6 text-center">No sample requests here.</p> : (
                 <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
                     <table className="w-full text-sm min-w-[1000px]">
                         <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider"><tr>
@@ -100,19 +101,20 @@ function TypesModal({ onClose }) {
     return (
         <Modal title="Sample types" onClose={onClose}>
             <div className="space-y-3 w-[min(680px,92vw)] max-h-[75vh] overflow-y-auto">
-                <p className="text-xs text-slate-500">Types pulled from bulk garments (TOP, shipment) issue no fabric or trims — the request is recorded and closed.</p>
+                <p className="text-xs text-slate-500">Types pulled from bulk garments (TOP, shipment) issue no fabric or trims — the request is recorded and closed. <b>Before cutting</b>: a planned sample of this type must be approved by the buyer before its line is cut (the default for new plan lines; the merchandiser can tick it on any planned sample).</p>
                 {!rows ? <Loading /> : (
                     <table className="w-full text-sm">
-                        <thead className="text-xs font-bold text-slate-500 uppercase text-left"><tr><th className="py-1">Order</th><th className="py-1">Name</th><th className="py-1">Issues material</th><th className="py-1">Active</th></tr></thead>
+                        <thead className="text-xs font-bold text-slate-500 uppercase text-left"><tr><th className="py-1">Order</th><th className="py-1">Name</th><th className="py-1">Issues material</th><th className="py-1">Before cutting</th><th className="py-1">Active</th></tr></thead>
                         <tbody>{rows.map(t => (
                             <tr key={t.id} className="border-t border-slate-100">
                                 <td className="py-1 pr-2"><input className="w-16 px-2 py-1 border border-slate-300 rounded text-right" type="number" defaultValue={t.sort_order} onBlur={e => Number(e.target.value) !== t.sort_order && save(() => samplesApi.updateType(t.id, { ...t, sort_order: Number(e.target.value) }))} /></td>
                                 <td className="py-1 pr-2"><input className={inputCls} defaultValue={t.name} onBlur={e => e.target.value.trim() && e.target.value.trim() !== t.name && save(() => samplesApi.updateType(t.id, { ...t, name: e.target.value.trim() }))} /></td>
                                 <td className="py-1"><input type="checkbox" checked={t.issues_material} onChange={() => save(() => samplesApi.updateType(t.id, { ...t, issues_material: !t.issues_material }))} /></td>
+                                <td className="py-1"><input type="checkbox" checked={Boolean(t.gates_cutting)} disabled={!t.issues_material} title="New plan lines of this type must be approved by the buyer before cutting" onChange={() => save(() => samplesApi.updateType(t.id, { ...t, gates_cutting: !t.gates_cutting }))} /></td>
                                 <td className="py-1"><input type="checkbox" checked={t.is_active} onChange={() => save(() => samplesApi.updateType(t.id, { ...t, is_active: !t.is_active }))} /></td>
                             </tr>
                         ))}
-                            <tr className="border-t-2 border-slate-200 text-xs font-bold"><td className="py-1.5" colSpan={4}>{rows.length} type(s) · {rows.filter(t => t.is_active).length} active · {rows.filter(t => !t.issues_material).length} from bulk</td></tr></tbody>
+                            <tr className="border-t-2 border-slate-200 text-xs font-bold"><td className="py-1.5" colSpan={5}>{rows.length} type(s) · {rows.filter(t => t.is_active).length} active · {rows.filter(t => !t.issues_material).length} from bulk · {rows.filter(t => t.gates_cutting).length} before cutting</td></tr></tbody>
                     </table>
                 )}
                 <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3">
@@ -124,5 +126,62 @@ function TypesModal({ onClose }) {
                 <div className="flex justify-end"><SecondaryButton onClick={onClose}>Close</SecondaryButton></div>
             </div>
         </Modal>
+    );
+}
+
+// Buyer approval — every planned sample of approved orders (the sample plan, 27 Nov 2026): what holds cutting first.
+const APPROVAL_CHIPS = [['waiting', 'Waiting'], ['holding', 'Holding cutting'], ['approved', 'Approved'], ['all', 'All']];
+function ApprovalList({ search }) {
+    const [rows, setRows] = useState(null);
+    const [error, setError] = useState('');
+    const [chip, setChip] = useState('waiting');
+    const load = useCallback(() => samplesApi.planAll().then(r => setRows(r.data)).catch(err => setError(apiError(err, 'Failed to load the sample plan.'))), []);
+    useEffect(() => { load(); }, [load]);
+    useV3Live(load);
+    if (!rows) return error ? <ErrorBox text={error} /> : <Loading />;
+    const q = search.trim().toLowerCase();
+    const live = rows.filter(p => p.status === 'PLANNED');
+    const of = {
+        waiting: live.filter(p => p.state !== 'APPROVED'), holding: live.filter(p => p.blocks_cutting), approved: live.filter(p => p.state === 'APPROVED'), all: rows,
+    };
+    const shown = of[chip].filter(p => !q || [p.order_no, p.customer_name, p.style_code, p.type_name, ...p.rounds.map(r => r.request_no)].some(x => String(x || '').toLowerCase().includes(q)))
+        .sort((a, b) => Number(b.blocks_cutting) - Number(a.blocks_cutting) || String(a.needed_by || '9999').localeCompare(String(b.needed_by || '9999')));
+    const today = new Date().toISOString().slice(0, 10);
+    return (
+        <div>
+            <div className="flex flex-wrap gap-2 mb-3">
+                {APPROVAL_CHIPS.map(([k, label]) => (
+                    <button key={k} type="button" onClick={() => setChip(k)} className={`px-3 py-1 rounded-full text-xs font-bold border ${chip === k ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-300 hover:border-slate-400'}`}>{label} · {of[k].length}</button>
+                ))}
+            </div>
+            {shown.length === 0 ? <p className="text-sm text-slate-500 bg-white border border-slate-200 rounded-xl p-6 text-center">{rows.length === 0 ? 'No samples planned yet — the merchandiser plans them on the order\'s Samples tab.' : 'Nothing here.'}</p> : (
+                <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+                    <table className="w-full text-sm min-w-[1100px]">
+                        <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider"><tr>
+                            <th className="px-4 py-2.5">Order · line · style</th><th className="px-3 py-2.5">Sample</th><th className="px-3 py-2.5 text-right">Garments</th><th className="px-3 py-2.5">Needed by</th>
+                            <th className="px-3 py-2.5">Rounds</th><th className="px-3 py-2.5">Where it stands</th><th className="px-3 py-2.5">Cutting</th></tr></thead>
+                        <tbody>{shown.map(p => {
+                            const late = p.status === 'PLANNED' && p.state !== 'APPROVED' && p.needed_by && p.needed_by < today;
+                            return (
+                                <tr key={p.id} className={`border-t border-slate-100 align-top ${p.blocks_cutting ? 'bg-rose-50/40' : ''}`}>
+                                    <td className="px-4 py-2.5"><Link to={`/v3/sales-orders/${p.order_id}?tab=samples`} className="font-bold text-indigo-700 hover:underline">{p.order_no}</Link> · line {p.line_no}{p.style_code ? ` · ${p.style_code}` : ''}<span className="block text-xs text-slate-500">{p.customer_name}</span></td>
+                                    <td className="px-3 py-2.5"><b>{p.type_name}</b>{p.notes && <span className="block text-xs text-slate-500">{p.notes}</span>}</td>
+                                    <td className="px-3 py-2.5 text-right tabular-nums">{p.garments}</td>
+                                    <td className={`px-3 py-2.5 whitespace-nowrap ${late ? 'font-bold text-rose-700' : ''}`}>{dayOf(p.needed_by)}{late ? ' · late' : ''}</td>
+                                    <td className="px-3 py-2.5"><Rounds rounds={p.rounds} /></td>
+                                    <td className="px-3 py-2.5"><PlanChip state={p.state} /><span className="block text-xs text-slate-500 mt-0.5 max-w-[260px]">{p.state_text}</span></td>
+                                    <td className="px-3 py-2.5 text-xs">{p.blocks_cutting ? <span className="inline-flex items-center gap-1 font-bold text-rose-700"><Lock size={12} /> held</span>
+                                        : p.gates_cutting && p.state !== 'APPROVED' && p.released && p.status === 'PLANNED' ? <span className="inline-flex items-center gap-1 font-bold text-amber-800"><Unlock size={12} /> released</span>
+                                            : p.gates_cutting ? <span className="text-emerald-700 font-bold">{p.status === 'DROPPED' ? '—' : 'free'}</span> : <span className="text-slate-400">doesn't hold</span>}</td>
+                                </tr>
+                            );
+                        })}</tbody>
+                        <tfoot><tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold"><td className="px-4 py-2.5" colSpan={2}>Total · {shown.length} sample(s) · {new Set(shown.map(p => p.order_id)).size} order(s)</td>
+                            <td className="px-3 py-2.5 text-right tabular-nums">{shown.reduce((a, p) => a + (p.garments || 0), 0)}</td><td className="px-3 py-2.5">{shown.filter(p => p.status === 'PLANNED' && p.state !== 'APPROVED' && p.needed_by && p.needed_by < today).length} late</td><td />
+                            <td className="px-3 py-2.5">{shown.filter(p => p.state === 'SENT').length} with buyer</td><td className="px-3 py-2.5">{shown.filter(p => p.blocks_cutting).length} held</td></tr></tfoot>
+                    </table>
+                </div>
+            )}
+        </div>
     );
 }
