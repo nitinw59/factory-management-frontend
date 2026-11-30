@@ -280,7 +280,9 @@ const V3FloorPage = lazyPage(() => import('./v3/floor/FloorPage'));             
 const V3ReworkStatusPage = lazyPage(() => import('./v3/floor/ReworkStatusPage'));
 const V3SupervisorPage = lazyPage(() => import('./v3/floor/SupervisorPage'));
 const V3ReconciliationsPage = lazyPage(() => import('./v3/reconciliations/ReconciliationsPage'));   // phase 6 (20 Oct 2026)
-const V3ReconciliationPage = lazyPage(() => import('./v3/reconciliations/ReconciliationPage'));   // fabric end bits (19 Oct 2026, phase 3)
+const V3ReconciliationPage = lazyPage(() => import('./v3/reconciliations/ReconciliationPage'));
+const V3OrderTrimsPage = lazyPage(() => import('./v3/reconciliations/OrderTrimsPage'));   // trims by sales order (1 Dec 2026)
+const V3TrimRatesPage = lazyPage(() => import('./v3/masters/TrimRatesPage'));             // standard rates of trims (1 Dec 2026, migration 105)   // fabric end bits (19 Oct 2026, phase 3)
 const V3MaterialReturnsPage = lazyPage(() => import('./v3/returns/MaterialReturnsPage'));   // return slips — cutting room back to the store (21 Oct 2026)
 const V3MaterialReturnPage = lazyPage(() => import('./v3/returns/MaterialReturnPage'));
 const V3ReplacementFabricPage = lazyPage(() => import('./v3/returns/ReplacementFabricPage'));   // fabric for material replacements (21 Oct 2026)
@@ -431,7 +433,9 @@ const appRoutes = (
           <Route path="floor/rework" element={<V3ReworkStatusPage />} />
           <Route path="supervisor" element={<V3SupervisorPage />} />
           <Route path="reconciliations" element={<V3ReconciliationsPage />} />
+          <Route path="reconciliations/order-trims" element={<V3OrderTrimsPage />} />
           <Route path="reconciliations/:id" element={<V3ReconciliationPage />} />
+          <Route path="masters/trim-rates" element={<V3TrimRatesPage />} />
           <Route path="material-returns" element={<V3MaterialReturnsPage />} />
           <Route path="material-returns/:id" element={<V3MaterialReturnPage />} />
           <Route path="replacement-fabric" element={<V3ReplacementFabricPage />} />

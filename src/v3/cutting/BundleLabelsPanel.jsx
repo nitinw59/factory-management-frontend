@@ -3,13 +3,17 @@
 // parts to print — remembered on this device ("let user select parts and save in his local memory", e.g. BACK, FRONT,
 // BELT); print through the BarTender print agent (the bundle-label printer entry); reprint with a reason; jobs (cancel /
 // retry); CSV. Cutting manager and store manager print.
+// 1 Dec 2026 (owner: "i need to mandatorily print all labels let user select bundle to print with option to select all"):
+// every bundle of every part is listed (no part choice remembered per device any more — that let a part go unprinted),
+// each with a tick; the unprinted ones are ticked to start with; select all / none / unprinted / a part at a time; Print
+// sends exactly the ticked unprinted bundles, Reprint the ticked printed ones (with a reason). "X of N printed" stays amber
+// until every bundle has its label.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Printer, RotateCcw, FileDown, RefreshCw, X } from 'lucide-react';
 import { cuttingApi } from '../api/cuttingApi';
 import { apiError } from '../api/mastersApi';
 import { Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading } from '../components/ui';
 
-const PARTS_KEY = 'v3.bundleLabels.parts';   // part names, upper case — the same parts tick on every batch
 const PRINTER_KEY = 'v3.bundleLabels.printer';
 const readJson = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* per-device convenience only */ } };
@@ -19,7 +23,7 @@ const when = (d) => (d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', m
 
 export default function BundleLabelsPanel({ batchId, onClose }) {
     const [d, setD] = useState(null);
-    const [picked, setPicked] = useState(() => new Set(readJson(PARTS_KEY, [])));
+    const [sel, setSel] = useState(null);   // bundle ids ticked (null until the first load: then every unprinted bundle)
     const [printer, setPrinter] = useState(() => readJson(PRINTER_KEY, ''));
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -27,18 +31,25 @@ export default function BundleLabelsPanel({ batchId, onClose }) {
     const [askText, setAskText] = useState('');
     const load = useCallback(() => cuttingApi.bundleLabels(batchId).then(r => {
         setD(r.data);
-        // first time on this device (nothing saved): every part ticked
-        setPicked(p => (p.size ? p : new Set(r.data.parts.map(x => x.name.toUpperCase()))));
+        // first load: every bundle not printed yet is ticked; later loads keep the ticks of bundles that still exist
+        setSel(cur => { const ids = new Set(r.data.bundles.map(b => b.id)); return cur ? new Set([...cur].filter(id => ids.has(id))) : new Set(r.data.bundles.filter(b => !b.printed_at).map(b => b.id)); });
         setPrinter(p => (p && r.data.printers.some(x => x.id === p) ? p : r.data.printers.find(x => x.is_default)?.id || r.data.printers[0]?.id || ''));
     }).catch(err => setError(apiError(err, 'Failed to load the bundles.'))), [batchId]);
     useEffect(() => { load(); }, [load]);
     const active = d?.jobs.some(j => j.status === 'QUEUED' || j.status === 'PRINTING');
     useEffect(() => { if (!active) return undefined; const t = setInterval(load, 5000); return () => clearInterval(t); }, [active, load]);
     const parts = d?.parts || [];
-    const on = (p) => picked.has(p.name.toUpperCase());
-    const toggle = (p) => { const n = new Set(picked); const k = p.name.toUpperCase(); if (n.has(k)) n.delete(k); else n.add(k); setPicked(n); save(PARTS_KEY, [...n]); };
-    const chosen = parts.filter(on);
-    const rows = useMemo(() => (d ? d.bundles.filter(b => picked.has(b.part.toUpperCase())) : []), [d, picked]);
+    const ticked = sel || new Set();
+    const rows = useMemo(() => d?.bundles || [], [d]);
+    const chosenRows = rows.filter(b => ticked.has(b.id));
+    const chosenNew = chosenRows.filter(b => !b.printed_at), chosenAgain = chosenRows.filter(b => b.printed_at);
+    const printedAll = rows.filter(b => b.printed_at).length;
+    const setTo = (list) => setSel(new Set(list.map(b => b.id)));
+    const flip = (id) => setSel(cur => { const n = new Set(cur || []); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+    const partRows = (p) => rows.filter(b => b.part_id === p.id);
+    const partOn = (p) => { const pr = partRows(p); return pr.length > 0 && pr.every(b => ticked.has(b.id)); };
+    const flipPart = (p) => setSel(cur => { const n = new Set(cur || []); const pr = partRows(p); const all = pr.every(b => n.has(b.id)); pr.forEach(b => (all ? n.delete(b.id) : n.add(b.id))); return n; });
+    const allOn = rows.length > 0 && rows.every(b => ticked.has(b.id));
     // Groups in the server's print order: mode 1 roll by roll; mode 2 part × size across the rolls (numbers run on).
     const mode2 = d?.batch?.numbering_mode === 'MODE_2';
     const groups = useMemo(() => {
@@ -48,6 +59,7 @@ export default function BundleLabelsPanel({ batchId, onClose }) {
     }, [rows, mode2]);
     const rollCount = new Set(rows.map(b => b.roll)).size;
     const unprinted = rows.filter(b => !b.printed_at).length;
+    const unprintedParts = [...new Set(rows.filter(b => !b.printed_at).map(b => b.part))];
     const run = async (fn, close) => {
         setBusy(true); setError('');
         try { const r = await fn(); setD(r.data); if (close) close(); } catch (err) { setError(apiError(err, 'Failed.')); } finally { setBusy(false); }
@@ -55,21 +67,28 @@ export default function BundleLabelsPanel({ batchId, onClose }) {
     if (!d) return error ? <ErrorBox text={error} /> : <Loading />;
     const P = d.can_print;
     const pr = d.printers.find(x => x.id === printer);
-    const partIds = chosen.map(p => p.id);
+    const bundleIds = chosenRows.map(b => b.id);
 
     return (
         <div className="space-y-4 w-[min(920px,82vw)] max-h-[82vh] overflow-y-auto">
             <p className="text-sm text-slate-600"><b>#{d.batch.floor_no}</b> {d.batch.batch_code} · {d.batch.style} · {d.batch.order_no}</p>
+            <div className={`flex flex-wrap items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold ${unprinted ? 'bg-amber-50 border border-amber-200 text-amber-900' : 'bg-emerald-50 border border-emerald-200 text-emerald-800'}`}>
+                {unprinted ? <>{printedAll} of {rows.length} bundle labels printed — <span className="font-black">{unprinted} still to print</span> ({unprintedParts.join(', ')}). Every bundle needs its label.</> : <>All {rows.length} bundle labels printed.</>}
+                <button type="button" onClick={load} className="ml-auto p-1.5 rounded-lg border border-current/20 hover:bg-white/60" title="Refresh"><RefreshCw size={14} /></button>
+            </div>
             <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-black uppercase tracking-widest text-slate-500">Parts to print</span>
+                <span className="text-xs font-black uppercase tracking-widest text-slate-500">Select</span>
+                <button type="button" onClick={() => setTo(rows)} className={`px-3 py-1.5 rounded-full border text-sm font-bold ${allOn ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-300'}`}>All {rows.length}</button>
+                <button type="button" onClick={() => setTo(rows.filter(b => !b.printed_at))} className="px-3 py-1.5 rounded-full border text-sm font-bold bg-white text-slate-600 border-slate-300">Not printed {unprinted}</button>
+                <button type="button" onClick={() => setTo([])} className="px-3 py-1.5 rounded-full border text-sm font-bold bg-white text-slate-600 border-slate-300">None</button>
+                <span className="w-px h-6 bg-slate-200" />
                 {parts.map(p => (
-                    <button key={p.id} type="button" onClick={() => toggle(p)} aria-pressed={on(p)}
-                        className={`px-3 py-1.5 rounded-full border text-sm font-bold ${on(p) ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-300'}`}>
-                        {on(p) ? '☑' : '☐'} {p.name} <span className={`text-xs font-normal ${on(p) ? 'text-indigo-100' : 'text-slate-400'}`}>{p.bundles} · {p.printed} printed</span>
+                    <button key={p.id} type="button" onClick={() => flipPart(p)} aria-pressed={partOn(p)} title={`Tick / untick every ${p.name} bundle`}
+                        className={`px-3 py-1.5 rounded-full border text-sm font-bold ${partOn(p) ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-300'}`}>
+                        {partOn(p) ? '☑' : '☐'} {p.name} <span className={`text-xs font-normal ${partOn(p) ? 'text-indigo-100' : 'text-slate-400'}`}>{p.bundles} · {p.printed} printed</span>
                     </button>
                 ))}
-                <span className="text-xs text-slate-400">remembered on this device</span>
-                <button type="button" onClick={load} className="ml-auto p-2 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50" title="Refresh"><RefreshCw size={14} /></button>
+                <span className="ml-auto text-sm text-slate-600"><b>{chosenRows.length}</b> ticked{chosenAgain.length ? ` (${chosenAgain.length} printed before)` : ''}</span>
             </div>
             {P && (
                 <div className="flex flex-wrap items-end gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3">
@@ -81,10 +100,10 @@ export default function BundleLabelsPanel({ batchId, onClose }) {
                     </Field>
                     {pr && <span className={`mb-2 text-xs font-bold ${pr.agent_online ? 'text-emerald-700' : 'text-rose-700'}`}>{pr.agent_online ? 'Agent online' : 'Agent offline — the job waits until it is back'}</span>}
                     <span className="ml-auto flex gap-2">
-                        <button type="button" onClick={async () => { try { const r = await cuttingApi.bundleLabelsCsv(batchId, partIds); const url = URL.createObjectURL(r.data); const a = document.createElement('a'); a.href = url; a.download = `bundle-labels-${d.batch.floor_no}.csv`; a.click(); URL.revokeObjectURL(url); } catch (err) { setError(apiError(err, 'Failed.')); } }}
-                            disabled={!partIds.length} className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm font-bold text-slate-700 disabled:opacity-40"><FileDown size={14} /> CSV</button>
-                        <SecondaryButton disabled={busy || !printer || !partIds.length || active} onClick={() => { setAskText(''); setAsk({ title: `Reprint ${rows.length} bundle label(s)`, hint: `${chosen.map(p => p.name).join(', ')} — every bundle of these parts prints again.`, run: (reason) => cuttingApi.printBundleLabels(batchId, { part_ids: partIds, printer_id: printer, reprint: true, reason }) }); }}><RotateCcw size={14} /> Reprint</SecondaryButton>
-                        <PrimaryButton busy={busy} disabled={busy || !printer || !partIds.length || unprinted === 0 || active} onClick={() => run(() => cuttingApi.printBundleLabels(batchId, { part_ids: partIds, printer_id: printer }))}><Printer size={14} /> Print {unprinted} bundle label(s)</PrimaryButton>
+                        <button type="button" onClick={async () => { try { const r = await cuttingApi.bundleLabelsCsv(batchId, null, bundleIds); const url = URL.createObjectURL(r.data); const a = document.createElement('a'); a.href = url; a.download = `bundle-labels-${d.batch.floor_no}.csv`; a.click(); URL.revokeObjectURL(url); } catch (err) { setError(apiError(err, 'Failed.')); } }}
+                            disabled={!bundleIds.length} className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm font-bold text-slate-700 disabled:opacity-40"><FileDown size={14} /> CSV</button>
+                        <SecondaryButton disabled={busy || !printer || !chosenAgain.length || active} onClick={() => { setAskText(''); setAsk({ title: `Reprint ${chosenAgain.length} bundle label(s)`, hint: `The ticked bundles already printed: ${[...new Set(chosenAgain.map(b => b.part))].join(', ')} — they print again.`, run: (reason) => cuttingApi.printBundleLabels(batchId, { bundle_ids: chosenAgain.map(b => b.id), printer_id: printer, reprint: true, reason }) }); }}><RotateCcw size={14} /> Reprint {chosenAgain.length || ''}</SecondaryButton>
+                        <PrimaryButton busy={busy} disabled={busy || !printer || !chosenNew.length || active} onClick={() => run(() => cuttingApi.printBundleLabels(batchId, { bundle_ids: chosenNew.map(b => b.id), printer_id: printer }))}><Printer size={14} /> Print {chosenNew.length} label{chosenNew.length === 1 ? '' : 's'}</PrimaryButton>
                     </span>
                 </div>
             )}
@@ -93,12 +112,13 @@ export default function BundleLabelsPanel({ batchId, onClose }) {
             <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
                 <table className="w-full text-sm min-w-[880px]">
                     <thead className="text-[11px] font-black uppercase tracking-wider text-slate-500 bg-slate-50 text-left">
-                        <tr><th className="px-3 py-2">Bundle (barcode)</th><th className="px-3 py-2">Style</th><th className="px-3 py-2">Batch</th><th className="px-3 py-2">Roll</th><th className="px-3 py-2">Size</th><th className="px-3 py-2">Colour</th><th className="px-3 py-2">Part</th><th className="px-3 py-2 text-right">Numbers</th><th className="px-3 py-2 text-right">Pieces</th><th className="px-3 py-2">Printed</th></tr>
+                        <tr><th className="px-3 py-2 w-8"><input type="checkbox" checked={allOn} onChange={() => setTo(allOn ? [] : rows)} aria-label="Select all bundles" /></th><th className="px-3 py-2">Bundle (barcode)</th><th className="px-3 py-2">Style</th><th className="px-3 py-2">Batch</th><th className="px-3 py-2">Roll</th><th className="px-3 py-2">Size</th><th className="px-3 py-2">Colour</th><th className="px-3 py-2">Part</th><th className="px-3 py-2 text-right">Numbers</th><th className="px-3 py-2 text-right">Pieces</th><th className="px-3 py-2">Printed</th></tr>
                     </thead>
                     <tbody>
-                        {rows.length === 0 && <tr><td colSpan={10} className="px-3 py-6 text-center text-slate-400">Choose the parts to print.</td></tr>}
+                        {rows.length === 0 && <tr><td colSpan={11} className="px-3 py-6 text-center text-slate-400">No bundles on this batch yet.</td></tr>}
                         {groups.map(([, list]) => list.map((b, i) => (
-                            <tr key={b.id} className={`border-t ${i === 0 ? 'border-slate-300' : 'border-slate-100'}`}>
+                            <tr key={b.id} onClick={() => flip(b.id)} className={`border-t cursor-pointer ${i === 0 ? 'border-slate-300' : 'border-slate-100'} ${ticked.has(b.id) ? 'bg-indigo-50/60' : 'hover:bg-slate-50'} ${!b.printed_at ? '' : 'text-slate-500'}`}>
+                                <td className="px-3 py-1.5"><input type="checkbox" checked={ticked.has(b.id)} readOnly aria-label={`Select ${b.bundle_code}`} /></td>
                                 <td className="px-3 py-1.5 font-mono font-black text-slate-900">{b.bundle_code}{b.source === 'LABEL' ? <span className="ml-1 text-[10px] font-sans font-bold text-slate-400">label only</span> : null}</td>
                                 <td className="px-3 py-1.5 text-xs text-slate-600">{b.style}</td>
                                 <td className="px-3 py-1.5 font-bold">#{b.batch}</td>
@@ -108,10 +128,10 @@ export default function BundleLabelsPanel({ batchId, onClose }) {
                                 <td className="px-3 py-1.5 font-semibold">{b.part}</td>
                                 <td className="px-3 py-1.5 text-right tabular-nums">{b.seq_from} – {b.seq_to}</td>
                                 <td className="px-3 py-1.5 text-right tabular-nums">{b.pieces}</td>
-                                <td className="px-3 py-1.5 text-xs">{b.printed_at ? <span className="text-emerald-700 font-bold">{when(b.printed_at)}</span> : <span className="text-slate-400">—</span>}</td>
+                                <td className="px-3 py-1.5 text-xs">{b.printed_at ? <span className="text-emerald-700 font-bold">{when(b.printed_at)}</span> : <span className="font-bold text-amber-700">not yet</span>}</td>
                             </tr>
                         )))}
-                        {rows.length > 0 && <tr className="border-t-2 border-slate-300 bg-slate-50 font-black text-slate-700"><td className="px-3 py-2" colSpan={7}>{rows.length} bundle(s) · {rollCount} roll(s) · {chosen.length} part(s){mode2 ? ' · mode 2: per part and size across the rolls' : ''}</td><td className="px-3 py-2" /><td className="px-3 py-2 text-right tabular-nums">{rows.reduce((a, b) => a + b.pieces, 0)}</td><td className="px-3 py-2 text-xs">{rows.length - unprinted} printed</td></tr>}
+                        {rows.length > 0 && <tr className="border-t-2 border-slate-300 bg-slate-50 font-black text-slate-700"><td className="px-3 py-2" colSpan={8}>{rows.length} bundle(s) · {chosenRows.length} ticked · {rollCount} roll(s) · {parts.length} part(s){mode2 ? ' · mode 2: per part and size across the rolls' : ''}</td><td className="px-3 py-2" /><td className="px-3 py-2 text-right tabular-nums">{rows.reduce((a, b) => a + b.pieces, 0)}</td><td className="px-3 py-2 text-xs">{rows.length - unprinted} printed</td></tr>}
                     </tbody>
                 </table>
             </div>

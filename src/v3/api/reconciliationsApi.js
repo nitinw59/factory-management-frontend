@@ -11,4 +11,6 @@ export const reconciliationsApi = {
     approve: (id, note) => api.post(`/v3/reconciliations/${id}/approve`, { note }),
     sendBack: (id, reason) => api.post(`/v3/reconciliations/${id}/send-back`, { reason }),
     acknowledge: (id, data) => api.post(`/v3/reconciliations/${id}/acknowledge`, data),   // { note?, approve? }
+    trimOrders: () => api.get('/v3/reconciliations/trim-orders'),                       // trims by sales order (1 Dec 2026)
+    orderTrims: (orderId) => api.get(`/v3/reconciliations/orders/${orderId}/trims`),
 };

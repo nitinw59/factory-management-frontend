@@ -19,10 +19,10 @@ export const cuttingApi = {
     unfinalize: (id, reason) => api.post(`/v3/cutting/batches/${id}/unfinalize`, { reason }),
     // 24 Oct 2026: bundle barcode labels (BarTender print agent) — cutting manager / store manager print
     bundleLabels: (id) => api.get(`/v3/cutting/batches/${id}/bundle-labels`),
-    printBundleLabels: (id, data) => api.post(`/v3/cutting/batches/${id}/bundle-labels/print`, data),   // { part_ids, printer_id, reprint?, reason? }
+    printBundleLabels: (id, data) => api.post(`/v3/cutting/batches/${id}/bundle-labels/print`, data),   // { bundle_ids | part_ids, printer_id, reprint?, reason? }
     cancelBundleLabelJob: (id, jobId, reason) => api.post(`/v3/cutting/batches/${id}/bundle-labels/jobs/${jobId}/cancel`, { reason }),
     retryBundleLabelJob: (id, jobId, data) => api.post(`/v3/cutting/batches/${id}/bundle-labels/jobs/${jobId}/retry`, data || {}),
-    bundleLabelsCsv: (id, partIds) => api.get(`/v3/cutting/batches/${id}/bundle-labels/csv`, { params: { parts: (partIds || []).join(',') }, responseType: 'blob' }),
+    bundleLabelsCsv: (id, partIds, bundleIds) => api.get(`/v3/cutting/batches/${id}/bundle-labels/csv`, { params: { parts: (partIds || []).join(',') || undefined, bundles: (bundleIds || []).join(',') || undefined }, responseType: 'blob' }),
     // End bit labels (28 Oct 2026)
     endBitLabels: (id) => api.get(`/v3/cutting/batches/${id}/end-bit-labels`),
     printEndBitLabels: (id, data) => api.post(`/v3/cutting/batches/${id}/end-bit-labels/print`, data),   // { end_bit_ids, printer_id, reason? }

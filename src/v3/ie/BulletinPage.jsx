@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import * as XLSX from 'xlsx';
-import { ArrowDown, ArrowUp, Plus, Trash2, FileSpreadsheet, Send, Undo2, CheckCircle2, XCircle, Copy, Download, AlertTriangle, Flame } from 'lucide-react';
+import { ArrowDown, ArrowUp, Plus, Trash2, FileSpreadsheet, Send, Undo2, CheckCircle2, XCircle, Copy, Download, AlertTriangle, Flame, QrCode } from 'lucide-react';
 import Modal from '../../shared/Modal';
 import { ieApi } from '../api/ieApi';
 import { apiError } from '../api/mastersApi';
@@ -14,6 +14,7 @@ import { PrimaryButton, SecondaryButton, ErrorBox, Loading, Field, inputCls } fr
 import { ObStatusBadge, computeOb, n2, n3, rupees, rate4, GRADES } from './obShared';
 import { parseObSheet } from './obSheet';
 import { downloadObTemplate } from './obTemplateDownload';
+import OperationLabelsPanel from './OperationLabelsPanel';
 
 const EDITABLE = ['DRAFT', 'REJECTED'];
 const HEAD_KEYS = ['shift_minutes', 'allowance_pct', 'avg_eff_pct', 'peak_eff_pct', 'planned_operators', 'planned_helpers', 'planned_ironers', 'notes'];
@@ -137,6 +138,7 @@ export default function BulletinPage() {
                 </div>
                 <div className="ml-auto flex flex-wrap items-center gap-2">
                     <SecondaryButton onClick={() => exportExcel(ob, head, enriched, calc)} title="The bulletin with its figures, to read or print"><Download size={14} /> Excel</SecondaryButton>
+                    {perms.edit && ob.status === 'APPROVED' && <SecondaryButton onClick={() => setModal('labels')} title="A QR label per operation to stick on the machine — A4 sheet or the label printer"><QrCode size={14} /> Operation labels</SecondaryButton>}
                     {editable && <SecondaryButton onClick={() => run('template', () => downloadObTemplate(ob.style_id, { versionNo: ob.version_no, head,
                         ops: enriched.map(r => ({ ...r, part_name: ob.parts.find(p => p.id === r.style_part_id)?.part_name || null })) }))} disabled={!!busy}
                         title="These operations in the upload template — edit in Excel, then Import from Excel"><FileSpreadsheet size={14} /> {busy === 'template' ? 'Making…' : 'Excel template'}</SecondaryButton>}
@@ -291,6 +293,7 @@ export default function BulletinPage() {
             </div>
             <History list={ob.history} />
 
+            {modal === 'labels' && <OperationLabelsPanel obId={ob.id} onClose={() => setModal(null)} />}
             {modal === 'import' && <ImportModal ob={ob} dirty={dirty} onClose={() => setModal(null)} onDone={(data) => { adopt(data); setReport(data.import_report); setModal(null); }} />}
             {modal === 'reject' && <RejectModal ob={ob} onClose={() => setModal(null)} onDone={(data) => { adopt(data); setModal(null); }} />}
             {modal === 'approve' && <ApproveModal ob={ob} onClose={() => setModal(null)} onDone={(data) => { adopt(data); setModal(null); }} />}

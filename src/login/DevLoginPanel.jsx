@@ -2,6 +2,8 @@
 // Shown only in a development build (`npm start`) opened on this machine, and only when the backend answers
 // /api/auth/dev/users — which it does only with DEV_LOGIN=true, a local database and a request from this machine
 // (see factory-management-backend/routes/devLoginRoutes.js). A production build never contains it.
+// 30 Nov 2026: also on a phone / tablet on the Wi-Fi (the page opened at the Mac's local network address) when the
+// backend has DEV_LOGIN_LAN=true — the PIN (DEV_LOGIN_PIN) is asked once per browser session.
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { API_BASE_URL } from '../utils/api';
@@ -10,9 +12,15 @@ const RECENT_KEY = 'devLogin.recent';
 const readRecent = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch { return []; } };
 const saveRecent = (id) => { try { localStorage.setItem(RECENT_KEY, JSON.stringify([id, ...readRecent().filter(x => x !== id)].slice(0, 6))); } catch { /* private window */ } };
 const roleLabel = (r) => String(r || 'no role').replace(/_/g, ' ');
+const PIN_KEY = 'devLogin.pin';
+const readPin = () => { try { return sessionStorage.getItem(PIN_KEY) || ''; } catch { return ''; } };
+const savePin = (p) => { try { if (p) sessionStorage.setItem(PIN_KEY, p); else sessionStorage.removeItem(PIN_KEY); } catch { /* private window */ } };
+const LAN_HOST = /^(192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/;
+const onThisMachine = () => ['localhost', '127.0.0.1'].includes(window.location.hostname);
 
 export const devLoginPossible = () => process.env.NODE_ENV === 'development'
-    && ['localhost', '127.0.0.1'].includes(window.location.hostname);
+    && (onThisMachine() || LAN_HOST.test(window.location.hostname));
+const pinHeaders = (pin) => (pin ? { 'X-Dev-Pin': pin } : {});
 
 export default function DevLoginPanel() {
     const navigate = useNavigate();
@@ -20,12 +28,20 @@ export default function DevLoginPanel() {
     const [q, setQ] = useState('');
     const [busy, setBusy] = useState(null);
     const [error, setError] = useState('');
+    const [pinAsk, setPinAsk] = useState(null);   // { error } when the local network needs the PIN
+    const [pin, setPin] = useState('');
     const recent = readRecent();
 
+    const loadUsers = (p) => fetch(`${API_BASE_URL}/api/auth/dev/users`, { headers: pinHeaders(p) }).then(async r => {
+        if (r.ok) { setUsers(await r.json()); setPinAsk(null); return; }
+        const d = await r.json().catch(() => null);
+        if (r.status === 401 || r.status === 429) { savePin(''); setPinAsk({ error: p ? (d?.error || 'Wrong PIN.') : '' }); return; }
+        setUsers(null);
+    }).catch(() => setUsers(null));
     useEffect(() => {
         if (!devLoginPossible()) return;
-        fetch(`${API_BASE_URL}/api/auth/dev/users`).then(r => (r.ok ? r.json() : null)).then(setUsers).catch(() => setUsers(null));
-    }, []);
+        loadUsers(readPin());
+    }, []);   // eslint-disable-line react-hooks/exhaustive-deps
 
     const groups = useMemo(() => {
         const s = q.trim().toLowerCase();
@@ -35,12 +51,24 @@ export default function DevLoginPanel() {
         return [...m.entries()];
     }, [users, q]);
 
+    if (pinAsk) return (
+        <form className="w-full mt-6 rounded-xl border-2 border-dashed border-amber-400 bg-amber-50/70 p-3" onSubmit={e => { e.preventDefault(); savePin(pin.trim()); loadUsers(pin.trim()); }}>
+            <p className="text-[11px] font-black uppercase tracking-widest text-amber-800">Test mode — local network</p>
+            <p className="text-[11px] text-amber-900/80 mb-2">Enter the test mode PIN (DEV_LOGIN_PIN in the backend's .env).</p>
+            <div className="flex gap-2">
+                <input value={pin} onChange={e => setPin(e.target.value)} type="password" inputMode="numeric" autoComplete="off" placeholder="PIN" autoFocus
+                    className="flex-1 px-3 py-1.5 text-sm border border-amber-300 rounded-lg bg-white focus:outline-none focus:border-amber-500" />
+                <button type="submit" disabled={!pin.trim()} className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-sm font-bold disabled:opacity-50">Unlock</button>
+            </div>
+            {pinAsk.error && <p className="text-xs font-semibold text-rose-700 mt-1.5">{pinAsk.error}</p>}
+        </form>
+    );
     if (!users) return null;
 
     const loginAs = async (u) => {
         setBusy(u.id); setError('');
         try {
-            const r = await fetch(`${API_BASE_URL}/api/auth/dev/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: u.id }) });
+            const r = await fetch(`${API_BASE_URL}/api/auth/dev/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...pinHeaders(readPin()) }, body: JSON.stringify({ userId: u.id }) });
             const d = await r.json().catch(() => ({}));
             if (!r.ok || !d.token) throw new Error(d.error || 'Test login refused.');
             saveRecent(u.id);
@@ -59,7 +87,7 @@ export default function DevLoginPanel() {
 
     return (
         <div className="w-full mt-6 rounded-xl border-2 border-dashed border-amber-400 bg-amber-50/70 p-3">
-            <p className="text-[11px] font-black uppercase tracking-widest text-amber-800">Test mode — local only</p>
+            <p className="text-[11px] font-black uppercase tracking-widest text-amber-800">Test mode — {onThisMachine() ? 'local only' : 'local network'}</p>
             <p className="text-[11px] text-amber-900/80 mb-2">Log in as any user without Google ({users.length} users).</p>
             <input value={q} onChange={e => setQ(e.target.value)} placeholder="Name, email or role" autoFocus
                 className="w-full px-3 py-1.5 text-sm border border-amber-300 rounded-lg bg-white focus:outline-none focus:border-amber-500 mb-2" />

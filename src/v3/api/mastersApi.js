@@ -20,6 +20,11 @@ export const mastersApi = {
     updateTrimType: (id, data) => api.put(`${base}/trim-types/${id}`, data),
 
     trimItems: (params) => api.get(`${base}/trim-items`, { params }),
+    // standard rates of trim items (1 Dec 2026, migration 105) — the price roles only
+    trimRates: (params) => api.get(`${base}/trim-rates`, { params }),
+    saveTrimRate: (id, data) => api.put(`${base}/trim-rates/${id}`, data),           // { standard_rate (null clears), note? }
+    importTrimRates: (data) => api.post(`${base}/trim-rates/import`, data),           // { rows: [{ item_id, standard_rate, row }], note?, apply }
+    trimRateLog: (id) => api.get(`${base}/trim-rates/${id}/log`),
     createTrimItem: (data) => api.post(`${base}/trim-items`, data),
     updateTrimItem: (id, data) => api.put(`${base}/trim-items/${id}`, data),
     trimItemLedger: (id) => api.get(`${base}/trim-items/${id}/ledger`),

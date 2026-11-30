@@ -25,6 +25,7 @@ const TRIM_COLS = [['kit_qty', 'Kit'], ['handed', 'Handed'], ['not_handed', 'Not
 const STAGE_ROWS = [['approved_first', 'Approved first time'], ['approved_after_rework', 'Approved after rework'], ['repaired_now', 'Repaired at once'], ['repaired_after_rework', 'Repaired after rework'],
     ['replaced', 'Replaced (new material), then passed'], ['recut', 'Re-cut replacement (before 18 Oct)'], ['rejected', 'Rejected (floor in-charge)'], ['still_open', 'Still in rework / replacement'], ['not_checked', 'Not checked']];
 
+const r2x = (n) => Math.round(Number(n || 0) * 100) / 100;
 // prices = false (the stores, 29 Oct 2026): quantities only — the API leaves rates and values out.
 function exportExcel(r, prices = true, detail = null) {
     const wb = XLSX.utils.book_new();
@@ -41,7 +42,10 @@ function exportExcel(r, prices = true, detail = null) {
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(f.rejected_list.map(x => ({ Item: x.label, Part: x.part_name || '', Reason: x.reason, Was: x.previous_status, By: x.rejected_by }))), 'Rejected');
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(f.defects.map(d => ({ Code: d.code, Defect: d.description, Count: d.n }))), 'Defects');
     } else {
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(f.items.map(x => ({ Item: x.label, Unit: x.uom, Kit: x.kit_qty, Handed: x.handed, 'Not handed': x.not_handed, Returned: x.returned, Net: x.net, Used: x.used, 'Over (+) / under (−)': x.variance, ...(prices ? { Rate: x.rate, 'Lost value': x.lost_value } : {}) }))), 'Trims');
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...f.items.map(x => ({ Item: x.label, Unit: x.uom, Kit: x.kit_qty, Handed: x.handed, 'Not handed': x.not_handed, Returned: x.returned, Net: x.net, Used: x.used, 'Over (+) / under (−)': x.variance,
+            ...(prices ? { Rate: x.rate, 'Rate from': x.rate_source_label || (x.rate == null ? 'no rate' : ''), 'Kit value': x.kit_value, 'Handed value': x.handed_value, 'Used value': x.used_value, 'Net value': x.net_value, 'Over / under value': x.variance_value } : {}) })),
+            ...(prices && f.money ? [{ Item: 'Total (priced items)', 'Kit value': f.money.kit_value, 'Handed value': f.money.handed_value, 'Used value': f.money.used_value, 'Net value': f.money.net_value, 'Over / under value': r2x(f.money.lost_value - f.money.saved_value) },
+                { Item: `Trim cost a garment — planned ${f.money.cost_per_garment_planned ?? '—'}, actual ${f.money.cost_per_garment_actual ?? '—'}` }] : [])]), 'Trims');
     }
     // Flagged rows behind the figures (31 Oct 2026) — one line per flagged row (a row shown under two figures once).
     if (detail?.sections) {
@@ -273,17 +277,27 @@ export default function ReconciliationPage() {
 
             {r.kind === 'TRIM' && (
                 <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto mb-4">
-                    <p className="px-4 pt-3 text-sm text-slate-600">{f.trim_order_no || f.kit_no} · {f.garments_cut} garments cut{f.garments_rejected ? ` · ${f.garments_rejected} rejected (left out of "used")` : ''} · used = good garments × the kit's per-garment rate</p>
+                    <p className="px-4 pt-3 text-sm text-slate-600">{f.trim_order_no || f.kit_no} · {f.garments_cut} garments cut{f.garments_rejected ? ` · ${f.garments_rejected} rejected (left out of "used")` : ''} · used = good garments × the kit's quantity a garment</p>
+                    {prices && f.money && (
+                        <div className="px-4 pt-3 grid grid-cols-2 md:grid-cols-5 gap-2">
+                            {[['Kit value', money(f.money.kit_value), 'what the kit was planned at'], ['Net handed', money(f.money.net_value), 'handed − returned'], ['Used', money(f.money.used_value), 'good garments × the kit rate'],
+                                ['Lost / under', `${money(f.money.lost_value)} / ${money(f.money.saved_value)}`, 'lost = handed, not used or returned · under = used more than handed (still owed)'],
+                                ['Trim cost a garment', `₹${fmt(f.money.cost_per_garment_actual ?? 0, 2)}`, `actual (net ÷ good garments) · planned ₹${fmt(f.money.cost_per_garment_planned ?? 0, 2)}`]].map(([l, v, sub]) => (
+                                <div key={l} className="border border-slate-200 rounded-lg px-3 py-2"><p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{l}</p><p className="text-base font-black text-slate-900 tabular-nums">{v}</p><p className="text-[11px] text-slate-500">{sub}</p></div>))}
+                        </div>)}
+                    {prices && f.money?.unpriced_items > 0 && <p className="px-4 pt-2 text-xs text-amber-800">{f.money.unpriced_items} item(s) have no rate — counted, not valued. Give them a standard rate in Masters → Trim rates.</p>}
                     <table className="w-full text-sm min-w-[860px]">
-                        <thead className="text-xs font-bold text-slate-500 uppercase tracking-wider text-right"><tr><th className="px-3 py-2 text-left">Item</th><th className="px-3 py-2">Kit</th><th className="px-3 py-2">Handed</th><th className="px-3 py-2">Not handed</th><th className="px-3 py-2">Returned</th><th className="px-3 py-2">Net</th><th className="px-3 py-2">Used</th><th className="px-3 py-2">Over / under</th>{prices && <th className="px-3 py-2">Value</th>}</tr></thead>
+                        <thead className="text-xs font-bold text-slate-500 uppercase tracking-wider text-right"><tr><th className="px-3 py-2 text-left">Item</th>{TRIM_COLS.map(([k, l]) => <th key={k} className="px-3 py-2">{l}</th>)}{prices && <><th className="px-3 py-2">Kit value</th><th className="px-3 py-2">Used value</th><th className="px-3 py-2">Net value</th><th className="px-3 py-2">Over / under value</th></>}</tr></thead>
                         <tbody>{f.items.map(x => (
                             <tr key={x.item_id} className="border-t border-slate-100 text-right tabular-nums">
-                                <td className="px-3 py-2 text-left font-semibold text-slate-800">{x.label}<span className="block text-xs font-normal text-slate-500">{x.uom}</span></td>
+                                <td className="px-3 py-2 text-left font-semibold text-slate-800">{x.label}<span className="block text-xs font-normal text-slate-500">{x.uom}{prices ? (x.rate != null ? ` · ₹${fmt(x.rate, 4)} a ${x.uom} (${x.rate_source_label || 'rate'})` : ' · no rate') : ''}</span></td>
                                 {TRIM_COLS.slice(0, 6).map(([k]) => <td key={k} className={`px-3 py-2 ${k === 'net' ? 'font-semibold' : ''}`}><Drill detail={detail} section={x.item_id} col={k} onOpen={(sct, c) => openDrill(sct, c)}>{fmt(x[k])}</Drill></td>)}
                                 <td className={`px-3 py-2 font-bold ${x.variance > 0.0005 ? 'text-rose-700' : x.variance < -0.0005 ? 'text-amber-700' : 'text-emerald-700'}`}><Drill detail={detail} section={x.item_id} col="variance" onOpen={(sct, c) => openDrill(sct, c)}>{x.variance > 0 ? '+' : ''}{fmt(x.variance)}</Drill></td>
-                                {prices && <td className="px-3 py-2">{money(x.lost_value)}</td>}
+                                {prices && <><td className="px-3 py-2">{money(x.kit_value)}</td><td className="px-3 py-2">{money(x.used_value)}</td><td className="px-3 py-2 font-semibold">{money(x.net_value)}</td>
+                                    <td className={`px-3 py-2 font-bold ${x.variance_value > 0.004 ? 'text-rose-700' : x.variance_value < -0.004 ? 'text-amber-700' : ''}`}>{x.variance_value == null ? '—' : `${x.variance_value > 0 ? '+' : ''}${money(x.variance_value)}`}</td></>}
                             </tr>
                         ))}</tbody>
+                        {prices && f.money && <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-700 text-right tabular-nums"><tr><td className="px-3 py-2 text-left" colSpan={1 + TRIM_COLS.length}>{f.items.length} item(s){f.money.unpriced_items ? ` · ${f.money.unpriced_items} without a rate (not valued)` : ''}</td><td className="px-3 py-2">{money(f.money.kit_value)}</td><td className="px-3 py-2">{money(f.money.used_value)}</td><td className="px-3 py-2">{money(f.money.net_value)}</td><td className="px-3 py-2">{money(r2x(f.money.lost_value - f.money.saved_value))}</td></tr></tfoot>}
                     </table>
                     <p className="px-4 pb-3 text-xs text-slate-500">Over (+) = handed and not used or returned: lost / unaccounted. Under (−) = used more than handed.</p>
                 </div>

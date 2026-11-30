@@ -21,4 +21,10 @@ export const ieApi = {
     withdraw: (id) => api.post(`/v3/ie/bulletins/${id}/withdraw`),
     approve: (id) => api.post(`/v3/ie/bulletins/${id}/approve`),
     reject: (id, reason) => api.post(`/v3/ie/bulletins/${id}/reject`, { reason }),
+    // operation QR labels on the label printer (1 Dec 2026, migration 103)
+    opLabels: (id) => api.get(`/v3/ie/bulletins/${id}/operation-labels`),
+    printOpLabels: (id, data) => api.post(`/v3/ie/bulletins/${id}/operation-labels/print`, data),   // { operation_ids, printer_id, reason? }
+    cancelOpLabelJob: (id, jobId, reason) => api.post(`/v3/ie/bulletins/${id}/operation-labels/jobs/${jobId}/cancel`, { reason }),
+    retryOpLabelJob: (id, jobId, printerId) => api.post(`/v3/ie/bulletins/${id}/operation-labels/jobs/${jobId}/retry`, { printer_id: printerId }),
+    opLabelsCsv: (id) => api.get(`/v3/ie/bulletins/${id}/operation-labels/csv`, { responseType: 'blob' }),
 };

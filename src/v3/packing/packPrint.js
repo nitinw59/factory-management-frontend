@@ -65,11 +65,30 @@ export function exportDispatchNote(d, company = null, assets = {}) {
             ['Vehicle no.', d.vehicle_no || '', 'Invoice no.', d.invoice_no || ''],
             ['Transporter', d.transporter || '', 'LR no.', d.lr_no || ''],
             ...(d.source_line ? [['Batch ID', `#${d.source_floor_no} · ${d.source_batch_code}`, 'From line', `${d.source_line} (${d.source_stage})`]] : []),
+            ...(d.many_batches ? [['Batches', [...new Set((d.batches || []).map(b => `#${b.floor_no}`))].join(', '), 'Pcs', String(d.qty)]] : []),
         ],
         styles: { ...GRID.styles, fontSize: 8.5, cellPadding: 1.5 }, columnStyles: { 0: { fontStyle: 'bold', cellWidth: 26 }, 2: { fontStyle: 'bold', cellWidth: 24 } },
     });
+    // 1 Dec 2026 (migration 104): a receipt of many batches — the batch breakdown, then each line with its batch.
+    if (d.many_batches && d.batches?.length) {
+        autoTable(doc, {
+            ...GRID, startY: doc.lastAutoTable.finalY + 5, margin: { left: M, right: M },
+            head: [['Batch', 'Batch code', 'From line', 'Stage', 'Pcs']],
+            body: [...d.batches.map(b => [`#${b.floor_no}`, b.batch_code || '', b.line || '', b.stage || '', b.qty]),
+                [{ content: `Total · ${new Set(d.batches.map(b => b.batch_id)).size} batch(es)`, colSpan: 4, styles: { fontStyle: 'bold' } }, { content: String(d.batches.reduce((a, b) => a + b.qty, 0)), styles: { fontStyle: 'bold' } }]],
+            styles: { ...GRID.styles, fontSize: 8, cellPadding: 1.3 }, columnStyles: { 4: { halign: 'right' } },
+        });
+    }
     // 20 Oct 2026 (phase 7): quantity notes list colour × size lines and the boxes typed for the paperwork.
-    if (d.lines?.length) {
+    if (d.lines?.length && d.many_batches) {
+        autoTable(doc, {
+            ...GRID, startY: doc.lastAutoTable.finalY + 5, margin: { left: M, right: M },
+            head: [['Batch', 'Line', 'Style', 'Colour', 'Size', 'Pcs']],
+            body: [...d.lines.map(l => [`#${l.source_floor_no ?? ''}`, `L${l.line_no}`, l.style_code, l.colour, l.size, l.qty]),
+                [{ content: `Total${d.boxes != null ? ` · ${d.boxes} box(es)` : ''}`, colSpan: 5, styles: { fontStyle: 'bold' } }, { content: String(d.lines.reduce((s2, l) => s2 + l.qty, 0)), styles: { fontStyle: 'bold' } }]],
+            styles: { ...GRID.styles, fontSize: 8, cellPadding: 1.3 }, columnStyles: { 5: { halign: 'right' } },
+        });
+    } else if (d.lines?.length) {
         autoTable(doc, {
             ...GRID, startY: doc.lastAutoTable.finalY + 5, margin: { left: M, right: M },
             head: [['Line', 'Style', 'Colour', 'Size', 'Pcs']],

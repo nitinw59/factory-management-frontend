@@ -3,9 +3,13 @@
 // (tap, or scan their ID card) and taps an operation; taps a person on an operation to move them or take them off. Each
 // operation shows the people on it against the bulletin's workstations and balanced need, and what it can make per hour; the
 // bottleneck says what the line can make in a shift. Tablet first (the supervisor walks the line); every move is kept.
+// 1 Dec 2026 (owner: "same qr will be used by supervisor to select and assign operator to build layout"): the operation can
+// be picked first — scan the QR label on the machine (OPN-<id>, printed from the bulletin) or tap the operation — then scan
+// the person's ID card or tap them; the camera reads both codes on a tablet without a scanner.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Play, ScanLine, X, ArrowRightLeft, UserMinus, AlertTriangle, Flame, Users, ChevronDown, Printer } from 'lucide-react';
+import { Play, ScanLine, X, ArrowRightLeft, UserMinus, AlertTriangle, Flame, Users, ChevronDown, Printer, Camera, Crosshair } from 'lucide-react';
+import CameraScan from '../components/CameraScan';
 import Modal from '../../shared/Modal';
 import { layoutApi, operatorsApi } from '../api/layoutApi';
 import { apiError } from '../api/mastersApi';
@@ -26,6 +30,8 @@ export default function LineLayoutPage() {
     const [board, setBoard] = useState(null);
     const [tab, setTab] = useState(null);           // layout id
     const [picked, setPicked] = useState(null);      // person id waiting to be placed
+    const [pickedOp, setPickedOp] = useState(null);  // operation id waiting for a person (scanned QR or tapped)
+    const [camera, setCamera] = useState(false);
     const [chip, setChip] = useState(null);          // { slot_id, employee_id, name, opId }
     const [confirm, setConfirm] = useState(null);    // { body, message }
     const [starting, setStarting] = useState(false);
@@ -45,7 +51,8 @@ export default function LineLayoutPage() {
             setTab(t => (r.data.layouts.some(l => l.id === t) ? t : r.data.layouts[r.data.layouts.length - 1]?.id || null));
         }).catch(err => setError(apiError(err, 'Failed to load the line.')));
     }, [lineId, date]);
-    useEffect(() => { setBoard(null); setPicked(null); setError(''); load(); }, [load]);
+    useEffect(() => { setBoard(null); setPicked(null); setPickedOp(null); setError(''); load(); }, [load]);
+    useEffect(() => { setPickedOp(null); }, [tab]);
 
     const layout = board?.layouts.find(l => l.id === tab) || null;
     const personOf = useMemo(() => new Map((board?.people || []).map(p => [p.id, p])), [board]);
@@ -60,26 +67,44 @@ export default function LineLayoutPage() {
         } finally { setBusy(false); }
     };
     // place the picked person; a person on another line comes back as confirm_needed → the confirm modal calls fn(true)
-    const place = (opId) => {
-        if (!picked || !layout) return;
-        const emp = picked; const lid = layout.id;
-        const fn = async (c = false) => { await layoutApi.assign(lid, { ob_operation_id: opId, employee_id: emp, confirm: c }); setPicked(null); };
+    const placeOn = (opId, emp) => {
+        if (!emp || !layout) return;
+        const lid = layout.id;
+        const fn = async (c = false) => { await layoutApi.assign(lid, { ob_operation_id: opId, employee_id: emp, confirm: c }); setPicked(null); setPickedOp(null); };
         act(fn);
     };
+    const place = (opId) => placeOn(opId, picked);
+    // a person tapped or scanned: onto the operation picked first, else held until an operation is tapped / scanned
+    const choosePerson = (id) => { if (id && pickedOp && editable) placeOn(pickedOp, id); else setPicked(id); };
+    const scrollToOp = (id) => setTimeout(() => document.getElementById(`op-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
+    const pickOp = (id) => setPickedOp(cur => (String(cur) === String(id) ? null : id));   // a tap toggles
+    const selectOp = (id) => { setPickedOp(id); scrollToOp(id); };                         // a scan selects
 
     // ID card scanner (keyboard wedge): a code typed fast and ended with Enter picks the person
     const [scan, setScan] = useState('');
     const scanRef = useRef(null);
-    const onScan = async (e) => {
-        e.preventDefault();
-        const code = scan.trim(); setScan('');
+    const handleCode = async (raw) => {
+        const code = String(raw || '').trim();
         if (!code) return;
-        try { const { data } = await operatorsApi.byCard(code); setPicked(data.id); setError(''); if (!personOf.has(data.id)) await load(); }
+        const op = /^OPN-(\d+)$/i.exec(code);
+        if (op) {   // an operation label: pick the operation (on this layout, or switch to the layout that has it)
+            const id = op[1];
+            const here = layout?.operations.find(o => String(o.id) === id);
+            const other = !here && board?.layouts.find(l => l.operations.some(o => String(o.id) === id));
+            if (!here && !other) return setError(`${code.toUpperCase()} is not on ${board?.line.name || 'this line'}'s layout today — another stage or style, or a label of an older bulletin version (print the new labels).`);
+            setError('');
+            if (other) setTab(other.id);
+            if (picked && here && editable) return placeOn(id, picked);
+            return setTimeout(() => selectOp(id), other ? 80 : 0);
+        }
+        try { const { data } = await operatorsApi.byCard(code); setError(''); if (!personOf.has(data.id)) await load(); choosePerson(data.id); }
         catch (err) { setError(apiError(err, `Card ${code} not found.`)); }
     };
+    const onScan = async (e) => { e.preventDefault(); const code = scan; setScan(''); await handleCode(code); };
 
     if (!lines) return error ? <ErrorBox text={error} /> : <Loading />;
     const pickedP = picked ? personOf.get(picked) : null;
+    const pickedO = pickedOp && layout ? layout.operations.find(o => String(o.id) === String(pickedOp)) : null;
     const t = layout?.totals;
     const shortOfTarget = t?.bottleneck && t.target_peak && t.bottleneck.per_shift < t.target_peak;
 
@@ -131,14 +156,22 @@ export default function LineLayoutPage() {
                     </div>
 
                     <div className="grid lg:grid-cols-[minmax(0,1fr)_330px] gap-3 items-start">
-                        <Operations layout={layout} picked={pickedP} editable={editable} onPlace={(opId) => place(opId)} onChip={(c) => editable && setChip(c)} />
-                        <People board={board} layout={layout} picked={picked} setPicked={setPicked} editable={editable}
-                            scan={scan} setScan={setScan} onScan={onScan} scanRef={scanRef} />
+                        <Operations layout={layout} picked={pickedP} pickedOp={pickedO?.id} editable={editable} onPlace={(opId) => place(opId)} onPickOp={pickOp} onChip={(c) => editable && setChip(c)} />
+                        <People board={board} layout={layout} picked={picked} setPicked={choosePerson} editable={editable}
+                            scan={scan} setScan={setScan} onScan={onScan} scanRef={scanRef} onCamera={() => setCamera(true)} />
                     </div>
                     <Moves layout={layout} />
                 </>)}
             </>)}
 
+            {pickedO && !pickedP && editable && (
+                <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 bg-slate-800 text-white rounded-2xl shadow-xl px-4 py-3 text-sm max-w-[92vw]">
+                    <Crosshair size={18} />
+                    <span><b>#{pickedO.seq_no} {pickedO.name}</b> ({n2(pickedO.people)} of {n2(pickedO.balanced_ws)}) — scan an ID card or tap a person to put them here</span>
+                    <button type="button" onClick={() => setPickedOp(null)} className="p-1 rounded-lg hover:bg-slate-700" aria-label="Cancel"><X size={18} /></button>
+                </div>
+            )}
+            {camera && <CameraScan title="Scan the operation QR or the ID card" onClose={() => setCamera(false)} onCode={(c) => { setCamera(false); handleCode(c); }} />}
             {pickedP && editable && layout && (
                 <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 bg-indigo-700 text-white rounded-2xl shadow-xl px-4 py-3 text-sm">
                     <Users size={18} />
@@ -169,7 +202,7 @@ function Stat({ label, value, sub, tone }) {
 }
 
 // The operations of the line's stage, by section: people on each, against the bulletin
-function Operations({ layout, picked, editable, onPlace, onChip }) {
+function Operations({ layout, picked, pickedOp, editable, onPlace, onPickOp, onChip }) {
     const groups = [];
     for (const o of layout.operations) {
         const g = groups[groups.length - 1];
@@ -184,9 +217,10 @@ function Operations({ layout, picked, editable, onPlace, onChip }) {
                     <div className="divide-y divide-slate-100">
                         {g.ops.map(o => {
                             const empty = o.people === 0; const short = !empty && o.short > 0.05; const target = Boolean(picked) && editable;
+                            const sel = pickedOp != null && String(pickedOp) === String(o.id);
                             return (
-                                <div key={o.id} className={`flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 ${o.id === neck ? 'bg-amber-50' : ''} ${target ? 'cursor-pointer hover:bg-indigo-50' : ''}`}
-                                    onClick={target ? () => onPlace(o.id) : undefined} role={target ? 'button' : undefined}>
+                                <div key={o.id} id={`op-${o.id}`} className={`flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 ${sel ? 'bg-indigo-100 ring-2 ring-inset ring-indigo-500' : o.id === neck ? 'bg-amber-50' : ''} ${editable ? 'cursor-pointer hover:bg-indigo-50' : ''}`}
+                                    onClick={editable ? () => (target ? onPlace(o.id) : onPickOp(o.id)) : undefined} role={editable ? 'button' : undefined}>
                                     <div className="min-w-[190px] flex-1">
                                         <p className="font-bold text-slate-800 text-sm">#{o.seq_no} {o.name}{o.id === neck && <Flame size={13} className="inline ml-1 -mt-0.5 text-amber-600" />}</p>
                                         <p className="text-[11px] text-slate-500">grade {o.grade || '—'} · {o.machine_code || '—'} · {n2(o.sam)} SAM{o.part_name ? ` · ${o.part_name}` : ''}</p>
@@ -217,7 +251,7 @@ function Operations({ layout, picked, editable, onPlace, onChip }) {
 }
 
 // People to place: scan a card, search; this line's people not placed, placed here, and (on search) everyone present
-function People({ board, layout, picked, setPicked, editable, scan, setScan, onScan, scanRef }) {
+function People({ board, layout, picked, setPicked, editable, scan, setScan, onScan, scanRef, onCamera }) {
     const [q, setQ] = useState('');
     const [others, setOthers] = useState(false);
     const here = new Set(layout.operations.flatMap(o => o.on.map(p => p.employee_id)));
@@ -239,7 +273,8 @@ function People({ board, layout, picked, setPicked, editable, scan, setScan, onS
             {editable && (
                 <form onSubmit={onScan} className="flex items-center gap-2 px-3 py-2 border-b border-slate-200 bg-slate-50">
                     <ScanLine size={16} className="text-slate-500" />
-                    <input ref={scanRef} value={scan} onChange={e => setScan(e.target.value)} placeholder="Scan ID card" className="flex-1 bg-transparent text-sm focus:outline-none" aria-label="Scan ID card" />
+                    <input ref={scanRef} value={scan} onChange={e => setScan(e.target.value)} placeholder="Scan ID card or operation QR" className="flex-1 bg-transparent text-sm focus:outline-none" aria-label="Scan ID card or operation QR" />
+                    <button type="button" onClick={onCamera} className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-200" title="Scan with the camera" aria-label="Scan with the camera"><Camera size={16} /></button>
                 </form>
             )}
             <div className="px-3 py-2 border-b border-slate-200"><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search name, number…" className="w-full px-2.5 py-1.5 text-sm border border-slate-300 rounded-lg" /></div>

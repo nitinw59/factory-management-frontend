@@ -5,6 +5,8 @@
 // what is finished and ready) and the boxes typed for the paperwork; cartons only show on old carton notes.
 // 2 Nov 2026: shown as a dispatch receipt, with the buyer, batch and line its garments are taken from; "ready" = free there.
 // The vehicle no. is optional.
+// 1 Dec 2026 (migration 104): a receipt of many batches — each line shows its batch and the line it came from, a batch
+// breakdown up top; while a draft each line's quantity can change (up to what is free in its batch there) or be taken off.
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Truck, Ban, FileDown, AlertTriangle, Save } from 'lucide-react';
@@ -19,6 +21,8 @@ import { DispatchStatus } from './PackingPage';
 
 const FIELDS = [['dispatch_date', 'Date', 'date'], ['vehicle_no', 'Vehicle no.'], ['transporter', 'Transporter'], ['lr_no', 'LR no.'], ['invoice_no', 'Invoice no.'], ['destination', 'Destination']];
 const ACTION = { CREATED: 'Created', EDITED: 'Edited', DISPATCHED: 'Dispatched', CANCELLED: 'Cancelled' };
+// a receipt line's key: its source (many-batch receipts) and its order line × colour × size
+const lineKey = (l) => `${l.source_line_id ? `${l.source_stage_type_id}|${l.source_line_id}|${l.source_batch_id}#` : ''}${l.line_id}|${l.colour_id}|${l.size_id}`;
 
 export default function DispatchPage() {
     const { id } = useParams();
@@ -32,7 +36,7 @@ export default function DispatchPage() {
     const [ask, setAsk] = useState(null);   // { kind: 'over' | 'cancel', text }
     const take = (x) => {
         setD(x); setF(Object.fromEntries([...FIELDS.map(([k]) => [k, x[k] || '']), ['notes', x.notes || ''], ['boxes', x.boxes ?? '']])); setPicked(new Set(x.cartons.map(c => c.id)));
-        setQty(Object.fromEntries((x.lines || []).map(l => [`${l.line_id}|${l.colour_id}|${l.size_id}`, String(l.qty)])));
+        setQty(Object.fromEntries((x.lines || []).map(l => [lineKey(l), String(l.qty)])));
     };
     const load = useCallback(() => packingApi.dispatch(id).then(r => take(r.data)).catch(err => setError(apiError(err, 'Failed to load.'))), [id]);
     useEffect(() => { load(); packingApi.permissions().then(r => setPerms(r.data)).catch(() => {}); }, [load]);
@@ -40,7 +44,12 @@ export default function DispatchPage() {
     if (!d || !f) return error ? <ErrorBox text={error} /> : <Loading />;
     const draft = d.status === 'DRAFT';
     const canEdit = draft && perms.dispatch;
-    const qtyLines = Object.entries(qty).filter(([, v]) => Number(v) > 0).map(([k, v]) => { const [line_id, garment_colour_id, size_id] = k.split('|'); return { line_id, garment_colour_id, size_id, qty: Number(v) }; });
+    const qtyLines = Object.entries(qty).filter(([, v]) => Number(v) > 0).map(([k, v]) => {
+        const [src, cell] = k.includes('#') ? k.split('#') : ['', k]; const [line_id, garment_colour_id, size_id] = cell.split('|');
+        const [st, li, bt] = src ? src.split('|') : [];
+        return { line_id, garment_colour_id, size_id, qty: Number(v), ...(src ? { source_stage_type_id: st, source_line_id: li, source_batch_id: bt } : {}) };
+    });
+    const many = Boolean(d.many_batches);
     const save = () => run(() => packingApi.updateDispatch(id, { ...f, carton_ids: [...picked], lines: qtyLines }));
     const all = [...d.cartons, ...(d.available_cartons || [])];
     const dirtyCartons = draft && (picked.size !== d.cartons.length || d.cartons.some(c => !picked.has(c.id)));
@@ -56,7 +65,7 @@ export default function DispatchPage() {
                     {perms.dispatch && (draft || perms.cancel_dispatched) && d.status !== 'CANCELLED' && <SecondaryButton onClick={() => setAsk({ kind: 'cancel', text: '' })}><Ban size={14} /> Cancel receipt</SecondaryButton>}
                 </span>
             </div>
-            <p className="text-sm text-slate-600 mb-3">{d.cartons.length ? `${d.cartons.length} carton(s) · ` : ''}{d.source_floor_no && <>Batch <b>#{d.source_floor_no}</b> ({d.source_batch_code}) · </>}{d.source_line && <>From <b>{d.source_line}</b> ({d.source_stage}) · </>}<b>{d.qty} pcs</b>{d.boxes != null ? ` · ${d.boxes} box(es)` : ''}{d.dispatched_at ? ` · dispatched ${fmtDate(d.dispatched_at)} by ${d.dispatched_by_name || ''}` : ''}{d.cancelled_reason ? ` · cancelled: ${d.cancelled_reason}` : ''}{d.over_reason ? ` · over-shipment: ${d.over_reason}` : ''}</p>
+            <p className="text-sm text-slate-600 mb-3">{d.cartons.length ? `${d.cartons.length} carton(s) · ` : ''}{many && <>{d.batches.length} batch-line(s): <b>{[...new Set(d.batches.map(b => `#${b.floor_no}`))].join(', ')}</b> · </>}{d.source_floor_no && <>Batch <b>#{d.source_floor_no}</b> ({d.source_batch_code}) · </>}{d.source_line && <>From <b>{d.source_line}</b> ({d.source_stage}) · </>}<b>{d.qty} pcs</b>{d.boxes != null ? ` · ${d.boxes} box(es)` : ''}{d.dispatched_at ? ` · dispatched ${fmtDate(d.dispatched_at)} by ${d.dispatched_by_name || ''}` : ''}{d.cancelled_reason ? ` · cancelled: ${d.cancelled_reason}` : ''}{d.over_reason ? ` · over-shipment: ${d.over_reason}` : ''}</p>
             <ErrorBox text={error} />
             {d.over_shipment?.length > 0 && (
                 <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -75,17 +84,29 @@ export default function DispatchPage() {
                 <div className="mt-3"><Field label="Notes"><textarea className={`${inputCls} min-h-[50px]`} value={f.notes} onChange={e => setF({ ...f, notes: e.target.value })} disabled={!canEdit} /></Field></div>
             </div>
 
-            <h2 className="font-black text-slate-800 mb-2">Quantities{draft ? (d.source_line ? ` — approved and free at ${d.source_line}, batch #${d.source_floor_no}` : ' — finished garments ready to ship') : ''}</h2>
+            {many && (
+                <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto mb-4">
+                    <p className="px-4 pt-3 font-black text-slate-800">Batches on this receipt</p>
+                    <table className="w-full text-sm min-w-[480px]">
+                        <thead className="text-xs font-bold text-slate-500 uppercase tracking-wider text-left"><tr><th className="px-3 py-2">Batch</th><th className="px-3 py-2">From</th><th className="px-3 py-2 text-right">Pcs</th></tr></thead>
+                        <tbody>{d.batches.map(b => <tr key={`${b.batch_id}|${b.line}|${b.stage}`} className="border-t border-slate-100"><td className="px-3 py-1.5 font-bold">#{b.floor_no} <span className="font-normal text-xs text-slate-500">{b.batch_code}</span></td><td className="px-3 py-1.5">{b.line} <span className="text-xs text-slate-500">({b.stage})</span></td><td className="px-3 py-1.5 text-right tabular-nums font-bold">{b.qty}</td></tr>)}</tbody>
+                        <tfoot><tr className="border-t-2 border-slate-200 bg-slate-50 font-black"><td className="px-3 py-2" colSpan={2}>Total · {new Set(d.batches.map(b => b.batch_id)).size} batch(es)</td><td className="px-3 py-2 text-right tabular-nums">{d.batches.reduce((a, b) => a + b.qty, 0)}</td></tr></tfoot>
+                    </table>
+                </div>
+            )}
+            <h2 className="font-black text-slate-800 mb-2">Quantities{draft ? (many ? ' — each line up to what is free in its batch at its line' : d.source_line ? ` — approved and free at ${d.source_line}, batch #${d.source_floor_no}` : ' — finished garments ready to ship') : ''}</h2>
             <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto mb-4">
                 <table className="w-full text-sm min-w-[560px]">
-                    <thead className="bg-slate-50 text-xs font-bold text-slate-500 uppercase tracking-wider text-right"><tr><th className="px-3 py-2 text-left">Line · colour · size</th>{draft && <><th className="px-3 py-2">Ordered</th><th className="px-3 py-2">Dispatched</th><th className="px-3 py-2">Ready</th></>}<th className="px-3 py-2 w-28">On this note</th></tr></thead>
-                    <tbody>{(draft ? (d.cells || []).filter(c => c.ready > 0 || Number(qty[c.key]) > 0) : d.lines.map(l => ({ ...l, key: `${l.line_id}|${l.colour_id}|${l.size_id}` }))).map(c => (
+                    <thead className="bg-slate-50 text-xs font-bold text-slate-500 uppercase tracking-wider text-right"><tr>{many && <><th className="px-3 py-2 text-left">Batch</th><th className="px-3 py-2 text-left">From</th></>}<th className="px-3 py-2 text-left">Line · colour · size</th>{draft && <><th className="px-3 py-2">Ordered</th><th className="px-3 py-2">Dispatched</th><th className="px-3 py-2">Ready</th></>}<th className="px-3 py-2 w-28">On this note</th></tr></thead>
+                    <tbody>{(draft && !many ? (d.cells || []).filter(c => c.ready > 0 || Number(qty[c.key]) > 0) : d.lines.map(l => ({ ...l, key: lineKey(l) }))).map(c => (
                         <tr key={c.key} className="border-t border-slate-100 text-right tabular-nums">
+                            {many && <><td className="px-3 py-1.5 text-left font-bold">#{c.source_floor_no}</td><td className="px-3 py-1.5 text-left text-xs">{c.source_line} ({c.source_stage})</td></>}
                             <td className="px-3 py-1.5 text-left">L{c.line_no} · {c.colour} · <b>{c.size}</b></td>
                             {draft && <><td className="px-3 py-1.5">{c.ordered}</td><td className="px-3 py-1.5">{c.dispatched}</td><td className="px-3 py-1.5 text-emerald-700 font-semibold">{c.ready}</td></>}
                             <td className="px-3 py-1.5">{draft ? <input className="w-20 px-2 py-1 text-right border border-slate-300 rounded" type="number" min="0" value={qty[c.key] || ''} onChange={e => setQty({ ...qty, [c.key]: e.target.value })} disabled={!canEdit} aria-label={`Ship ${c.colour} ${c.size}`} /> : <b>{c.qty}</b>}</td>
                         </tr>
                     ))}</tbody>
+                    <tfoot><tr className="border-t-2 border-slate-200 bg-slate-50 font-black text-right tabular-nums"><td className="px-3 py-2 text-left" colSpan={(many ? 3 : 1) + (draft ? 3 : 0)}>Total</td><td className="px-3 py-2">{draft ? qtyLines.reduce((a, l) => a + l.qty, 0) : d.lines.reduce((a, l) => a + l.qty, 0)}</td></tr></tfoot>
                 </table>
             </div>
 
