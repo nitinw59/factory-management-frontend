@@ -9,7 +9,7 @@ import { productionApi } from '../api/productionApi';
 import { apiError } from '../api/mastersApi';
 import { Field, inputCls, PrimaryButton, ErrorBox } from '../components/ui';
 
-const KIND = { REWORK_BLOCK: 'Rework limit passed', REVERT: 'Check undone' };
+const KIND = { REWORK_BLOCK: 'Rework limit passed', REVERT: 'Check undone', REPLACEMENT: 'Replacement closed — repaired on the line' };   // REPLACEMENT: quality manager only (2 Dec 2026)
 
 export default function SupervisorPinCard({ showOverrides = true }) {
     const [d, setD] = useState(null);

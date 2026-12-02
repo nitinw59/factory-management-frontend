@@ -322,16 +322,19 @@ export function ProgressRow({ icon: Icon, label: title, sub, notes = [], unit = 
 }
 
 // Supervisor password / reason dialog, above the inspection screen (rework block override, undo a check).
-export function StationDialog({ title, tone = 'slate', message, quick = [], reasonLabel, reasonRequired, needPin = true, submitLabel, onSubmit, onClose }) {
+// pinLabel / confirmText (2 Dec 2026, "repaired on the line" override): whose password is asked; a tick box that must be
+// ticked before submitting (e.g. "Cutting has been told to stop") — onSubmit(pin, reason, confirmed).
+export function StationDialog({ title, tone = 'slate', message, quick = [], reasonLabel, reasonRequired, needPin = true, pinLabel = 'Supervisor password', confirmText = null, submitLabel, onSubmit, onClose }) {
     const [pin, setPin] = useState('');
     const [reason, setReason] = useState('');
+    const [confirmed, setConfirmed] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const submit = async (e) => {
         e.preventDefault(); setBusy(true); setError('');
-        try { await onSubmit(pin.trim() || undefined, reason.trim() || undefined); } catch (err) { setError(apiError(err, err?.message || 'Failed.')); } finally { setBusy(false); }
+        try { await onSubmit(pin.trim() || undefined, reason.trim() || undefined, confirmed); } catch (err) { setError(apiError(err, err?.message || 'Failed.')); } finally { setBusy(false); }
     };
-    const head = tone === 'rose' ? 'bg-rose-600 text-white' : tone === 'amber' ? 'bg-amber-400 text-black' : 'bg-black text-white';
+    const head = tone === 'rose' ? 'bg-rose-600 text-white' : tone === 'amber' ? 'bg-amber-400 text-black' : tone === 'violet' ? 'bg-violet-600 text-white' : 'bg-black text-white';
     return createPortal(
         <div className="fixed inset-0 z-[350] bg-black/70 flex items-center justify-center p-4">
             <form onSubmit={submit} className="bg-white rounded-2xl shadow-2xl w-[min(560px,94vw)] overflow-hidden">
@@ -346,13 +349,15 @@ export function StationDialog({ title, tone = 'slate', message, quick = [], reas
                         <input className={`${inputCls} !py-3 !text-base`} value={reason} onChange={e => setReason(e.target.value)} maxLength={500} placeholder="or type it" />
                     </div>
                     {needPin && <div>
-                        <p className="text-xs font-black uppercase tracking-widest text-slate-500 mb-2">Supervisor password *</p>
+                        <p className="text-xs font-black uppercase tracking-widest text-slate-500 mb-2">{pinLabel} *</p>
                         <input type="password" autoComplete="off" autoFocus className={`${inputCls} !py-3 !text-2xl tracking-[0.4em] text-center`} value={pin} onChange={e => setPin(e.target.value)} />
                     </div>}
+                    {confirmText && <label className="flex items-start gap-3 rounded-xl border-2 border-amber-300 bg-amber-50 px-3 py-3 text-base font-bold text-amber-900">
+                        <input type="checkbox" className="mt-1 w-5 h-5" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />{confirmText}</label>}
                     {error && <p className="bg-rose-50 border-2 border-rose-300 text-rose-800 font-bold rounded-xl px-3 py-2">{error}</p>}
                     <div className="grid grid-cols-2 gap-3">
                         <button type="button" onClick={onClose} className="py-4 rounded-xl border-2 border-slate-300 font-black text-slate-700 uppercase tracking-widest">Cancel</button>
-                        <button type="submit" disabled={busy || (reasonRequired && !reason.trim()) || (needPin && pin.trim().length < 4)} className="py-4 rounded-xl bg-indigo-600 text-white font-black uppercase tracking-widest disabled:opacity-40 flex items-center justify-center gap-2">
+                        <button type="submit" disabled={busy || (reasonRequired && !reason.trim()) || (needPin && pin.trim().length < 4) || (confirmText && !confirmed)} className="py-4 rounded-xl bg-indigo-600 text-white font-black uppercase tracking-widest disabled:opacity-40 flex items-center justify-center gap-2">
                             {busy ? <Loader2 size={18} className="animate-spin" /> : <KeyRound size={18} />} {submitLabel}</button>
                     </div>
                 </div>

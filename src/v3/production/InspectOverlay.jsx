@@ -21,7 +21,7 @@ export const kindOf = (it) => {
 function tileCls(it, selected) {
     const k = kindOf(it);
     if (selected) return k === 'fix' ? 'bg-amber-500 border-amber-600 text-white shadow-[0_0_20px_rgba(245,158,11,0.8)] scale-105 z-10' : 'bg-indigo-600 border-indigo-500 text-white shadow-[0_0_20px_rgba(79,70,229,0.8)] scale-105 z-10';
-    if (it.waiting_replacement) return 'bg-violet-100 border-violet-300 text-violet-600 cursor-not-allowed';
+    if (it.waiting_replacement) return 'bg-violet-100 border-violet-300 text-violet-600 cursor-pointer';   // tap: "repaired on the line" override (when offered)
     if (it.status === 'NEEDS_REWORK') return 'bg-amber-300 border-amber-400 text-amber-900';
     if (k === 'fix') return 'bg-white border-rose-500 text-rose-700';
     if (it.status === 'APPROVED') return 'bg-slate-800 border-slate-700 text-emerald-400';
@@ -41,7 +41,8 @@ const PICK = {
 // multi = 2.0's "approve many pieces" workstation right (20 Oct 2026): without it one tile at a time, no SELECT ALL (as 2.0).
 // wholeBundle (bundle stages, 20 Oct 2026 — 2.0's rule): APPROVE only when every fresh piece of each bundle picked is
 // selected; part of a bundle → repair now / rework / material only. Items carry `bundle` (none for re-cut singles).
-export default function InspectOverlay({ head, items, codes, unit = 'piece', startFix = false, highlightId, multi = true, wholeBundle = false, onClose, onApprove, onRepairNow, onRework, onReplace, onRepair, onReplaceRework, onUndo }) {
+// onOverrideReplacement (2 Dec 2026): tapping a piece locked for replacement offers "repaired on the line" (a quality manager's override).
+export default function InspectOverlay({ head, items, codes, unit = 'piece', startFix = false, highlightId, multi = true, wholeBundle = false, onClose, onApprove, onRepairNow, onRework, onReplace, onRepair, onReplaceRework, onUndo, onOverrideReplacement }) {
     const byId = useMemo(() => new Map(items.map(i => [i.id, i])), [items]);
     const [sel, setSel] = useState(() => { const h = highlightId && byId.get(highlightId); return new Set(h && ['fresh', 'fix'].includes(kindOf(h)) ? [h.id] : []); });
     const [picker, setPicker] = useState(null);   // REPAIRED | NEEDS_REWORK | REPLACE
@@ -68,6 +69,7 @@ export default function InspectOverlay({ head, items, codes, unit = 'piece', sta
     const tap = (it) => {
         const k = kindOf(it);
         if (k === 'done') { onUndo?.(it); return; }
+        if (it.waiting_replacement && onOverrideReplacement) { onOverrideReplacement(it); return; }
         if (k === 'locked') return;
         setError('');
         setSel(s => {
@@ -203,7 +205,7 @@ export default function InspectOverlay({ head, items, codes, unit = 'piece', sta
                                 </div>
                             ))}
                         </div>
-                        <p className="mt-8 text-xs text-slate-500 text-center">Tap numbers to pick. White = to check · amber = rework · violet = waiting for new material · red edge = rejected earlier (fix it) · dark = done here — tap a done tile to undo it.</p>
+                        <p className="mt-8 text-xs text-slate-500 text-center">Tap numbers to pick. White = to check · amber = rework · violet = waiting for new material{onOverrideReplacement ? ' (tap it if it was repaired on the line — quality manager\'s password)' : ''} · red edge = rejected earlier (fix it) · dark = done here — tap a done tile to undo it.</p>
                     </div>
                     <div className={`bg-white p-4 border-t-4 ${mode === 'fix' ? 'border-amber-400' : 'border-slate-300'} shrink-0`}>
                         <div className="flex flex-col md:flex-row items-stretch md:items-center gap-4">

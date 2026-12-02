@@ -207,6 +207,24 @@ export default function StageCheckPage() {
         submit: async (pin, reason) => { done(await productionApi.revert({ batch_id: batchId || openId, stage_type_id: stageId, reason, supervisor_pin: pin, ...body }), 'Undone', unit); setAsk(null); },
     });
     const quick = async (fn, what) => { try { await act(fn, what); } catch (e) { flash(e.message, 'bad'); } };
+    // "Repaired on the line" (2 Dec 2026): a piece locked for material replacement that was fixed on the line — a quality
+    // manager's password and a reason close the replacement and mark the piece repaired here. When cutting has already
+    // accepted it, the server asks to confirm cutting was told to stop (the tick box appears).
+    const askReplacementOverride = (it) => {
+        const submit = (confirmNeeded) => async (pin, reason, confirmed) => {
+            try {
+                done(await productionApi.overrideReplacement({ batch_id: openId, stage_type_id: stageId, piece_id: it.id, supervisor_pin: pin, reason, confirm_accepted: confirmNeeded ? confirmed : undefined }), 'Repaired on the line (quality manager)', 'piece');
+                setAsk(null);
+            } catch (err) {
+                if (err?.response?.data?.code === 'REPLACEMENT_ACCEPTED') {
+                    setAsk(a => ({ ...a, message: err.response.data.error, confirmText: 'Cutting has been told to stop — no new panel will be cut', submit: submit(true) }));
+                    throw new Error('Cutting has already accepted this replacement — tick the box to confirm.');
+                }
+                throw err;
+            }
+        };
+        setAsk({ kind: 'replacement', message: `Piece #${it.label} is waiting for new material (${String(it.waiting_replacement).toLowerCase().replace('_', ' ')}). If it was repaired on the line, a quality manager can close the replacement — the piece counts as repaired here.`, confirmText: null, submit: submit(false) });
+    };
 
     const setGrouping = (v) => { setGroupBy(v); setOpenParts(new Set()); store.set('v3.stageGroupBy', v); };
     const secAt = `${openId}|${stageId}|${groupBy}`;
@@ -272,7 +290,8 @@ export default function StageCheckPage() {
                 onReplace={(x, code) => act((e) => productionApi.check({ ...base(), status: 'NEEDS_REWORK', replacement: true, defect_code_id: code, ...ids(x), ...e }), 'Sent for new material')}
                 onRepair={(x) => act((e) => productionApi.repair({ ...base(), ...ids(x), ...e }), 'Repaired')}
                 onReplaceRework={(x) => act(async () => { await productionApi.requestReplacement({ batch_id: openId, stage_type_id: stageId, piece_ids: x }); return { data: { checked: x.length, progress: view.progress.status } }; }, 'Sent for new material')}
-                onUndo={(it) => askUndo({ text: `Piece #${it.label} is ${label(it.status)}.`, unit: 'piece', body: ids([it.id]) })} />
+                onUndo={(it) => askUndo({ text: `Piece #${it.label} is ${label(it.status)}.`, unit: 'piece', body: ids([it.id]) })}
+                onOverrideReplacement={askReplacementOverride} />
         );
     }
     const shownQueue = !queue ? null : batchPick === 'ALL' ? queue : queue.filter(q => String(q.id) === batchPick);
@@ -410,7 +429,10 @@ export default function StageCheckPage() {
             ))}
 
             {overlay}
-            {ask && (ask.kind === 'rework'
+            {ask && (ask.kind === 'replacement'
+                ? <StationDialog title="Repaired on the line" tone="violet" message={ask.message} reasonLabel="What was done on the line?" quick={['Piping added on the line', 'Bartack corrected on the line', 'Stitching redone on the line']} reasonRequired
+                    pinLabel="Quality manager's password" confirmText={ask.confirmText} submitLabel="Close replacement" onSubmit={ask.submit} onClose={() => setAsk(null)} />
+                : ask.kind === 'rework'
                 ? <StationDialog title="Rework limit reached" tone="rose" message={ask.message} reasonLabel="Why allow this approval?" quick={['Rework is with the tailor', 'Urgent shipment', 'Rework count is wrong']} submitLabel="Allow" onSubmit={ask.submit} onClose={() => setAsk(null)} />
                 : <StationDialog title="Undo check" tone="amber" message={ask.message} reasonLabel="What was wrong?" quick={UNDO_REASONS} reasonRequired needPin={!perms.revert} submitLabel="Undo" onSubmit={ask.submit} onClose={() => setAsk(null)} />)}
             {toast && <div className={`fixed left-1/2 -translate-x-1/2 bottom-28 z-[400] px-6 py-4 rounded-2xl shadow-2xl font-black text-lg max-w-[92vw] text-center ${toast.tone === 'bad' ? 'bg-rose-600 text-white' : 'bg-emerald-600 text-white'}`}>{toast.text}</div>}

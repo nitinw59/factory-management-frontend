@@ -10,6 +10,7 @@ export const productionApi = {
     batchStage: (batchId, stageTypeId) => api.get(`/v3/production/batches/${batchId}/stages/${stageTypeId}`),
     check: (data) => api.post('/v3/production/checks', data),
     repair: (data) => api.post('/v3/production/repairs', data),
+    overrideReplacement: (data) => api.post('/v3/production/replacement-override', data),   // { batch_id, stage_type_id, piece_id, supervisor_pin, reason, confirm_accepted } — quality manager (2 Dec 2026)
     bundleCheck: (data) => api.post('/v3/production/bundle-checks', data),
     lines: (stageTypeId) => api.get('/v3/production/lines', { params: { stage_type_id: stageTypeId } }),
     loading: (stageTypeId) => api.get('/v3/production/loading', { params: { stage_type_id: stageTypeId } }),
