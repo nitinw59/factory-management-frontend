@@ -12,5 +12,8 @@ export const reconciliationsApi = {
     sendBack: (id, reason) => api.post(`/v3/reconciliations/${id}/send-back`, { reason }),
     acknowledge: (id, data) => api.post(`/v3/reconciliations/${id}/acknowledge`, data),   // { note?, approve? }
     trimOrders: () => api.get('/v3/reconciliations/trim-orders'),                       // trims by sales order (1 Dec 2026)
-    orderTrims: (orderId) => api.get(`/v3/reconciliations/orders/${orderId}/trims`),
+    orderTrims: (orderId, assume) => api.get(`/v3/reconciliations/orders/${orderId}/trims`, { params: { assume: assume ? 1 : undefined } }),   // assume: kits not handed in 3.0 counted as handed in full
+    materialOrders: () => api.get('/v3/reconciliations/material-orders'),   // sales order reconciliation: fabric + trims (2 Dec 2026)
+    orderMaterial: (orderId, assume) => api.get(`/v3/reconciliations/orders/${orderId}/material`, { params: { assume: assume ? 1 : undefined } }),
+    orderMaterialDetail: (orderId, assume) => api.get(`/v3/reconciliations/orders/${orderId}/material/detail`, { params: { assume: assume ? 1 : undefined } }),   // rows behind every figure + investigation
 };

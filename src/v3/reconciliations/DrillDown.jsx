@@ -87,7 +87,7 @@ export function DrillPanel({ detail, open, onClose }) {
     const tables = sec?.cells?.[open.col] || [];
     return (
         <Modal title={`${sec?.label && open.section !== 'stage' ? `${sec.label} · ` : ''}${open.title}`} onClose={onClose}>
-            <div className="w-[min(1100px,94vw)] max-h-[78vh] overflow-y-auto pr-1">
+            <div className="w-full min-w-0 max-h-[78vh] overflow-y-auto pr-1">   {/* the Modal is max-w-5xl: wider tables scroll inside, nothing cut off (2 Dec 2026) */}
                 {detail?.live && <p className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"><b>Today's rows</b> — this report was generated before the rows behind it were kept, so these are worked out now ({when(detail.live_at)}) and may differ from its figures. Generate it again to keep them with the report.</p>}
                 {tables.length === 0 ? <p className="text-sm text-slate-500">Nothing behind this figure.</p> : tables.map((t, i) => <DrillTable key={`${open.section}|${open.col}|${i}`} t={{ ...t, startFlagged: open.flagged }} />)}
                 <div className="flex justify-end"><SecondaryButton onClick={onClose}>Close</SecondaryButton></div>

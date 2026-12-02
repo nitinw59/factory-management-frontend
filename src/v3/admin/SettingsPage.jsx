@@ -355,6 +355,14 @@ function ProductionSection({ data, save, busy }) {
                     <p className="mt-1 text-xs text-slate-500">On: what the loader rejects from a trim kit is taken as back on the shelf when the kit is signed — the store is told (My work) and can still write off what is damaged. Off: the store confirms each one — received back, or written off.</p>
                 </div>
             )}
+            {f.scan_undo_seconds != null && (   /* 2 Dec 2026, migration 108 */
+                <div className="mt-4 grid sm:grid-cols-4 gap-3">
+                    <Field label="Scan station: undo a bundle within (minutes)" hint="After a bundle is recorded on the tablet, tapping it again within this time undoes it (kept as voided). After that only the supervisor voids it. Default 2.">
+                        <input className={inputCls} type="number" min="0.5" max="30" step="0.5" value={f.scan_undo_seconds === '' ? '' : Math.round(Number(f.scan_undo_seconds) / 6) / 10}
+                            onChange={e => set({ scan_undo_seconds: e.target.value === '' ? '' : Math.round(Number(e.target.value) * 60) })} />
+                    </Field>
+                </div>
+            )}
             <p className="mt-4 mb-2 text-xs font-black uppercase tracking-wider text-slate-500">Reconciliation flags (drill-down)</p>
             <div className="grid sm:grid-cols-4 gap-3">
                 {n('rec_short_pct', 'Roll short above (%)', 'Fabric report: a roll short against its label by more than this is flagged (a supplier claim).', { max: 100 })}

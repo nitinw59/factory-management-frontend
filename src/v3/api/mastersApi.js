@@ -22,6 +22,9 @@ export const mastersApi = {
     trimItems: (params) => api.get(`${base}/trim-items`, { params }),
     // standard rates of trim items (1 Dec 2026, migration 105) — the price roles only
     trimRates: (params) => api.get(`${base}/trim-rates`, { params }),
+    // Setup → Department lines (2 Dec 2026, migration 107): HR department → production line + section
+    departmentLines: () => api.get(`${base}/department-lines`),
+    saveDepartmentLines: (data) => api.put(`${base}/department-lines`, data),   // { rows: [{ department_id, line_id | null, section, note }] }
     saveTrimRate: (id, data) => api.put(`${base}/trim-rates/${id}`, data),           // { standard_rate (null clears), note? }
     importTrimRates: (data) => api.post(`${base}/trim-rates/import`, data),           // { rows: [{ item_id, standard_rate, row }], note?, apply }
     trimRateLog: (id) => api.get(`${base}/trim-rates/${id}/log`),

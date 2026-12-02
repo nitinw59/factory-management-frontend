@@ -34,6 +34,13 @@ export const claimsApi = {
     list: (lineId, date) => api.get('/v3/claims', { params: { line_id: lineId, date } }),
     confirm: (id) => api.post(`/v3/claims/${id}/confirm`),
     void: (id, reason) => api.post(`/v3/claims/${id}/void`, { reason }),
+    // the redesigned scan station (2 Dec 2026): operations → operators → bundles done
+    lines: () => api.get('/v3/claims/lines'),   // the line picker (2 Dec 2026)
+    board: (lineId) => api.get('/v3/claims/board', { params: { line_id: lineId } }),
+    work: (lineId, obOperationId) => api.get('/v3/claims/work', { params: { line_id: lineId, ob_operation_id: obOperationId } }),
+    done: (lineId, obOperationId, employeeId) => api.get('/v3/claims/done', { params: { line_id: lineId, ob_operation_id: obOperationId, employee_id: employeeId } }),
+    undo: (id) => api.post(`/v3/claims/${id}/undo`),
+    operators: (lineId) => api.get('/v3/claims/operators', { params: { line_id: lineId } }),   // the operator list to pick from
 };
 
 // Lost time on a line (/api/v3/lost-time) and operator / line efficiency, the hourly board (/api/v3/efficiency) — 30 Nov 2026, migration 99.

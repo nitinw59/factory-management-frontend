@@ -81,6 +81,7 @@ export default function ClaimsPage() {
                                             {c.off_layout && c.status === 'ACTIVE' && <span className="block text-amber-800">not placed on it in the layout</span>}
                                             {c.out_of_sequence && c.status !== 'VOIDED' && <span className="block text-amber-800"><AlertTriangle size={11} className="inline -mt-0.5" /> before the previous operation</span>}
                                             {c.authorised_by_name && <span className="block text-slate-500">no card — {c.authorised_by_name}</span>}
+                                            {c.worker_via === 'LAYOUT' && <span className="block text-slate-500">picked from the layout (no card)</span>}
                                             {c.status === 'VOIDED' && <span className="block text-rose-700">voided by {c.voided_by_name}: {c.void_reason}</span>}
                                             {c.confirmed_by_name && <span className="block text-emerald-700">confirmed by {c.confirmed_by_name}</span>}</span></td>
                                         <td className="px-3 py-2 font-mono text-xs max-w-[190px]">{c.bundle_code || '—'}<span className="block font-sans text-[10px] text-slate-400">{c.batch_code} · pcs {c.seq_from}–{c.seq_to}</span></td>
