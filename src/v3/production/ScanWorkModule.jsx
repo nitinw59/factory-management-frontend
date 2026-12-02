@@ -11,6 +11,10 @@ import { ErrorBox, Loading } from '../components/ui';
 import CameraScan from '../components/CameraScan';
 
 export const n2 = (v) => Number(v ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+// Barcode scanning on the scan station, off for now (2 Dec 2026, owner: "remove barcode scanning for now" — the scan box kept
+// the input focused, which opened the tablet's keyboard after every tap). Off: no scan box, no camera button, nothing focused
+// by itself — operations, operators and bundles are tapped. true brings scanning (operation / ID cards, bundle labels) back.
+export const SCANNING = false;
 export const VIA = { CARD: 'ID card', PIN: 'override password', LIST: 'picked from the list', LAYOUT: 'picked from the list' };
 const IDLE_MS = 90000;
 // each batch its own colour (2 Dec 2026, owner: "highlight batch or change color") — header band, border, and its selected roll
@@ -46,7 +50,7 @@ export default function ScanWorkModule({ op, worker, auth, lineParam, onClose })
     // undo windows (2 Dec 2026, migration 108: admin's setting, default 2 min): the tile counts down every second
     const untilRef = useRef(new Map());   // claim id → end of its undo window (ms), for claims this tablet made before this screen opened
     const undoSecs = work?.undo_secs || 120;
-    const focus = () => setTimeout(() => { if (!camera) input.current?.focus(); }, 30);
+    const focus = () => { if (SCANNING) setTimeout(() => { if (!camera) input.current?.focus(); }, 30); };
 
     const load = useCallback(() => claimsApi.work(lineParam, op.id).then(r => {
         for (const bt of r.data.batches) for (const rl of bt.rolls) for (const b of rl.bundles) if (b.undo && !untilRef.current.has(b.undo.claim_id)) untilRef.current.set(b.undo.claim_id, Date.now() + b.undo.secs_left * 1000);
@@ -127,12 +131,12 @@ export default function ScanWorkModule({ op, worker, auth, lineParam, onClose })
 
             {/* scanner + messages */}
             <div className="px-4 pt-3 flex flex-wrap items-center gap-2">
-                <form onSubmit={(e) => { e.preventDefault(); onScan(code); }} className="flex items-center gap-2 bg-white border-2 border-indigo-300 rounded-xl px-3 h-12 w-80 max-w-full">
+                {SCANNING && <form onSubmit={(e) => { e.preventDefault(); onScan(code); }} className="flex items-center gap-2 bg-white border-2 border-indigo-300 rounded-xl px-3 h-12 w-80 max-w-full">
                     <ScanLine size={18} className="text-indigo-600 shrink-0" />
                     <input ref={input} value={code} onChange={e => setCode(e.target.value)} placeholder="…or scan a bundle label" className="flex-1 min-w-0 bg-transparent text-base focus:outline-none" aria-label="Scan a bundle" autoComplete="off" />
                     {busy === 'scan' && <Loader2 size={16} className="animate-spin text-indigo-600" />}
-                </form>
-                <button type="button" onClick={() => setCamera(true)} className="h-11 w-11 grid place-items-center rounded-xl border-2 border-slate-200 bg-white text-slate-600" aria-label="Scan a bundle with the camera"><Camera size={18} /></button>
+                </form>}
+                {SCANNING && <button type="button" onClick={() => setCamera(true)} className="h-11 w-11 grid place-items-center rounded-xl border-2 border-slate-200 bg-white text-slate-600" aria-label="Scan a bundle with the camera"><Camera size={18} /></button>}
                 {toast && <div className={`flex-1 min-w-[280px] flex items-center gap-2 rounded-xl px-4 h-12 text-lg font-black ${toast.tone === 'green' ? 'bg-emerald-600 text-white' : toast.tone === 'amber' ? 'bg-amber-100 text-amber-900 border border-amber-300' : 'bg-white text-slate-700 border border-slate-200'}`}>
                     {toast.tone === 'green' ? <CheckCircle2 size={18} className="shrink-0" /> : <AlertTriangle size={18} className="shrink-0" />}<span className="truncate">{toast.text}</span>
                     {toast.id && recent.find(r => r.id === toast.id && canUndo(r)) && <button type="button" onClick={() => undo(toast.id)} className={`ml-auto shrink-0 inline-flex items-center gap-1 px-3 h-8 rounded-lg font-black ${toast.tone === 'green' ? 'bg-white/20' : 'bg-white border border-amber-300'}`}><Undo2 size={14} /> Undo</button>}

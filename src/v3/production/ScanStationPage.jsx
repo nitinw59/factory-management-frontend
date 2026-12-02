@@ -12,7 +12,8 @@
 //   search in the header. Each operation → the operators who worked on it today → what each has done (bundles · pieces · ₹; tap =
 //   the bundles). Tap an operation or "+ Operator" → the operator list (active employees, this line's first, then those punched
 //   in) → the work screen (ScanWorkModule: batch → roll → bundle, a tap records the bundle). Tap an operator → their work screen.
-// A handheld scanner still works: an operation card (OPN-…) picks the operation; then an ID card opens that person's work on it.
+// A handheld scanner (when SCANNING is on — off for now, 2 Dec 2026): an operation card (OPN-…) picks the operation; then an ID
+// card opens that person's work on it.
 // Every rule is the server's (claimsController): batch loaded on the line, part / range, once per operation, the hour cap, off
 // hour cap held. Built for the section tablet (landscape) — big targets, no hover.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -23,7 +24,7 @@ import { claimsApi } from '../api/layoutApi';
 import { apiError } from '../api/mastersApi';
 import { SecondaryButton, ErrorBox, Loading } from '../components/ui';
 import CameraScan from '../components/CameraScan';
-import ScanWorkModule, { n2, VIA } from './ScanWorkModule';
+import ScanWorkModule, { n2, VIA, SCANNING } from './ScanWorkModule';
 
 const kindOf = (code) => (/^OPN-\d+$/i.test(code) ? 'OP' : /^OP\d+-[A-Z0-9]{4}$/i.test(code) ? 'CARD' : 'OTHER');
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
@@ -55,7 +56,7 @@ export default function ScanStationPage() {
     // a remembered line that this login can no longer use → back to the picker
     useEffect(() => { if (lines && lineSel && lineSel !== 'ALL' && !lines.lines.some(l => l.id === lineSel)) chooseLine(''); }, [lines]);   // eslint-disable-line react-hooks/exhaustive-deps
     const chooseLine = (id) => { store.set('v3.scan.lineSel', id); setLineSel(id); setSel(null); setQ(''); setStage(''); setError(''); if (!id) loadLines(); };
-    const focus = () => setTimeout(() => { if (!work && !picker && !details) input.current?.focus(); }, 30);
+    const focus = () => { if (SCANNING) setTimeout(() => { if (!work && !picker && !details) input.current?.focus(); }, 30); };
     useEffect(() => { focus(); });   // eslint-disable-line react-hooks/exhaustive-deps
 
     const stages = board?.stages || [];
@@ -101,12 +102,12 @@ export default function ScanStationPage() {
                 {stages.length > 1 && <div className="flex flex-wrap gap-1.5">
                     {[{ id: '', name: 'All stages' }, ...stages].map(s => <button key={s.id} type="button" onClick={() => setStageF(s.id)} className={`px-3 h-10 rounded-xl text-sm font-bold border-2 ${stage === s.id ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-200'}`}>{s.name}</button>)}
                 </div>}
-                <form onSubmit={(e) => { e.preventDefault(); onScan(code); }} className="ml-auto flex items-center gap-2 bg-white border-2 border-indigo-300 rounded-xl px-3 h-11 w-80 max-w-full">
+                {SCANNING && <form onSubmit={(e) => { e.preventDefault(); onScan(code); }} className="ml-auto flex items-center gap-2 bg-white border-2 border-indigo-300 rounded-xl px-3 h-11 w-80 max-w-full">
                     <ScanLine size={18} className="text-indigo-600 shrink-0" />
                     <input ref={input} value={code} onChange={e => setCode(e.target.value)} placeholder="Scan an operation card or ID card" className="flex-1 min-w-0 bg-transparent text-sm focus:outline-none" aria-label="Scan" autoComplete="off" />
-                </form>
-                <button type="button" onClick={() => setCamera(true)} className="h-11 w-11 grid place-items-center rounded-xl border-2 border-slate-200 bg-white text-slate-600" aria-label="Scan with the camera"><Camera size={18} /></button>
-                <button type="button" onClick={load} className="h-11 w-11 grid place-items-center rounded-xl border-2 border-slate-200 bg-white text-slate-600" aria-label="Refresh"><RefreshCw size={18} /></button>
+                </form>}
+                {SCANNING && <button type="button" onClick={() => setCamera(true)} className="h-11 w-11 grid place-items-center rounded-xl border-2 border-slate-200 bg-white text-slate-600" aria-label="Scan with the camera"><Camera size={18} /></button>}
+                <button type="button" onClick={load} className={`${SCANNING ? '' : 'ml-auto '}h-11 w-11 grid place-items-center rounded-xl border-2 border-slate-200 bg-white text-slate-600`} aria-label="Refresh"><RefreshCw size={18} /></button>
             </div>
             <ErrorBox text={error} />
             {noLayout && !board.missing.length && <p className="text-base font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 mb-2">No batch is loaded on {board.lines.length === 1 ? board.lines[0].name : 'these lines'} — the line loader loads a batch first.</p>}
@@ -251,7 +252,7 @@ function OperatorPicker({ op, list, onClose, onPick }) {
     const [q, setQ] = useState('');
     const [all, setAll] = useState(false);
     const ref = useRef(null);
-    useEffect(() => { ref.current?.focus(); }, []);
+    useEffect(() => { if (SCANNING) ref.current?.focus(); }, []);   // no keyboard popping up by itself (2 Dec 2026) — tap the search to type
     const words = q.trim().toLowerCase();
     const rows = (list || []).filter(p => !words || `${p.name} ${p.id} ${p.line_name || ''}`.toLowerCase().includes(words));
     // this line's people (own line or department mapped, migration 107) — the section of the operation (FRONT / BACK …) first
