@@ -2,10 +2,12 @@
 // punches, hours, overtime (from their shift end), late (after the grace), status, and the estimated cost (HR, admin,
 // production manager, accountant). Department summary on top (click to filter). A missing punch is put right on Absentees →
 // Missed punches (HR approves; it then goes into this record). A line supervisor sees their own lines.
-import { useCallback, useEffect, useState } from 'react';
+// 3 Dec 2026: hover (or tap) any count in the department table for the people behind it; click a department row to open it
+// in place — its people by status; a name opens the person's record. All from the day's list already loaded, no extra call.
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import * as XLSX from 'xlsx';
-import { Download } from 'lucide-react';
+import { Download, ChevronRight, X } from 'lucide-react';
 import { hrDataApi } from '../api/hrApi';
 import { apiError } from '../api/mastersApi';
 import { PageHeader, ErrorBox, Loading } from '../components/ui';
@@ -14,6 +16,71 @@ import { PersonPanel } from './hrShared';
 const ST = { PRESENT: ['Present', 'bg-emerald-100 text-emerald-800'], AT_WORK: ['At work', 'bg-emerald-50 text-emerald-700'], HALF_DAY: ['Half day', 'bg-amber-100 text-amber-800'], MISSED_OUT_PUNCH: ['No punch-out', 'bg-orange-100 text-orange-800'],
     ABSENT: ['Absent', 'bg-rose-100 text-rose-800'], WEEK_OFF: ['Week off', 'bg-slate-100 text-slate-500'], WEEKOFF: ['Week off', 'bg-slate-100 text-slate-500'], HOLIDAY: ['Holiday', 'bg-slate-100 text-slate-500'] };
 const rs = (v) => `₹${Number(v || 0).toLocaleString('en-IN')}`;
+// The department table's count columns, and who each one counts — the same rule as the server's department summary.
+const COLS = [['headcount', 'Headcount'], ['present', 'Present'], ['half', 'Half day'], ['missing', 'No punch-out'], ['absent', 'Absent'], ['week_off', 'Week off'], ['late', 'Late'], ['ot_hours', 'Overtime (h)']];
+const COUNTED = ['PRESENT', 'AT_WORK', 'HALF_DAY', 'MISSED_OUT_PUNCH', 'WEEK_OFF'];
+const inCol = (x, k) => k === 'headcount' ? true : k === 'present' ? (x.status === 'PRESENT' || x.status === 'AT_WORK') : k === 'half' ? x.status === 'HALF_DAY'
+    : k === 'missing' ? x.status === 'MISSED_OUT_PUNCH' : k === 'week_off' ? x.status === 'WEEK_OFF' : k === 'late' ? x.late : k === 'ot_hours' ? (x.ot || 0) > 0 : !COUNTED.includes(x.status);
+const GROUPS = [['present', 'Present', 'bg-emerald-100 text-emerald-800'], ['half', 'Half day', 'bg-amber-100 text-amber-800'], ['missing', 'No punch-out', 'bg-orange-100 text-orange-800'],
+    ['absent', 'Absent', 'bg-rose-100 text-rose-800'], ['week_off', 'Week off', 'bg-slate-100 text-slate-500']];
+const byName = (a, b) => String(a.name).localeCompare(String(b.name));
+const times = (x) => x.punch_in ? `${x.punch_in}–${x.punch_out || ''}` : '';
+
+// The people behind one count: opens on hover, stays while the mouse is on it; a tap / click keeps it open (tablets have no hover).
+function PeoplePeek({ peek, onEnter, onLeave, onClose, onPerson }) {
+    const W = 360;
+    const r = peek.rect;
+    const left = Math.max(8, Math.min(r.right - W, window.innerWidth - W - 8));
+    const below = window.innerHeight - r.bottom > 300;
+    const pos = below ? { top: r.bottom + 4 } : { bottom: window.innerHeight - r.top + 4 };
+    return (
+        <div role="dialog" data-peek aria-label={peek.title} onMouseEnter={onEnter} onMouseLeave={onLeave} onClick={e => e.stopPropagation()}
+            style={{ position: 'fixed', left, width: W, zIndex: 60, ...pos }} className="bg-white border border-slate-300 rounded-xl shadow-xl text-sm">
+            <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-200 bg-slate-50 rounded-t-xl">
+                <p className="font-bold text-slate-700 truncate">{peek.title}</p>
+                <span className="ml-auto text-xs font-black tabular-nums text-slate-500">{peek.people.length}</span>
+                {peek.pinned && <button type="button" onClick={onClose} aria-label="Close" className="text-slate-400 hover:text-slate-700"><X size={15} /></button>}
+            </div>
+            <div className="max-h-72 overflow-y-auto">
+                <table className="w-full">
+                    <tbody>{peek.people.map(x => (
+                        <tr key={x.id} className="border-t border-slate-100 first:border-t-0">
+                            <td className="px-3 py-1"><button type="button" onClick={() => onPerson(x.id)} className="font-semibold text-left hover:text-indigo-700">{x.name}</button> <span className="text-[11px] text-slate-400">{x.id}</span></td>
+                            <td className={`px-2 py-1 text-xs tabular-nums whitespace-nowrap ${x.late ? 'text-amber-700 font-bold' : 'text-slate-500'}`}>{times(x)}{x.late ? ' late' : ''}</td>
+                            <td className="px-3 py-1 text-right whitespace-nowrap">{peek.col === 'ot_hours' ? <span className="text-xs tabular-nums font-bold">{(x.ot || 0).toFixed(2)} h</span>
+                                : ['headcount', 'late', 'absent'].includes(peek.col) ? <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${ST[x.status]?.[1] || ''}`}>{ST[x.status]?.[0] || x.status}</span> : !peek.dept ? <span className="text-[11px] text-slate-400">{x.dept}</span> : null}</td>
+                        </tr>
+                    ))}</tbody>
+                </table>
+            </div>
+            <p className="px-3 py-1.5 text-[11px] text-slate-400 border-t border-slate-100">Click a name for their record{peek.pinned ? '' : ' · click the count to keep this open'}</p>
+        </div>
+    );
+}
+
+// A department opened in place: its people by status, each a button to their record.
+function DeptPeople({ people, onPerson }) {
+    return (
+        <div className="space-y-2">
+            {GROUPS.map(([k, label, tone]) => {
+                const ps = people.filter(x => inCol(x, k)).sort(byName);
+                if (!ps.length) return null;
+                return (
+                    <div key={k} className="flex flex-wrap items-start gap-1.5">
+                        <span className={`text-[11px] font-black uppercase tracking-wider px-2 py-1 rounded ${tone} min-w-[120px]`}>{label} · {ps.length}</span>
+                        {ps.map(x => (
+                            <button key={x.id} type="button" onClick={() => onPerson(x.id)} className="text-xs border border-slate-200 bg-white rounded-lg px-2 py-1 hover:border-indigo-400 hover:text-indigo-700 text-left">
+                                <span className="font-semibold">{x.name}</span> <span className="text-slate-400">{x.id}</span>
+                                {times(x) && <span className={`ml-1 tabular-nums ${x.late ? 'text-amber-700 font-bold' : 'text-slate-500'}`}>{times(x)}{x.late ? ' late' : ''}</span>}
+                                {x.status === 'AT_WORK' && <span className="ml-1 text-emerald-700">at work</span>}
+                            </button>
+                        ))}
+                    </div>
+                );
+            })}
+        </div>
+    );
+}
 
 export default function AttendancePage() {
     const [params, setParams] = useSearchParams();
@@ -23,6 +90,36 @@ export default function AttendancePage() {
     const [dept, setDept] = useState('');
     const [status, setStatus] = useState('');
     const [person, setPerson] = useState(null);
+    const [opened, setOpened] = useState(() => new Set());
+    const [peek, setPeek] = useState(null);
+    const timer = useRef(null);
+    const clearTimer = () => { if (timer.current) { clearTimeout(timer.current); timer.current = null; } };
+    const peopleOf = (deptName, col) => (data?.list || []).filter(x => (!deptName || x.dept === deptName) && inCol(x, col)).sort(byName);
+    const peekFor = (e, deptName, col, label, pinned) => ({ col, dept: deptName, pinned, rect: e.currentTarget.getBoundingClientRect(), title: `${label} · ${deptName || 'all departments'}`, people: peopleOf(deptName, col) });
+    const hoverIn = (e, deptName, col, label) => {
+        if (peek?.pinned) return;
+        clearTimer(); const next = peekFor(e, deptName, col, label, false);
+        timer.current = setTimeout(() => setPeek(next), 150);
+    };
+    const hoverOut = () => { clearTimer(); timer.current = setTimeout(() => setPeek(p => (p?.pinned ? p : null)), 200); };
+    const pin = (e, deptName, col, label) => {
+        e.stopPropagation(); clearTimer();
+        const same = peek && peek.pinned && peek.col === col && peek.dept === deptName;
+        setPeek(same ? null : peekFor(e, deptName, col, label, true));
+    };
+    useEffect(() => {
+        if (!peek) return undefined;
+        const esc = (e) => { if (e.key === 'Escape') setPeek(null); };
+        const away = () => setPeek(null);
+        const scrolled = (e) => { if (!e.target?.closest?.('[data-peek]')) setPeek(null); };   // the page moved; scrolling the list itself is fine
+        window.addEventListener('keydown', esc); window.addEventListener('scroll', scrolled, true);
+        // a click anywhere else closes a kept-open list — from the next tick, so the click that opened it doesn't close it
+        const later = peek.pinned ? setTimeout(() => window.addEventListener('click', away), 0) : null;
+        return () => { clearTimeout(later); window.removeEventListener('keydown', esc); window.removeEventListener('scroll', scrolled, true); window.removeEventListener('click', away); };
+    }, [peek]);
+    useEffect(() => () => clearTimer(), []);
+    const toggleDept = (name) => setOpened(o => { const n = new Set(o); if (n.has(name)) n.delete(name); else n.add(name); return n; });
+    const openPerson = (id) => { setPeek(null); setPerson(id); };
     const load = useCallback(() => { hrDataApi.attendance(date || undefined).then(r => setData(r.data)).catch(err => setError(apiError(err, 'Failed to load.'))); }, [date]);
     useEffect(() => { setData(null); setError(''); load(); }, [load]);
     const t = data?.totals;
@@ -36,6 +133,8 @@ export default function AttendancePage() {
             <PageHeader title="Attendance" subtitle="Everyone's day from the punches — shift, in, out, hours, overtime from the shift end, late, status. A missing punch is put right on Absentees → Missed punches." />
             <div className="flex flex-wrap items-center gap-2 mb-3">
                 <input type="date" className="px-2 py-1.5 text-sm border border-slate-300 rounded-lg" value={date || data?.today || ''} max={data?.today} onChange={e => setParams(e.target.value === data?.today ? {} : { date: e.target.value }, { replace: true })} aria-label="Day" />
+                {data && <select className="px-2 py-1.5 text-sm border border-slate-300 rounded-lg" value={dept} onChange={e => setDept(e.target.value)} aria-label="Department for the list">
+                    <option value="">All departments</option>{data.departments.map(g => <option key={g.dept} value={g.dept}>{g.dept}</option>)}</select>}
                 {data && <button type="button" onClick={download} className="ml-auto inline-flex items-center gap-1 text-sm font-bold text-indigo-700"><Download size={15} /> Excel</button>}
             </div>
             <ErrorBox text={error} />
@@ -50,15 +149,22 @@ export default function AttendancePage() {
                 <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto mb-3">
                     <table className="w-full text-sm">
                         <thead className="bg-slate-50 border-b border-slate-200"><tr>{['Department / line', 'Labour', 'Headcount', 'Present', 'Half day', 'No punch-out', 'Absent', 'Week off', 'Late', 'Overtime (h)', ...(data.money ? ['Cost'] : [])].map((h, i) => <th key={i} className={`px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wider ${i < 2 ? 'text-left' : 'text-right'}`}>{h}</th>)}</tr></thead>
-                        <tbody>{data.departments.map(g => (
-                            <tr key={g.dept} onClick={() => setDept(dept === g.dept ? '' : g.dept)} className={`border-t border-slate-100 cursor-pointer hover:bg-indigo-50/40 ${dept === g.dept ? 'bg-indigo-50' : ''}`}>
-                                <td className="px-3 py-1.5 font-semibold">{g.dept}</td><td className="px-3 py-1.5 text-xs text-slate-500">{g.labour}</td>
-                                {['headcount', 'present', 'half', 'missing', 'absent', 'week_off', 'late', 'ot_hours'].map(k => <td key={k} className={`px-3 py-1.5 text-right tabular-nums ${k === 'absent' && g[k] ? 'text-rose-700 font-bold' : k === 'missing' && g[k] ? 'text-orange-700 font-bold' : ''}`}>{g[k] || '—'}</td>)}
-                                {data.money && <td className="px-3 py-1.5 text-right tabular-nums">{rs(g.cost)}</td>}
-                            </tr>
-                        ))}</tbody>
-                        <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-700"><tr><td className="px-3 py-2" colSpan={2}>{data.departments.length} departments{dept ? ' (click again to clear)' : ''}</td>
-                            {['headcount', 'present', 'half', 'missing', 'absent', 'week_off', 'late', 'ot_hours'].map(k => <td key={k} className="px-3 py-2 text-right tabular-nums">{k === 'headcount' ? t.headcount : k === 'half' ? t.half : k === 'ot_hours' ? t.ot_hours : t[k]}</td>)}
+                        <tbody>{data.departments.map(g => {
+                            const isOpen = opened.has(g.dept);
+                            return [
+                                <tr key={g.dept} onClick={() => toggleDept(g.dept)} aria-expanded={isOpen} className={`border-t border-slate-100 cursor-pointer hover:bg-indigo-50/40 ${isOpen ? 'bg-indigo-50' : ''}`}>
+                                    <td className="px-3 py-1.5 font-semibold whitespace-nowrap"><ChevronRight size={14} className={`inline -mt-0.5 mr-1 text-slate-400 transition-transform ${isOpen ? 'rotate-90' : ''}`} />{g.dept}</td><td className="px-3 py-1.5 text-xs text-slate-500">{g.labour}</td>
+                                    {COLS.map(([k, label]) => <CountCell key={k} value={g[k]} tone={k === 'absent' && g[k] ? 'text-rose-700 font-bold' : k === 'missing' && g[k] ? 'text-orange-700 font-bold' : ''}
+                                        active={peek && peek.col === k && peek.dept === g.dept} onEnter={e => hoverIn(e, g.dept, k, label)} onLeave={hoverOut} onPin={e => pin(e, g.dept, k, label)} />)}
+                                    {data.money && <td className="px-3 py-1.5 text-right tabular-nums">{rs(g.cost)}</td>}
+                                </tr>,
+                                isOpen && <tr key={`${g.dept}-people`} className="bg-indigo-50/30"><td colSpan={COLS.length + 2 + (data.money ? 1 : 0)} className="px-4 py-3 border-t border-indigo-100">
+                                    <DeptPeople people={(data.list || []).filter(x => x.dept === g.dept)} onPerson={openPerson} /></td></tr>,
+                            ];
+                        })}</tbody>
+                        <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-700"><tr><td className="px-3 py-2" colSpan={2}>{data.departments.length} departments <span className="font-normal text-xs text-slate-400">— click a row to open it, hover a count for the people</span></td>
+                            {COLS.map(([k, label]) => { const v = k === 'headcount' ? t.headcount : k === 'half' ? t.half : k === 'ot_hours' ? t.ot_hours : t[k];
+                                return <CountCell key={k} value={v} foot active={peek && peek.col === k && !peek.dept} onEnter={e => hoverIn(e, null, k, label)} onLeave={hoverOut} onPin={e => pin(e, null, k, label)} />; })}
                             {data.money && <td className="px-3 py-2 text-right tabular-nums">{rs(t.cost)}</td>}</tr></tfoot>
                     </table>
                 </div>
@@ -84,7 +190,19 @@ export default function AttendancePage() {
                     {data.money && <p className="px-3 py-2 text-[11px] text-slate-400 border-t border-slate-100">Cost = monthly salary ÷ working days in the month (the month's days minus the person's week-off days) — per present day, half for a half day, as 2.0's estimate.</p>}
                 </div>
             </>)}
+            {peek && <PeoplePeek peek={peek} onEnter={clearTimer} onLeave={hoverOut} onClose={() => setPeek(null)} onPerson={openPerson} />}
             {person && <PersonPanel id={person} onClose={() => setPerson(null)} />}
         </div>
+    );
+}
+
+// One count in the department table: hover shows the people, a click keeps the list open; an empty count is just a dash.
+function CountCell({ value, tone = '', foot, active, onEnter, onLeave, onPin }) {
+    const pad = foot ? 'px-3 py-2' : 'px-3 py-1.5';
+    if (!value) return <td className={`${pad} text-right tabular-nums`}>{foot ? (value ?? 0) : '—'}</td>;
+    return (
+        <td className={`${pad} text-right tabular-nums`} onMouseEnter={onEnter} onMouseLeave={onLeave} onClick={onPin}>
+            <span className={`inline-block px-1.5 -mx-1.5 rounded cursor-help underline decoration-dotted decoration-slate-300 underline-offset-4 hover:bg-indigo-100 ${active ? 'bg-indigo-100' : ''} ${tone}`}>{value}</span>
+        </td>
     );
 }
