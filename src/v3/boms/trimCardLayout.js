@@ -36,7 +36,8 @@ export const SHOW_AS = {
 };
 export const SIZES_AS = { key: 'SIZES', label: 'Sizes across' };
 
-export const variesBySize = (l) => l.consumption_basis === 'PER_SIZE' || l.size_rule === 'BY_SIZE';
+// sizes_vary: a size family on the line (5 Dec 2026) — one item per size although the line itself is 'same for all sizes'.
+export const variesBySize = (l) => l.consumption_basis === 'PER_SIZE' || l.size_rule === 'BY_SIZE' || Boolean(l.sizes_vary);
 
 // Stable key per line (survives a new BOM version, where line ids change): fabric role or
 // trim type + placement, numbered when the same one appears twice.
@@ -192,7 +193,7 @@ export function buildCard(card, s, { order = null, company = null } = {}) {
         if (r.as === 'SIZES' && variesBySize(l)) {
             const out = [];
             if (l.consumption_basis === 'PER_SIZE') out.push(`${l.sizes.map(z => `${z.size_name} = ${fmt(z.qty)}`).join('   ')}   (${l.uom})`);
-            if (l.size_rule === 'BY_SIZE') {
+            if (l.size_rule === 'BY_SIZE' || l.sizes_vary) {
                 const per = colours.map(c => ({ c, t: (l.cells[c.id]?.groups || []).map(g => `${g.size_ids.map(z => sizeName.get(z) || '?').join(', ')} = ${itemText(l, g, 'CODE')}`).join('   ') }));
                 if (per.every(p => p.t === per[0].t)) out.push(per[0].t);
                 else per.forEach(p => out.push(`${p.c.name}: ${p.t}`));

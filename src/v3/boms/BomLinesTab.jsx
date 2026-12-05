@@ -38,6 +38,8 @@ export default function BomLinesTab({ bom, editable, tones }) {
     const sizeIds = ref.style.sizes.map(s => String(s.size_id));
     const sizeName = new Map(ref.style.sizes.map(s => [String(s.size_id), s.size_name]));
     const partName = new Map(ref.style.parts.map(p => [String(p.id), p.part_name]));
+    // Size families (5 Dec 2026): the order gets the family's item of each size.
+    const families = new Map(ref.trimItems.filter(t => t.is_size_family).map(t => [String(t.id), t]));
 
     const save = async (payload) => {
         const { kind, line } = editing;
@@ -96,6 +98,7 @@ export default function BomLinesTab({ bom, editable, tones }) {
                             <b className="text-slate-700">{matchLabel(it, tones, bom.colours)}</b>
                             {it.size_ids && <span className="text-slate-500"> [{it.size_ids.map(s => sizeName.get(String(s)) || '?').join(', ')}]</span>}
                             <span className="text-slate-600"> → {it.label}</span>
+                            {kind === 'trim' && families.has(String(it.trim_item_id)) && <span className="ml-1 text-[10px] font-black uppercase px-1 py-0.5 rounded bg-violet-100 text-violet-800" title={`Size family — the order gets its item of each size (${families.get(String(it.trim_item_id)).size_member_sizes || 'no sizes linked yet'})`}>per size</span>}
                             {it.info?.dtm_base_item_id && <> <DtmChip title={it.info.dtm_reference ? `Dyed to match ${it.info.dtm_reference}` : undefined} /></>}
                         </span>
                     ))}

@@ -17,7 +17,7 @@ export default function OpeningStockPage() {
     const [saving, setSaving] = useState(false);
 
     const load = useCallback(() => {
-        mastersApi.trimItems({ active: 'true' })
+        mastersApi.trimItems({ active: 'true', real: '1' })
             .then(res => setItems(res.data.filter(i => !i.has_movements)))
             .catch(err => setError(apiError(err, 'Failed to load items.')));
     }, []);

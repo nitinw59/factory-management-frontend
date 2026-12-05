@@ -522,15 +522,23 @@ export default function CutBatchPage() {
                     </div>
                 </Modal>
             )}
+            {b.reorder_result && (b.reorder_result.retagged.length > 0 || b.reorder_result.reprint.length > 0) && (
+                <div className="fixed bottom-4 right-4 z-40 max-w-md text-sm bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-lg shadow-lg px-4 py-3">
+                    <p className="font-bold">Roll order saved</p>
+                    {b.reorder_result.retagged.length > 0 && <p className="mt-1">End bits renamed: {b.reorder_result.retagged.map(x => `${x.from} → ${x.to}${x.on_batches.length ? ` (on batch ${x.on_batches.join(', ')})` : ''}`).join(', ')}</p>}
+                    {b.reorder_result.reprint.length > 0 && <p className="mt-1 font-semibold text-amber-800">Reprint the end-bit label of {b.reorder_result.reprint.join(', ')} and stick it on the end bit.</p>}
+                    <button type="button" className="mt-2 text-xs font-bold text-emerald-800 hover:underline" onClick={() => setB({ ...b, reorder_result: null })}>OK</button>
+                </div>
+            )}
             {reorder && (
                 <Modal title="Move cut rolls" onClose={() => setReorder(null)}>
                     <div className="space-y-3 w-[min(480px,88vw)]">
                         <p className="text-sm text-slate-700">New order: {reorder.ids.map((rid, i) => { const r = b.rolls.find(x => x.id === rid); return `#${nosSorted[i]} ${r.roll_no}`; }).join(', ')}</p>
                         <p className="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 flex gap-1.5"><AlertTriangle size={15} className="shrink-0 mt-0.5" />
                             <span>Already cut: {reorder.touched.map(r => `roll ${r.roll_no} (#${r.floor_roll_no} → #${r.new_no})`).join(', ')}. Their pieces get new numbers{b.numbering_mode === 'MODE_2' ? ' (mode 2 also carries the count on in the new roll order)' : ''} — re-mark them and print the cut sheet again.</span></p>
-                        {(() => {   // their end bits are tagged by the roll no. — the tags follow (refused if one was already used)
+                        {(() => {   // their end bits are tagged by the roll no. — the tags follow, also on a batch not finalised yet (5 Dec 2026); refused if a finalised batch has one
                             const tags = reorder.touched.flatMap(r => (r.end_bits || []).filter(e => e.tag.startsWith(`EB-${r.floor_roll_no}-`)).map(e => `${e.tag} → EB-${r.new_no}-${e.tag.slice(`EB-${r.floor_roll_no}-`.length)}`));
-                            return tags.length > 0 && <p className="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2">End bits get new tags: <b>{tags.join(', ')}</b> — re-mark them.</p>;
+                            return tags.length > 0 && <p className="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2">End bits get new tags: <b>{tags.join(', ')}</b> — also where one is on another batch (its pieces keep their numbers). Not allowed if a finalised batch has one.</p>;
                         })()}
                         <Field label="Reason *"><input className={inputCls} value={reorder.reason} onChange={e => setReorder({ ...reorder, reason: e.target.value })} placeholder="cut in a different order on the table…" /></Field>
                         <ErrorBox text={formError} />

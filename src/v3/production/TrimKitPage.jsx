@@ -183,7 +183,7 @@ function OrderView({ id }) {
     const unresOfKit = (t) => unreserved.filter(g => t.lines.some(kl => g.lines.some(l => l.id === kl.order_line_id)));
     const canKit = perm.prepare && isOpen && (canNow.length > 0 || Boolean(LB && LB.available_for_kit > 0));
     const searchChangeItems = async (q) => {
-        try { const x = await mastersApi.trimItems({ search: q || undefined, active: 'true' }); setChange(c => c && { ...c, items: x.data }); } catch (err) { setFormError(apiError(err, 'Failed.')); }
+        try { const x = await mastersApi.trimItems({ search: q || undefined, active: 'true', real: '1' }); setChange(c => c && { ...c, items: x.data }); } catch (err) { setFormError(apiError(err, 'Failed.')); }
     };
     const openChange = () => { setFormError(''); setChange({ rows: new Map(), add: [], search: '', items: null, reason: '' }); searchChangeItems(''); };
     const changePayload = () => change && [
@@ -192,7 +192,7 @@ function OrderView({ id }) {
     ];
     const askReason = (cfg) => { setAskText(''); setFormError(''); setAsk(cfg); };
     const searchItems = async (q) => {
-        try { const r = await mastersApi.trimItems({ search: q || undefined, active: 'true' }); setExtra(x => x && { ...x, items: r.data.filter(i => String(i.id) !== x.line.item_id) }); } catch (err) { setFormError(apiError(err, 'Failed.')); }
+        try { const r = await mastersApi.trimItems({ search: q || undefined, active: 'true', real: '1' }); setExtra(x => x && { ...x, items: r.data.filter(i => String(i.id) !== x.line.item_id) }); } catch (err) { setFormError(apiError(err, 'Failed.')); }
     };
     const extraFor = (g) => g.lines.find(l => l.part === 'ORDER' && l.remaining > 0 && !(l.in_kits > 0)) || g.lines.find(l => l.remaining > 0 && l.part !== 'EXTRA' && !(l.in_kits > 0));
     const openExtra = (head) => { setFormError(''); setExtra({ line: head, search: '', items: null, item_id: '', qty: '', reason: head.pick?.reason ? SHORT_REASON[head.pick.reason] : '' }); searchItems(''); };

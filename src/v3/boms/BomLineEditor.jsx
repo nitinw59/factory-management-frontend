@@ -56,7 +56,8 @@ export default function BomLineEditor({ kind, line, bom, style, tones, fabricIte
             <span className="block text-slate-500">Only items counted in the line's unit can be picked (the consumption is in that unit). Switching clears the picks.</span>
         </span>
     ) : null;
-    const itemLabel = (it) => (isTrim ? `${it.brand} · ${it.code}${it.description ? ` — ${it.description}` : ''}` : `${it.mill} · ${it.article_code} · ${it.shade_code}${it.shade_name ? ` ${it.shade_name}` : ''}`);
+    // A size family says so (5 Dec 2026): picked once, the order gets its item of each size.
+    const itemLabel = (it) => (isTrim ? `${it.brand} · ${it.code}${it.description ? ` — ${it.description}` : ''}${it.is_size_family ? `  [size family: ${it.size_member_sizes || 'no sizes yet'}]` : ''}` : `${it.mill} · ${it.article_code} · ${it.shade_code}${it.shade_name ? ` ${it.shade_name}` : ''}`);
 
     const keys = colourKeys(f.colour_rule, bom.colours, tones);
     const exceptionKeys = f.colour_rule === 'BY_TONE'

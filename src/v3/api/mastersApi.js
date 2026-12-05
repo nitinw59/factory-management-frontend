@@ -31,6 +31,9 @@ export const mastersApi = {
     createTrimItem: (data) => api.post(`${base}/trim-items`, data),
     updateTrimItem: (id, data) => api.put(`${base}/trim-items/${id}`, data),
     trimItemLedger: (id) => api.get(`${base}/trim-items/${id}/ledger`),
+    // Size families (5 Dec 2026, migration 110): one item on the BOM, its item per size on the order.
+    sizeFamily: (id) => api.get(`${base}/trim-items/${id}/size-family`),
+    saveSizeFamily: (id, data) => api.put(`${base}/trim-items/${id}/size-family`, data),   // { is_size_family, links: [{ size_id, trim_item_id }], create: [{ size_id, code, description }], reason }
     // Trim item requests (27 Oct 2026): store / purchase manager ask, merchandiser / factory admin approve.
     trimItemRequests: () => api.get(`${base}/trim-item-requests`),
     requestTrimItem: (data) => api.post(`${base}/trim-item-requests`, data),

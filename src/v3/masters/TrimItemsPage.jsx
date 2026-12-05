@@ -10,9 +10,12 @@
 // chips that filter (the store's Trim stock entry opens on In stock), Allocated / Free / On order / Last received / Last issued
 // columns (server ?stock=1), a row opens its stock history, "never moved" replaces "no opening stock", totals, Excel; the chip,
 // type and search in the URL, open groups and scroll kept for the session.
+// Size families (5 Dec 2026, migration 110): an item the merchandiser picks on the BOM (e.g. BLACK BASE — TPP size label) whose
+// real item per size is linked here (Sizes); orders get the item of each size. Never bought or stocked, so the store's stock view
+// leaves families out; the master shows them with their sizes, and each size item says which family it belongs to.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Plus, Pencil, History, Copy, FileSpreadsheet, ChevronDown, ChevronRight, Send, CheckCircle2, XCircle, Undo2, Clock, X } from 'lucide-react';
+import { Plus, Pencil, History, Copy, FileSpreadsheet, ChevronDown, ChevronRight, Send, CheckCircle2, XCircle, Undo2, Clock, X, Ruler } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { DtmChip } from '../boms/dtmShared';
 import Modal from '../../shared/Modal';
@@ -26,11 +29,12 @@ const UOM_LABEL = { pcs: 'pcs', m: 'm' };
 const VIEWS = [
     { key: 'ALL', label: 'All', test: () => true },
     { key: 'STOCK', label: 'In stock', test: it => Number(it.on_hand) > 0, tone: 'emerald' },
-    { key: 'ZERO', label: 'Zero stock', test: it => !(Number(it.on_hand) > 0) && !it.is_dtm_quality, tone: 'slate' },
+    { key: 'ZERO', label: 'Zero stock', test: it => !(Number(it.on_hand) > 0) && !it.is_dtm_quality && !it.is_size_family, tone: 'slate' },
     { key: 'RESERVED', label: 'Reserved', test: it => Number(it.allocated) > 0, tone: 'indigo', hint: 'some of it is allocated to orders' },
     { key: 'IDLE', label: 'No order needs it', test: it => Number(it.on_hand) > 0 && !it.needed && !it.is_dtm_quality, tone: 'amber', hint: 'in stock, no open approved order needs it — slow-moving stock' },
     { key: 'ONORDER', label: 'On order', test: it => Number(it.on_order) > 0, tone: 'sky', hint: 'on purchase orders sent to the supplier, not received yet' },
     { key: 'DTM', label: 'DTM qualities', test: it => it.is_dtm_quality, tone: 'violet' },
+    { key: 'FAMILY', label: 'Size families', test: it => it.is_size_family, tone: 'violet', hint: 'picked on BOMs; orders get the item of each size', master: true },
     { key: 'INACTIVE', label: 'Inactive', test: it => !it.is_active, tone: 'rose' },
     { key: 'WAITING', label: 'Waiting for approval', test: (it, w) => w.has(String(it.id)), tone: 'amber', requests: true },
 ];
@@ -114,6 +118,8 @@ export default function TrimItemsPage() {
     const [exportOpen, setExportOpen] = useState(false);
     const [requests, setRequests] = useState([]);
     const [notice, setNotice] = useState('');
+    const [familyItem, setFamilyItem] = useState(null);
+    const stockView = params.get('stock') === '1';
     // Store manager / purchase manager: add and edit go through a request; the merchandiser / factory admin approve.
     const requestMode = !perms.trims && perms.trimRequest;
     const canAdd = perms.trimsAdd || perms.trimRequest;
@@ -121,9 +127,10 @@ export default function TrimItemsPage() {
 
     const load = useCallback(() => {
         Promise.all([mastersApi.trimItems({ include: 'dtm', stock: '1' }), mastersApi.trimTypes()])
-            .then(([i, t]) => { setItems(i.data.filter(x => !x.dtm_base_item_id)); setTypes(t.data); })
+            // The store's stock view leaves size families out (never stocked); the master lists them.
+            .then(([i, t]) => { setItems(i.data.filter(x => !x.dtm_base_item_id && !(stockView && x.is_size_family))); setTypes(t.data); })
             .catch(err => setError(apiError(err, 'Failed to load trim items.')));
-    }, []);
+    }, [stockView]);
     useEffect(() => { load(); }, [load]);
     const loadRequests = useCallback(() => {
         mastersApi.trimItemRequests().then(res => setRequests(res.data)).catch(err => setError(apiError(err, 'Failed to load trim item requests.')));
@@ -138,7 +145,7 @@ export default function TrimItemsPage() {
         return (items || []).filter(it => (!typeFilter || String(it.trim_type_id) === typeFilter)
             && (!q || `${it.brand} ${it.code} ${it.description || ''} ${it.dtm_reference || ''} ${it.trim_type_name || ''}`.toLowerCase().includes(q)));
     }, [items, search, typeFilter]);
-    const views = VIEWS.filter(v => !v.requests || seesRequests);
+    const views = VIEWS.filter(v => (!v.requests || seesRequests) && (!v.master || !stockView));
     const counts = useMemo(() => Object.fromEntries(views.map(v => [v.key, searched.filter(it => v.test(it, waitingChange)).length])), [searched, waitingChange, seesRequests]);   // eslint-disable-line react-hooks/exhaustive-deps
     const shown = useMemo(() => searched.filter(it => (VIEWS.find(v => v.key === view) || VIEWS[0]).test(it, waitingChange)), [searched, view, waitingChange]);
 
@@ -295,6 +302,9 @@ export default function TrimItemsPage() {
                                                 <span className="font-semibold text-slate-800">{it.brand} · {it.code}</span>
                                                 {waitingChange.has(String(it.id)) && <span className="ml-2 inline-flex items-center gap-1 text-[11px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200"><Clock size={11} /> change waiting</span>}
                                                 {it.description && <span className="block text-xs text-slate-500">{it.description}</span>}
+                                                {it.is_size_family && <span className="block mt-1 text-xs text-slate-600"><span className="inline-flex items-center gap-1 text-[11px] font-bold px-1.5 py-0.5 rounded bg-violet-50 text-violet-800 border border-violet-200"><Ruler size={11} /> Size family</span>{' '}
+                                                    {it.size_members ? <>sizes {it.size_member_sizes}</> : <span className="text-amber-700 font-semibold">no size items linked yet</span>} — picked on BOMs, orders get the item of each size. No stock.</span>}
+                                                {it.size_family_id && <span className="block mt-1 text-[11px] font-semibold text-violet-700">Size {it.size_name} of {it.size_family_label}</span>}
                                                 {it.is_dtm_quality && <span className="block mt-1 text-xs text-slate-600"><DtmChip /> DTM quality: no stock. Its real items are named {it.dtm_name} + the supplier's code.</span>}
                                             </td>
                                             <td className="px-2.5 py-2.5 text-xs text-slate-600">{specsText(it) || '—'}</td>
@@ -302,7 +312,7 @@ export default function TrimItemsPage() {
                                             <td className="px-2.5 py-2.5 text-right tabular-nums">
                                                 <span className="font-bold text-slate-800">{fmtQty(it.on_hand)} {u}</span>
                                                 {Number(it.usage_per_purchase_uom) !== 1 && Number(it.on_hand) > 0 && <span className="block text-xs text-slate-400">≈ {inPurchaseUnits(it)}</span>}
-                                                {!it.has_movements && !it.is_dtm_quality && <span className="block text-[11px] font-bold text-amber-600">never moved</span>}
+                                                {!it.has_movements && !it.is_dtm_quality && !it.is_size_family && <span className="block text-[11px] font-bold text-amber-600">never moved</span>}
                                             </td>
                                             <td className={`px-2.5 py-2.5 text-right tabular-nums ${Number(it.allocated) > 0 ? 'font-semibold text-indigo-700' : 'text-slate-400'}`}>{Number(it.allocated) > 0 ? fmtQty(it.allocated) : '—'}</td>
                                             <td className={`px-2.5 py-2.5 text-right tabular-nums font-semibold ${Number(it.free) < 0 ? 'text-rose-700' : ''}`}>{fmtQty(it.free ?? it.on_hand)}
@@ -316,6 +326,9 @@ export default function TrimItemsPage() {
                                                 {(perms.trims || perms.trimRequest) && <button type="button" onClick={() => { setFormError(''); setEditing({ ...it, trim_type_id: String(it.trim_type_id), description: it.description || '', note: '' }); }}
                                                     disabled={requestMode && waitingChange.has(String(it.id))} title={requestMode ? (waitingChange.has(String(it.id)) ? 'A change is already waiting for approval' : 'Request a change') : 'Edit'}
                                                     className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100 disabled:opacity-40" aria-label={`${requestMode ? 'Request a change to' : 'Edit'} ${it.brand} ${it.code}`}><Pencil size={15} /></button>}
+                                                {perms.trims && !stockView && (it.is_size_family || (!it.size_family_id && !it.is_dtm_quality && !it.has_movements)) && (
+                                                    <button type="button" onClick={() => setFamilyItem(it)} className={`p-1.5 rounded-md hover:bg-slate-100 ${it.is_size_family ? 'text-violet-700' : 'text-slate-500'}`}
+                                                        aria-label={`Sizes of ${it.brand} ${it.code}`} title={it.is_size_family ? 'Size items of this family' : 'Make it a size family (one item on the BOM, its item per size on orders)'}><Ruler size={15} /></button>)}
                                                 {canAdd && <button type="button" onClick={() => startCopy(it)} className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100" aria-label={`Copy ${it.brand} ${it.code} into a new item`} title="Copy into a new item"><Copy size={15} /></button>}
                                             </td>
                                         </tr>
@@ -393,6 +406,7 @@ export default function TrimItemsPage() {
                 </Modal>
             )}
 
+            {familyItem && <SizeFamilyModal item={familyItem} onClose={() => setFamilyItem(null)} onChanged={load} />}
             {ledgerItem && <LedgerModal item={ledgerItem} canAdjust={perms.stock} onClose={() => setLedgerItem(null)} onChanged={load} />}
         </div>
     );
@@ -486,6 +500,165 @@ function RequestsPanel({ requests, approver, onChanged }) {
                 </Modal>
             )}
         </div>
+    );
+}
+
+// Sizes of a size family (5 Dec 2026, migration 110). One row per size of the sizes master: link an existing item, make a new one
+// (code suggested from the other sizes), or leave it empty. Saving recalculates the approved orders whose BOMs pick the family
+// (their untouched kits are remade, started ones get a "BOM changed" notice).
+function SizeFamilyModal({ item, onClose, onChanged }) {
+    const [data, setData] = useState(null);
+    const [rows, setRows] = useState({});      // size_id → { mode: 'none' | 'link' | 'new', item_id, code, description }
+    const [makeFamily, setMakeFamily] = useState(false);
+    const [reason, setReason] = useState('');
+    const [allSizes, setAllSizes] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [error, setError] = useState('');
+    const [result, setResult] = useState(null);
+
+    const take = useCallback((d) => {
+        setData(d);
+        setMakeFamily(d.item.is_size_family);
+        setRows(Object.fromEntries(d.sizes.map(s => [s.size_id, s.member
+            ? { mode: 'link', item_id: s.member.id, code: '', description: '' }
+            : { mode: 'none', item_id: '', code: s.suggested_code || '', description: `SIZE ${s.name}` }])));
+    }, []);
+    useEffect(() => {
+        mastersApi.sizeFamily(item.id).then(res => take(res.data)).catch(err => setError(apiError(err, 'Failed to load the sizes.')));
+    }, [item.id, take]);
+
+    const set = (sid, patch) => setRows(r => ({ ...r, [sid]: { ...r[sid], ...patch } }));
+    const usedElsewhere = (sid) => new Set(Object.entries(rows).filter(([k, r]) => k !== sid && r.mode === 'link' && r.item_id).map(([, r]) => r.item_id));
+    const linked = data ? data.sizes.filter(s => rows[s.size_id]?.mode !== 'none') : [];
+    const shownSizes = data ? data.sizes.filter(s => allSizes || s.member || s.guess || rows[s.size_id]?.mode !== 'none') : [];
+    const changed = data && (makeFamily !== data.item.is_size_family || data.sizes.some(s => {
+        const r = rows[s.size_id];
+        return s.member ? !(r.mode === 'link' && r.item_id === s.member.id) : r.mode !== 'none';
+    }));
+    const bad = data ? data.sizes.find(s => { const r = rows[s.size_id]; return (r.mode === 'link' && !r.item_id) || (r.mode === 'new' && !r.code.trim()); }) : null;
+
+    const save = async () => {
+        setSaving(true); setError('');
+        try {
+            const body = makeFamily ? {
+                is_size_family: true,
+                links: data.sizes.filter(s => rows[s.size_id].mode === 'link').map(s => ({ size_id: s.size_id, trim_item_id: rows[s.size_id].item_id })),
+                create: data.sizes.filter(s => rows[s.size_id].mode === 'new').map(s => ({ size_id: s.size_id, code: rows[s.size_id].code.trim(), description: rows[s.size_id].description.trim() })),
+                reason: reason.trim() || undefined,
+            } : { is_size_family: false, reason: reason.trim() || undefined };
+            const res = await mastersApi.saveSizeFamily(item.id, body);
+            setResult({ summary: res.data.summary, orders: res.data.orders || [] });
+            take(res.data);
+            setReason('');
+            onChanged();
+        } catch (err) {
+            setError(apiError(err, 'Failed to save the sizes.'));
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const it = data?.item;
+    const u = it ? UOM_LABEL[it.usage_uom] : '';
+    return (
+        <Modal title={`${item.brand} · ${item.code} — sizes`} onClose={onClose}>
+            <div className="space-y-4 w-[min(860px,90vw)]">
+                {!data ? (error ? <ErrorBox text={error} /> : <Loading />) : (<>
+                    <p className="text-sm text-slate-600">
+                        A <b>size family</b> is the item the merchandiser picks on the BOM when the right item depends on the garment size (e.g. a size label).
+                        Each order then asks for the family's item of each size it carries. The family itself is never bought or stocked.
+                    </p>
+                    {it.size_family_id ? (
+                        <p className="text-sm bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-3 py-2">This is the size {it.size_name} item of {it.family_label} — open that family to change its sizes.</p>
+                    ) : (
+                        <label className={`flex items-start gap-2 text-sm rounded-lg border px-3 py-2 ${makeFamily ? 'border-violet-300 bg-violet-50' : 'border-slate-200'}`}>
+                            <input type="checkbox" className="mt-0.5" checked={makeFamily} disabled={(!it.is_size_family && it.has_buying) || (it.is_size_family && data.boms.length > 0)}
+                                onChange={e => setMakeFamily(e.target.checked)} />
+                            <span><b>{it.brand} · {it.code}</b> is a size family ({it.trim_type_name}, counted in {u})
+                                {!it.is_size_family && it.has_buying && <span className="block text-xs text-rose-700">It has stock, purchasing or issues, so it is a real item — make a new item for the family and link this one to it as a size.</span>}
+                                {it.is_size_family && data.boms.length > 0 && <span className="block text-xs text-slate-500">Stays a family while a BOM picks it.</span>}
+                            </span>
+                        </label>
+                    )}
+                    {makeFamily && !it.size_family_id && (<>
+                        <div className="flex items-center gap-3 text-sm">
+                            <p className="font-bold text-slate-700">Item per size</p>
+                            <span className="text-xs text-slate-500">Sizes from the sizes master. Only items of the same trim type, counted in {u}, can be linked.</span>
+                            <label className="ml-auto flex items-center gap-1.5 text-xs font-semibold text-slate-600"><input type="checkbox" checked={allSizes} onChange={e => setAllSizes(e.target.checked)} /> Show all sizes</label>
+                        </div>
+                        <div className="border border-slate-200 rounded-lg overflow-auto max-h-[46vh]">
+                            <table className="w-full text-sm">
+                                <thead className="sticky top-0 bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">
+                                    <tr><th className="px-3 py-2 w-16">Size</th><th className="px-3 py-2 w-44">Item</th><th className="px-3 py-2">Which</th><th className="px-3 py-2 text-right w-28">On hand</th></tr>
+                                </thead>
+                                <tbody>
+                                    {shownSizes.length === 0 && <tr><td colSpan={4} className="px-3 py-4 text-center text-slate-400">No size items yet — tick "Show all sizes" to add them.</td></tr>}
+                                    {shownSizes.map(s => {
+                                        const r = rows[s.size_id];
+                                        const used = usedElsewhere(s.size_id);
+                                        return (
+                                            <tr key={s.size_id} className="border-t border-slate-100 align-top">
+                                                <td className="px-3 py-2 font-black text-slate-800">{s.name}</td>
+                                                <td className="px-3 py-2">
+                                                    <select className={inputCls} value={r.mode} aria-label={`Size ${s.name}: link, new or none`}
+                                                        onChange={e => set(s.size_id, { mode: e.target.value, item_id: e.target.value === 'link' ? (s.member?.id || s.guess?.id || '') : r.item_id })}>
+                                                        <option value="none">— none —</option><option value="link">Existing item</option><option value="new">New item</option>
+                                                    </select>
+                                                </td>
+                                                <td className="px-3 py-2">
+                                                    {r.mode === 'link' && (
+                                                        <select className={inputCls} value={r.item_id} onChange={e => set(s.size_id, { item_id: e.target.value })} aria-label={`Item for size ${s.name}`}>
+                                                            <option value="">— pick the item —</option>
+                                                            {data.candidates.filter(c => !used.has(c.id)).map(c => <option key={c.id} value={c.id}>{c.label}{c.is_active ? '' : ' (inactive)'}</option>)}
+                                                        </select>
+                                                    )}
+                                                    {r.mode === 'new' && (
+                                                        <div className="grid grid-cols-2 gap-2">
+                                                            <input className={inputCls} value={r.code} maxLength={80} onChange={e => set(s.size_id, { code: e.target.value })} placeholder="Code" aria-label={`Code of the new size ${s.name} item`} />
+                                                            <input className={inputCls} value={r.description} maxLength={200} onChange={e => set(s.size_id, { description: e.target.value })} placeholder="Description" aria-label={`Description of the new size ${s.name} item`} />
+                                                            <span className="col-span-2 text-[11px] text-slate-500">Made as {it.brand} · {r.code || '…'} with the family's type, units, HSN and GST. No stock until it is received.</span>
+                                                        </div>
+                                                    )}
+                                                    {r.mode === 'none' && s.guess && (
+                                                        <span className="text-xs text-slate-500">Looks like <b>{s.guess.label}</b> — <button type="button" className="font-bold text-indigo-700 hover:underline" onClick={() => set(s.size_id, { mode: 'link', item_id: s.guess.id })}>link it</button></span>
+                                                    )}
+                                                    {r.mode === 'none' && !s.guess && <span className="text-xs text-slate-400">Orders with size {s.name} can't be planned on a BOM that picks this family.</span>}
+                                                </td>
+                                                <td className="px-3 py-2 text-right tabular-nums text-slate-700">{s.member && r.mode === 'link' && r.item_id === s.member.id ? `${fmtQty(s.member.on_hand)} ${u}` : '—'}</td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                                <tfoot className="sticky bottom-0 bg-slate-50 border-t-2 border-slate-200 text-xs font-bold text-slate-600">
+                                    <tr><td colSpan={3} className="px-3 py-2">Total · {linked.length} size{linked.length === 1 ? '' : 's'} with an item ({linked.map(s => s.name).join(' ') || '—'}) of {data.sizes.length} in the sizes master</td>
+                                        <td className="px-3 py-2 text-right tabular-nums">{fmtQty(data.sizes.reduce((a, s) => a + (s.member && rows[s.size_id]?.item_id === s.member.id && rows[s.size_id]?.mode === 'link' ? Number(s.member.on_hand) : 0), 0))} {u}</td></tr>
+                                </tfoot>
+                            </table>
+                        </div>
+                    </>)}
+                    {(data.boms.length > 0 || data.orders.length > 0) && (
+                        <div className="text-xs text-slate-600 border border-slate-200 rounded-lg px-3 py-2 space-y-1">
+                            {data.boms.length > 0 && <p><b>On {data.boms.length} BOM{data.boms.length === 1 ? '' : 's'}:</b> {data.boms.map(b => `${b.style_code} v${b.version_no}${b.status === 'APPROVED' ? '' : ` (${b.status.toLowerCase()})`}`).join(', ')}</p>}
+                            {data.orders.length > 0 && <p className="text-amber-800"><b>Saving recalculates {data.orders.length} approved order{data.orders.length === 1 ? '' : 's'}:</b> {data.orders.join(', ')} — trim orders not started are remade; started ones get a "BOM changed" notice.</p>}
+                        </div>
+                    )}
+                    {result && (
+                        <div className="text-sm bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-lg px-3 py-2">
+                            <p className="font-bold flex items-center gap-1"><CheckCircle2 size={14} /> Saved</p>
+                            <ul className="list-disc ml-5 text-xs">{result.summary.map((x, i) => <li key={i}>{x}</li>)}</ul>
+                            {result.orders.map(o => <p key={o.order_no} className="text-xs mt-1">{o.order_no}: {o.changed} requirement total{o.changed === 1 ? '' : 's'} changed{o.kits_remade.length ? `; trim orders remade ${o.kits_remade.join(', ')}` : ''}{o.kits_flagged.length ? `; flagged ${o.kits_flagged.join(', ')}` : ''}</p>)}
+                        </div>
+                    )}
+                    {!it.size_family_id && <Field label="Reason (optional)" hint="Kept on the recalculated orders' history."><input className={inputCls} value={reason} maxLength={300} onChange={e => setReason(e.target.value)} /></Field>}
+                    <ErrorBox text={error} />
+                    {bad && <p className="text-xs font-semibold text-amber-700">Size {bad.name}: {rows[bad.size_id].mode === 'link' ? 'pick the item' : 'give the new item a code'}.</p>}
+                    <div className="flex justify-end gap-2">
+                        <SecondaryButton onClick={onClose}>Close</SecondaryButton>
+                        {!it.size_family_id && <PrimaryButton onClick={save} busy={saving} disabled={saving || !changed || Boolean(bad)}>Save</PrimaryButton>}
+                    </div>
+                </>)}
+            </div>
+        </Modal>
     );
 }
 
