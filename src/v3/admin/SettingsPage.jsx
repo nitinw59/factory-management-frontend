@@ -363,6 +363,13 @@ function ProductionSection({ data, save, busy }) {
                     </Field>
                 </div>
             )}
+            {f.bundle_max_pieces != null && (   /* 5 Dec 2026, migration 111: "limit bundle to 20 pieces, split bigger stacks" */
+                <div className="mt-4 grid sm:grid-cols-4 gap-3">
+                    <Field label="Maximum pieces per bundle" hint="Cutting finalise: a stack (roll × part × size) bigger than this is split evenly in lay order — 36 → 18 + 18, 21 → 11 + 10 — at the same garments for every part. Batches already finalised keep their bundles. Default 20.">
+                        <input className={inputCls} type="number" min="5" max="200" step="1" value={f.bundle_max_pieces} onChange={e => set({ bundle_max_pieces: e.target.value === '' ? '' : Math.round(Number(e.target.value)) })} />
+                    </Field>
+                </div>
+            )}
             <p className="mt-4 mb-2 text-xs font-black uppercase tracking-wider text-slate-500">Reconciliation flags (drill-down)</p>
             <div className="grid sm:grid-cols-4 gap-3">
                 {n('rec_short_pct', 'Roll short above (%)', 'Fabric report: a roll short against its label by more than this is flagged (a supplier claim).', { max: 100 })}

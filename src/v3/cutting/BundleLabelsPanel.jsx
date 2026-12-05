@@ -126,7 +126,7 @@ export default function BundleLabelsPanel({ batchId, onClose }) {
                                 <td className="px-3 py-1.5 font-bold">{b.size}</td>
                                 <td className="px-3 py-1.5">{b.colour || '—'}</td>
                                 <td className="px-3 py-1.5 font-semibold">{b.part}</td>
-                                <td className="px-3 py-1.5 text-right tabular-nums">{b.seq_from} – {b.seq_to}</td>
+                                <td className="px-3 py-1.5 text-right tabular-nums">{b.seq_from} – {b.seq_to}{b.split_of > 1 && <span className="block text-[10px] font-bold text-indigo-700" title="A stack bigger than the bundle maximum, split evenly (Settings → Production & quality)">{b.split_no} of {b.split_of}</span>}</td>
                                 <td className="px-3 py-1.5 text-right tabular-nums">{b.pieces}</td>
                                 <td className="px-3 py-1.5 text-xs">{b.printed_at ? <span className="text-emerald-700 font-bold">{when(b.printed_at)}</span> : <span className="font-bold text-amber-700">not yet</span>}</td>
                             </tr>
