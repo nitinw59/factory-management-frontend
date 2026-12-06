@@ -31,6 +31,7 @@ export const factoryUserConfig = {
                 'line_loader',
                 'cutting_manager',
                 'mechanic',
+                'maintenance_store_keeper',
                 'dispatch_officer',
                 'merchandiser',
                 'purchase_manager',

@@ -2,7 +2,7 @@
 // answers for (controllers/v3/access.js pageRoles). The layout shows only the
 // pages the user may open; the home page shows them as tiles; the page guard
 // maps any /v3 address (detail pages too) to its key by the longest prefix.
-import { Home, Radar, Building2, Ruler, Network, MonitorSmartphone, Bug, Landmark, Palette, SlidersHorizontal, Tags, Package, ClipboardList, Layers, Shirt, Route, ClipboardCheck, FileText, Calculator, Settings2, Boxes, ShoppingCart, FileCheck, Gauge, Warehouse, CalendarDays, Truck, ShoppingBag, PackageCheck, PackageOpen, BadgeCheck, Wrench, PackageMinus, ListRestart, ClipboardPlus, PackageX, Receipt, BarChart3, Forklift, Scissors, ScanLine, RotateCcw, Container, UserCog, Inbox, Activity, LifeBuoy, LayoutDashboard, Ban, KeyRound, Scale, Undo2, Map as MapIcon, FileMinus, Timer, Cog, Users, IdCard, PhoneCall, UserPlus, UserX, CalendarCheck, Contact, Clock3, Upload } from 'lucide-react';
+import { Home, Radar, Building2, Ruler, Network, MonitorSmartphone, Bug, Landmark, Palette, SlidersHorizontal, Tags, Package, ClipboardList, Layers, Shirt, Route, ClipboardCheck, FileText, Calculator, Settings2, Boxes, ShoppingCart, FileCheck, Gauge, Warehouse, CalendarDays, Truck, ShoppingBag, PackageCheck, PackageOpen, BadgeCheck, Wrench, PackageMinus, ListRestart, ClipboardPlus, PackageX, Receipt, BarChart3, Forklift, Scissors, ScanLine, RotateCcw, Container, UserCog, Inbox, Activity, LifeBuoy, LayoutDashboard, Ban, KeyRound, Scale, Undo2, Map as MapIcon, FileMinus, Timer, Cog, Users, IdCard, PhoneCall, UserPlus, UserX, CalendarCheck, Contact, Clock3, Upload, CalendarClock, ListChecks } from 'lucide-react';
 
 export const NAV = [
     { section: 'Home' },
@@ -38,6 +38,17 @@ export const NAV = [
     { to: '/v3/purchasing/reports', label: 'Purchasing reports', icon: BarChart3, key: 'purchasing.reports', text: 'Open, overdue, prices, suppliers' },
     // Stores split by job (29 Oct 2026 menu review): goods in, stock and issue to production, spares & general items;
     // the one-time opening counts moved to Setup.
+    // Maintenance and needle policy (6 Dec 2026, migration 112): the maintenance store keeper's desk; supervisors report by QR; mechanics on their phones.
+    { section: 'Maintenance' },
+    { to: '/v3/maintenance', label: 'Job board', icon: Wrench, end: true, key: 'maintenance.board', text: 'Machines down, open jobs, mechanics, spares to issue' },
+    { to: '/v3/maintenance/pm', label: 'Preventive maintenance', icon: CalendarClock, key: 'maintenance.pm', text: 'Machines due for servicing, the plan per slot and mechanic, services done' },
+    { to: '/v3/maintenance/needles', label: 'Needle desk', icon: Scale, key: 'maintenance.needles', text: 'Needle exchange, broken needle, scrap box, daily / weekly count' },
+    { to: '/v3/maintenance/broken-needles', label: 'Broken-needle register', icon: Ban, key: 'maintenance.brokenNeedles', text: 'Pieces found or not, work held, re-try, QM decision' },
+    { to: '/v3/maintenance/machines', label: 'Machines', icon: Cog, key: 'maintenance.machines', text: 'Machine list: type, line, seat, needle, QR labels' },
+    { to: '/v3/maintenance/pm-schedules', label: 'PM schedules', icon: ListChecks, key: 'maintenance.pmSettings', text: 'What to check on each machine type, how often, which slots' },
+    { to: '/v3/maintenance/reports', label: 'Maintenance reports', icon: BarChart3, key: 'maintenance.reports', text: 'Downtime, repeat breakdowns, mechanics, spares, needles' },
+    { to: '/v3/maintenance/report', label: 'Machine down', icon: ScanLine, key: 'maintenance.report', text: 'Scan a machine QR and report it to maintenance; confirm a repair' },
+    { to: '/v3/maintenance/my-jobs', label: 'My jobs', icon: Wrench, key: 'maintenance.myJobs', text: 'Jobs the maintenance desk gave you' },
     { section: 'Goods in' },
     { to: '/v3/purchasing/receive', label: 'Receive goods', icon: PackageOpen, key: 'purchasing.receive', text: 'Goods in against a PO (GRN)' },
     { to: '/v3/purchasing/direct', label: 'Direct purchase', icon: ShoppingBag, key: 'purchasing.direct', text: 'Spares / general items bought on a bill — no PO beforehand' },
@@ -119,6 +130,7 @@ const EXTRA = [
     { to: '/v3/planning/orders', key: 'planning.requirements' },
     { to: '/v3/orders', key: 'orders.hub' },
     { to: '/v3/trim-kits', key: 'store.trimKits' },   // the kits queue and old kit links (26 Nov 2026)
+    { to: '/v3/maintenance/jobs', key: 'maintenance.board' },   // a job page (6 Dec 2026) — mechanics and supervisors open jobs from their own screens
 ];
 
 const pathOf = (to) => to.split('?')[0];

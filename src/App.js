@@ -344,6 +344,19 @@ const V3IssueSlipsPage = lazyPage(() => import('./v3/store/IssueSlipsPage'));
 const V3NewIssueSlipPage = lazyPage(() => import('./v3/store/NewIssueSlipPage'));
 const V3IssueSlipPage = lazyPage(() => import('./v3/store/IssueSlipPage'));
 const V3ReorderPage = lazyPage(() => import('./v3/store/ReorderPage'));
+const V3JobBoardPage = lazyPage(() => import('./v3/maintenance/JobBoardPage'));
+const V3MaintenanceJobPage = lazyPage(() => import('./v3/maintenance/JobPage'));
+const V3MachinesPage = lazyPage(() => import('./v3/maintenance/MachinesPage'));
+const V3MachinePage = lazyPage(() => import('./v3/maintenance/MachinePage'));
+const V3NeedleDeskPage = lazyPage(() => import('./v3/maintenance/NeedleDeskPage'));
+const V3BrokenNeedlesPage = lazyPage(() => import('./v3/maintenance/BrokenNeedlesPage'));
+const V3BrokenNeedlePage = lazyPage(() => import('./v3/maintenance/BrokenNeedlePage'));
+const V3MaintenanceReportsPage = lazyPage(() => import('./v3/maintenance/MaintenanceReportsPage'));
+const V3MachineDownPage = lazyPage(() => import('./v3/maintenance/MachineDownPage'));
+const V3MyJobsPage = lazyPage(() => import('./v3/maintenance/MyJobsPage'));
+const V3PmPage = lazyPage(() => import('./v3/maintenance/PmPage'));
+const V3PmSchedulesPage = lazyPage(() => import('./v3/maintenance/PmSchedulesPage'));
+const V3PmServicePage = lazyPage(() => import('./v3/maintenance/PmServicePage'));
 const V3PurchaseRequisitionsPage = lazyPage(() => import('./v3/planning/PurchaseRequisitionsPage'));
 const V3PurchaseRequisitionPage = lazyPage(() => import('./v3/planning/PurchaseRequisitionPage'));
 
@@ -490,6 +503,19 @@ const appRoutes = (
           <Route path="packing/orders/:orderId" element={<V3PackOrderPage />} />
           <Route path="packing/dispatches/:id" element={<V3DispatchPage />} />
           <Route path="orders/:orderId/close" element={<V3OrderClosePage />} />
+          <Route path="maintenance" element={<V3JobBoardPage />} />
+          <Route path="maintenance/jobs/:id" element={<V3MaintenanceJobPage />} />
+          <Route path="maintenance/machines" element={<V3MachinesPage />} />
+          <Route path="maintenance/machines/:id" element={<V3MachinePage />} />
+          <Route path="maintenance/needles" element={<V3NeedleDeskPage />} />
+          <Route path="maintenance/broken-needles" element={<V3BrokenNeedlesPage />} />
+          <Route path="maintenance/broken-needles/:id" element={<V3BrokenNeedlePage />} />
+          <Route path="maintenance/reports" element={<V3MaintenanceReportsPage />} />
+          <Route path="maintenance/report" element={<V3MachineDownPage />} />
+          <Route path="maintenance/my-jobs" element={<V3MyJobsPage />} />
+          <Route path="maintenance/pm" element={<V3PmPage />} />
+          <Route path="maintenance/pm/services/:id" element={<V3PmServicePage />} />
+          <Route path="maintenance/pm-schedules" element={<V3PmSchedulesPage />} />
           <Route path="store/items" element={<V3StoreItemsPage />} />
           <Route path="store/items/:id" element={<V3StoreItemPage />} />
           <Route path="store/opening-stock" element={<V3StoreOpeningStockPage />} />

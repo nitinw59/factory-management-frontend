@@ -85,8 +85,11 @@ const InitialRedirect = () => {
          
 
         case 'mechanic':
-            // Mechanics are sent to their mechanic dashboard.
-            return <Navigate to="/mechanics-portal/dashboard" replace />;
+            // Mechanics work in 3.0 maintenance from 6 Dec 2026: their own jobs on the phone (the 2.0 dashboard was never used).
+            return <Navigate to="/v3/maintenance/my-jobs" replace />;
+        case 'maintenance_store_keeper':
+            // 3.0 maintenance desk (6 Dec 2026, migration 112).
+            return <Navigate to="/v3/maintenance" replace />;
         
         case 'dispatch_officer':
             // Dispatch Officers are sent to their dispatch dashboard.
