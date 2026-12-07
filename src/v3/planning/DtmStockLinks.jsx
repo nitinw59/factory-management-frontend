@@ -56,12 +56,12 @@ export function DtmLinksPanel({ orderId, tick, onChanged, onLinks }) {
                                 <tr key={l.id} className="border-t border-slate-100 align-top">
                                     <td className={th}><span className="font-semibold text-slate-800">{l.quality}</span>{l.dtm_reference && <span className="block text-xs text-slate-500">{l.dtm_reference}</span>}</td>
                                     <td className={th}>{l.source_label}{l.note && <span className="block text-xs text-slate-500">{l.note}</span>}</td>
-                                    <td className={`${th} text-right tabular-nums whitespace-nowrap`}>{fmt(l.qty, l.uom)} {l.uom}</td>
+                                    <td className={`${th} text-right tabular-nums whitespace-nowrap`}>{l.qty > 0 ? `${fmt(l.qty, l.uom)} ${l.uom}` : <span className="text-xs font-bold text-amber-800">Match only — buy all</span>}</td>
                                     <td className={th}><span className={`text-[11px] font-black px-2 py-0.5 rounded border ${STATUS[l.status][1]}`}>{STATUS[l.status][0]}</span>{l.decision_reason && <span className="block text-xs text-rose-700 mt-0.5">{l.decision_reason}</span>}</td>
                                     <td className={`${th} text-xs text-slate-600`}>{l.requested_by_name || '—'}{l.decided_by_name && <span className="block">{l.status === 'CANCELLED' ? 'cancelled by' : 'decided by'} {l.decided_by_name}</span>}</td>
                                     <td className={`${th} text-right whitespace-nowrap`}>
                                         {l.status === 'PENDING' && d.can_decide && <>
-                                            <button type="button" disabled={busy === l.id} className="text-xs font-bold text-emerald-700 hover:underline mr-3 disabled:opacity-50" onClick={() => { if (window.confirm(`Approve? Checked the shade against the fabric: ${l.source_label} becomes the item for this fabric, and ${fmt(l.qty, l.uom)} ${l.uom} is allocated to ${l.order_no}.`)) act(l.id, () => planningApi.approveDtmLink(l.id)); }}>Approve</button>
+                                            <button type="button" disabled={busy === l.id} className="text-xs font-bold text-emerald-700 hover:underline mr-3 disabled:opacity-50" onClick={() => { if (window.confirm(`Approve? Checked the shade against the fabric: ${l.source_label} becomes the item for this fabric, ${l.qty > 0 ? `and ${fmt(l.qty, l.uom)} ${l.uom} is allocated to ${l.order_no}` : `— nothing is allocated (no stock); ${l.order_no} buys it under this code`}.`)) act(l.id, () => planningApi.approveDtmLink(l.id)); }}>Approve</button>
                                             <button type="button" disabled={busy === l.id} className="text-xs font-bold text-rose-700 hover:underline mr-3 disabled:opacity-50" onClick={() => setAsk({ title: 'Reject the link', hint: `${l.source_label} for ${l.quality}. The order then buys this need instead.`, label: 'Reason *', placeholder: 'e.g. shade too dark on the fabric', run: (reason) => act(l.id, () => planningApi.rejectDtmLink(l.id, reason)) })}>Reject</button>
                                         </>}
                                         {l.status === 'PENDING' && (d.can_decide || d.can_request) && <button type="button" disabled={busy === l.id} className="text-xs font-bold text-slate-600 hover:underline disabled:opacity-50" onClick={() => act(l.id, () => planningApi.cancelDtmLink(l.id))}>Cancel</button>}
@@ -115,6 +115,8 @@ export function DtmLinksPanel({ orderId, tick, onChanged, onLinks }) {
 }
 
 // The store or the purchase manager picks the item and how much to allocate. One need, one item: any balance is bought under the same code.
+// 7 Dec 2026 (migration 115): items with no free stock are listed too — match only: nothing allocated, the whole need is bought under
+// that item's code; whoever plans trims can raise the draft requisition in the same step (it moves to the item on approval).
 // 22 Nov 2026: a search (every word typed must be in the name; "tkt120" finds "TKT 120") and same-quality items first (the server
 // marks them: every word of the quality in the name). The picked item stays at the top even when the search hides it.
 const squash = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
@@ -128,26 +130,35 @@ export function DtmLinkModal({ orderId, item, onClose, onDone }) {
     const [q, setQ] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
+    const [raise, setRaise] = useState(true);
+    const [sent, setSent] = useState(null);   // the answer after sending: { pr, pr_skipped }
     useEffect(() => {
         planningApi.dtmLinkSources({ order_id: orderId, item_id: item.item_id }).then(r => setD(r.data)).catch(err => setError(apiError(err, 'Failed to load the stock.')));
     }, [orderId, item.item_id]);
-    const src = d?.sources.find(s => s.id === sourceId);
+    const noStock = d?.no_stock || [];
+    const src = d?.sources.find(s => s.id === sourceId) || noStock.find(s => s.id === sourceId);
+    const matchOnly = !!src && !(src.free > 0);
     const most = src ? Math.min(d.required, src.free) : 0;
-    const n = Number(qty);
-    const bad = !src || !(n > 0) || n > most + 1e-9 || (d.item.uom === 'pcs' && !Number.isInteger(n));
-    const pick = (s) => { setSourceId(s.id); setQty(String(Math.min(d.required, s.free))); };
+    // pcs: whole pieces — the need can be fractional (1,680.64), so offer what can really be allocated
+    const wholeMost = d?.item.uom === 'pcs' ? Math.floor(most + 1e-9) : most;
+    const n = matchOnly ? 0 : Number(qty);
+    const bad = !src || (!matchOnly && (!(n > 0) || n > most + 1e-9 || (d.item.uom === 'pcs' && !Number.isInteger(n))));
+    const pick = (s) => { setSourceId(s.id); setQty(s.free > 0 ? String(d.item.uom === 'pcs' ? Math.floor(Math.min(d.required, s.free) + 1e-9) : Math.min(d.required, s.free)) : '0'); };
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const shown = useMemo(() => (d?.sources || []).filter(s => matches(s.label, words)), [d, q]); // eslint-disable-line react-hooks/exhaustive-deps
-    const hiddenPick = src && !shown.includes(src) ? src : null;
+    const shownNo = useMemo(() => noStock.filter(s => matches(s.label, words)), [d, q]); // eslint-disable-line react-hooks/exhaustive-deps
+    const NO_CAP = 100;   // a long thread list: type to narrow it
+    const hiddenPick = src && !shown.includes(src) && !shownNo.slice(0, NO_CAP).includes(src) ? src : null;
+    const offerRaise = matchOnly && d?.can_raise && d?.to_raise > 0;
     const same = shown.filter(s => s.same_quality), other = shown.filter(s => !s.same_quality);
     const grouped = (d?.sources || []).some(s => s.same_quality);
     const qw = (d?.quality_words || []).join(' + ');
     const u = d?.item.uom;
     const total = (list) => list.reduce((t, s) => t + s.free, 0);
-    const row = (s, tag) => (
+    const row = (s, tag, sub) => (
         <tr key={`${tag || ''}${s.id}`} className={`border-t border-slate-100 cursor-pointer ${sourceId === s.id ? 'bg-violet-50' : 'hover:bg-slate-50'}`} onClick={() => pick(s)}>
             <td className="px-3 py-2"><input type="radio" name="dtm-source" checked={sourceId === s.id} onChange={() => pick(s)} aria-label={s.label} /></td>
-            <td className="px-3 py-2 font-semibold text-slate-800">{s.label}{tag && <span className="ml-2 text-[11px] font-black px-1.5 py-0.5 rounded border bg-violet-100 text-violet-900 border-violet-300">{tag}</span>}</td>
+            <td className="px-3 py-2 font-semibold text-slate-800">{s.label}{tag && <span className="ml-2 text-[11px] font-black px-1.5 py-0.5 rounded border bg-violet-100 text-violet-900 border-violet-300">{tag}</span>}{sub && <span className="ml-2 text-[11px] font-bold px-1.5 py-0.5 rounded border bg-slate-50 text-slate-600 border-slate-300">{sub}</span>}</td>
             <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">{fmt(s.free, u)} {u}</td>
         </tr>
     );
@@ -167,7 +178,15 @@ export function DtmLinkModal({ orderId, item, onClose, onDone }) {
                             {d.item.colours?.length > 0 && <><span className="text-slate-500">Garment colour</span><b className="text-slate-800">{d.item.colours.join(', ')}</b></>}
                         </div>
                     )}
-                    {d.sources.length === 0 ? <p className="text-sm text-slate-500 py-3">No free stock of this trim type and unit.</p> : <>
+                    {sent ? (
+                        <div className="space-y-2 text-sm">
+                            <p className="font-bold text-emerald-800">Sent to the merchandiser for approval.</p>
+                            {sent.pr && <p className="text-slate-700">Draft requisition <Link to={`/v3/planning/purchase-requisitions/${sent.pr.id}`} className="font-bold text-indigo-700 hover:underline">{sent.pr.pr_no}</Link> raised for this order's balance. Check the quantity and submit it; it moves to {src?.label} when the match is approved.</p>}
+                            {sent.pr_skipped && <p className="text-amber-800">{sent.pr_skipped}</p>}
+                            <div className="flex justify-end"><PrimaryButton onClick={onDone}>Done</PrimaryButton></div>
+                        </div>
+                    ) : <>
+                    {d.sources.length === 0 && noStock.length === 0 ? <p className="text-sm text-slate-500 py-3">No item of this trim type and unit in the master. Add it under Trim items first.</p> : <>
                         <div className="relative">
                             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                             <input className={`${inputCls} pl-9`} value={q} onChange={e => setQ(e.target.value)} placeholder="Search brand, code, shade…" aria-label="Search stock" autoFocus />
@@ -183,32 +202,54 @@ export function DtmLinkModal({ orderId, item, onClose, onDone }) {
                                         {other.length > 0 && head(`Other ${d.item.type ? d.item.type.toLowerCase() : 'items'} of this unit`, other)}
                                         {other.map(s => row(s))}
                                     </> : shown.map(s => row(s))}
-                                    {shown.length === 0 && <tr className="border-t border-slate-100"><td colSpan={3} className="px-3 py-4 text-center text-slate-500">Nothing matches “{q.trim()}”. <button type="button" className="font-bold text-indigo-700 hover:underline" onClick={() => setQ('')}>Clear the search</button></td></tr>}
+                                    {shownNo.length > 0 && head('No free stock — match only, the whole need is bought under its code', shownNo)}
+                                    {shownNo.slice(0, NO_CAP).map(s => row(s, null, s.same_quality ? 'same quality' : null))}
+                                    {shownNo.length > NO_CAP && <tr className="border-t border-slate-100"><td colSpan={3} className="px-3 py-2 text-center text-xs text-slate-500">{shownNo.length - NO_CAP} more with no stock — type to narrow the list.</td></tr>}
+                                    {shown.length === 0 && shownNo.length === 0 && <tr className="border-t border-slate-100"><td colSpan={3} className="px-3 py-4 text-center text-slate-500">Nothing matches “{q.trim()}”. <button type="button" className="font-bold text-indigo-700 hover:underline" onClick={() => setQ('')}>Clear the search</button></td></tr>}
                                 </tbody>
                                 <tfoot><tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-600 sticky bottom-0">
-                                    <td /><td className="px-3 py-2">{words.length ? `Showing ${shown.length} of ${d.sources.length} item(s)` : `Total ${d.sources.length} item(s)`}</td>
+                                    <td /><td className="px-3 py-2">{(() => { const all = d.sources.length + noStock.length, now = shown.length + shownNo.length; return words.length ? `Showing ${now} of ${all} item(s)` : `Total ${all} item(s) · ${d.sources.length} with free stock`; })()}</td>
                                     <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">{fmt(total(shown), u)} {u}</td>
                                 </tr></tfoot>
                             </table>
                         </div>
-                        {!grouped && qw && <p className="text-xs text-slate-500">No item in stock is named with {qw}. Every {d.item.type ? d.item.type.toLowerCase() : 'item'} of this unit is listed; match by shade.</p>}
+                        {!grouped && qw && d.sources.length > 0 && <p className="text-xs text-slate-500">No item in stock is named with {qw}. Every {d.item.type ? d.item.type.toLowerCase() : 'item'} of this unit is listed; match by shade.</p>}
+                        {!d.match_only && <p className="text-xs text-slate-500">Items with no stock can be matched once migration 115 has run.</p>}
                     </>}
                     {d.backfill_only > 0 && <p className="text-xs text-amber-800">{d.backfill_only} item(s) not listed: their stock is only the temporary backfill, which isn't on the shelf. Count them first.</p>}
                     <div className="grid grid-cols-2 gap-3">
-                        <Field label={`Allocate (${u}) *`} hint={src ? `${src.label}: at most ${fmt(most, u)} ${u}.` : 'Choose the stock first.'}><input className={inputCls} type="number" min="0" step="any" value={qty} onChange={e => setQty(e.target.value)} /></Field>
+                        {matchOnly ? (
+                            <div className="text-sm bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                                <b className="text-amber-900">Match only — nothing to allocate.</b>
+                                <span className="block text-slate-700">{src.label} has no free stock. The whole need ({fmt(d.required, u)} {u}) is bought under its code once the merchandiser approves the shade.</span>
+                            </div>
+                        ) : (
+                            <Field label={`Allocate (${u}) *`} hint={src ? `${src.label}: at most ${fmt(wholeMost, u)} ${u}.` : 'Choose the stock first.'}><input className={inputCls} type="number" min="0" step="any" value={qty} onChange={e => setQty(e.target.value)} /></Field>
+                        )}
                         <Field label="Note"><input className={inputCls} maxLength={500} value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. rack B2, close to the fabric" /></Field>
                     </div>
+                    {matchOnly && (offerRaise ? (
+                        <label className="flex items-start gap-2 text-sm text-slate-700">
+                            <input type="checkbox" className="mt-0.5" checked={raise} onChange={e => setRaise(e.target.checked)} />
+                            <span>Raise a draft requisition now for the <b>{fmt(d.to_raise, u)} {u}</b> this order still has to buy. You submit it after checking the quantity; it moves to {src.label} when the match is approved.</span>
+                        </label>
+                    ) : d.to_raise > 0 ? <p className="text-xs text-slate-500">{fmt(d.to_raise, u)} {u} is still to buy — the merchandiser or the trim store raises it from the buy list.</p>
+                        : <p className="text-xs text-slate-500">This order's need is already on a requisition or PO — it moves to {src.label} when the match is approved.</p>)}
                     <div className="flex justify-end gap-2">
                         <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
-                        <PrimaryButton busy={busy} disabled={busy || bad} onClick={save}>Send for approval</PrimaryButton>
+                        <PrimaryButton busy={busy} disabled={busy || bad} onClick={save}>{matchOnly ? (offerRaise && raise ? 'Ask to match and raise requisition' : 'Ask to match (buy all)') : 'Send for approval'}</PrimaryButton>
                     </div>
+                    </>}
                 </>}
             </div>
         </Modal>
     );
     async function save() {
         setBusy(true); setError('');
-        try { await planningApi.createDtmLink({ order_id: orderId, dtm_item_id: item.item_id, source_item_id: sourceId, qty: n, note: note.trim() || undefined }); onDone(); }
+        try {
+            const r = await planningApi.createDtmLink({ order_id: orderId, dtm_item_id: item.item_id, source_item_id: sourceId, qty: n, note: note.trim() || undefined, raise_pr: offerRaise && raise ? true : undefined });
+            if (r.data?.pr || r.data?.pr_skipped) { setSent(r.data); setBusy(false); } else onDone();
+        }
         catch (err) { setError(apiError(err, 'Failed to link the stock.')); setBusy(false); }
     }
 }
@@ -237,14 +278,14 @@ export function DtmLinkReview({ id, onClose, onDone }) {
                         {row('Match to fabric', l.dtm_reference || '—')}
                         {row('Stock item', l.source_label)}
                         {row('Needed', `${fmt(l.required, l.uom)} ${l.uom}`)}
-                        {row('To allocate', `${fmt(l.qty, l.uom)} ${l.uom}`)}
+                        {row('To allocate', l.qty > 0 ? `${fmt(l.qty, l.uom)} ${l.uom}` : 'Nothing — match only, the whole need is bought under this code')}
                         {row('Free stock of this item', `${fmt(l.source_free, l.uom)} ${l.uom}`)}
                         {row('Asked by', l.requested_by_name || '—')}
                         {l.note && row('Note', l.note)}
                     </tbody></table>
                     {l.status !== 'PENDING' ? <p className="text-sm font-bold text-slate-600">This request is already {l.status.toLowerCase()}.</p> : !l.can_decide ? <p className="text-sm text-slate-600">Waiting for the merchandiser or factory admin.</p> : reason === null ? (
                         <>
-                            <p className="text-sm text-slate-600">Check the shade against the fabric first. Approving makes {l.source_label} the item for this fabric, on repeat orders too, and allocates the quantity to this order. Any balance is bought under the same code.</p>
+                            <p className="text-sm text-slate-600">Check the shade against the fabric first. Approving makes {l.source_label} the item for this fabric, on repeat orders too{l.qty > 0 ? ', and allocates the quantity to this order. Any balance is bought under the same code.' : '. Nothing is allocated: the need, and any requisition already raised for it, move to this code to be bought.'}</p>
                             <div className="flex justify-end gap-2">
                                 <SecondaryButton onClick={onClose}>Close</SecondaryButton>
                                 <SecondaryButton disabled={busy} onClick={() => setReason('')}>Reject</SecondaryButton>

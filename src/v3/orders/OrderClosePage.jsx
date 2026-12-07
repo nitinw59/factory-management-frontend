@@ -3,6 +3,9 @@
 // SHIPPED once everything is dispatched or short-closed; the close checklist with links; Close (surplus finished garments
 // to the factory outlet in the same step, warnings confirmed); accounts acknowledges; the factory admin force-closes /
 // reopens. Closures (snapshots), short-closes and outlet transfers listed.
+// 7 Dec 2026 (migration 114, as 2.0's Ship and close): closing the order closes its batches — off every line screen; the garments
+// left over are not marked checked, they stay as each batch's shortage. The batches panel shows what each would leave; reopening
+// the order reopens the batches it closed.
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { CheckCircle2, XCircle, AlertTriangle, Info, Lock, Unlock, Scissors, BookCheck } from 'lucide-react';
@@ -11,6 +14,7 @@ import OrderTabs from './OrderTabs';
 import { orderCloseApi } from '../api/packingApi';
 import { apiError } from '../api/mastersApi';
 import { Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading } from '../components/ui';
+import { leftText, LeftoverList } from '../packing/BatchClose';
 
 const LEVEL = { RED: [XCircle, 'text-rose-600'], WARN: [AlertTriangle, 'text-amber-600'], GREEN: [CheckCircle2, 'text-emerald-600'], INFO: [Info, 'text-slate-400'] };
 const key = (c) => `${c.line_id}|${c.colour_id}|${c.size_id}`;
@@ -25,8 +29,11 @@ export default function OrderClosePage() {
     const [sc, setSc] = useState(null);       // short-close { qty: {key: n}, reason }
     const [cl, setCl] = useState(null);       // close { mode: 'close' | 'force', outlet: {key: n}, handed_by, note, reason, confirm }
     const [ask, setAsk] = useState(null);     // reopen / acknowledge { kind, text }
+    const [bt, setBt] = useState(null);       // its batches: closed or what closing would leave (7 Dec 2026)
     const load = useCallback(() => orderCloseApi.get(orderId).then(r => setD(r.data)).catch(err => setError(apiError(err, 'Failed to load.'))), [orderId]);
     useEffect(() => { load(); }, [load]);
+    const status = d?.order?.status;
+    useEffect(() => { orderCloseApi.batches(orderId).then(r => setBt(r.data)).catch(() => setBt(null)); }, [orderId, status]);
     if (!d) return <div><OrderTabs orderId={orderId} active="close" />{error ? <ErrorBox text={error} /> : <Loading />}</div>;
     const o = d.order; const p = d.permissions;
     const run = async (fn, close) => {
@@ -38,6 +45,8 @@ export default function OrderClosePage() {
     const startClose = (mode) => { setFormError(''); setCl({ mode, outlet: Object.fromEntries(surplusCells.map(c => [key(c), String(c.ready)])), handed_by: '', note: '', reason: '', confirm: false }); };
     const outletLines = (m) => d.cells.filter(c => Number(m[key(c)]) > 0).map(c => lineOf(c, Number(m[key(c)])));
     const warn = d.checklist.filter(r => r.level === 'WARN');
+    const cutBatches = (bt?.batches || []).filter(b => b.status === 'CUT');
+    const toClose = bt?.ready ? cutBatches.filter(b => !b.closure) : [];
     return (
         <div>
             <OrderTabs orderId={orderId} active="close" />
@@ -89,6 +98,25 @@ export default function OrderClosePage() {
                     ))}</tbody>
                 </table>
             </div>
+            {cutBatches.length > 0 && (
+                <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto mb-4">
+                    <p className="px-4 pt-3 font-black text-slate-800">Batches</p>
+                    <p className="px-4 text-xs text-slate-500">{bt.ready ? 'Closing the order closes every batch still open — it leaves every line screen. Garments left over are not marked checked; they stay as the batch\'s shortage.' : 'Batches close with the order once migration 114 is run.'}</p>
+                    <table className="w-full text-sm min-w-[640px]">
+                        <thead className="text-xs font-bold text-slate-500 uppercase tracking-wider text-left"><tr><th className="px-3 py-2">Batch</th><th className="px-3 py-2">Closed</th><th className="px-3 py-2">Left over</th></tr></thead>
+                        <tbody>{cutBatches.map(b => (
+                            <tr key={b.id} className="border-t border-slate-100 align-top">
+                                <td className="px-3 py-2 font-bold">#{b.floor_no} <span className="font-normal text-xs text-slate-500">{b.batch_code}</span></td>
+                                <td className="px-3 py-2">{b.closure ? <span><b>{b.closure.how}</b> · {new Date(b.closure.closed_at).toLocaleDateString()}{b.closure.closed_by ? ` · ${b.closure.closed_by}` : ''}<span className="block text-xs text-slate-500">{b.closure.reason}</span></span> : <span className="text-slate-500">open</span>}</td>
+                                <td className="px-3 py-2">{b.closure
+                                    ? (b.closure.leftover_count ? <span className="text-amber-800 font-semibold">{b.closure.leftover_count} short</span> : <span className="text-emerald-700">nothing short</span>)
+                                    : <><span className={b.leftover?.leftover_count ? 'text-amber-800 font-semibold' : 'text-emerald-700'}>{leftText(b.leftover)}</span><LeftoverList items={b.leftover?.items} byStage={b.leftover?.by_stage} /></>}</td>
+                            </tr>
+                        ))}</tbody>
+                        <tfoot><tr className="border-t-2 border-slate-200 bg-slate-50 font-black"><td className="px-3 py-2">Total · {cutBatches.length} batch(es)</td><td className="px-3 py-2">{cutBatches.filter(b => b.closure).length} closed · {cutBatches.filter(b => !b.closure).length} open</td><td className="px-3 py-2">{cutBatches.reduce((a, b) => a + (b.closure ? b.closure.leftover_count : (b.leftover?.leftover_count || 0)), 0)} left over</td></tr></tfoot>
+                    </table>
+                </div>
+            )}
             <div className="grid lg:grid-cols-3 gap-4 text-sm">
                 <div className="bg-white border border-slate-200 rounded-xl p-4"><p className="font-black text-slate-800 mb-1">Short-closed</p>
                     {d.short_closes.length === 0 ? <p className="text-slate-400">None.</p> : d.short_closes.map(x => <p key={x.id} className="py-0.5">L{x.line_no} {x.colour} {x.size} × <b>{x.qty}</b> <span className="text-slate-500">— {x.reason} ({x.user_name || '—'})</span></p>)}</div>
@@ -129,6 +157,7 @@ export default function OrderClosePage() {
                         {cl.mode === 'force' && <Field label="Reason *"><input className={inputCls} value={cl.reason} onChange={e => setCl({ ...cl, reason: e.target.value })} /></Field>}
                         <Field label="Note"><input className={inputCls} value={cl.note} onChange={e => setCl({ ...cl, note: e.target.value })} /></Field>
                         {cl.mode === 'close' && warn.length > 0 && <label className="flex items-start gap-2 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2"><input type="checkbox" className="mt-0.5" checked={cl.confirm} onChange={e => setCl({ ...cl, confirm: e.target.checked })} /><span>I know: {warn.map(w => w.text).join('; ')}</span></label>}
+                        {toClose.length > 0 && <p className="text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">Batches that close with the order (off every line screen): {toClose.map(b => `#${b.floor_no}${b.leftover?.leftover_count ? ` (${b.leftover.leftover_count} left over)` : ''}`).join(', ')}.</p>}
                         <p className="text-xs text-slate-500">Leftover allocations (trims, fabric rolls) are released. Accounts is asked to acknowledge.</p>
                         <ErrorBox text={formError} />
                         <div className="flex justify-end gap-2"><SecondaryButton onClick={() => setCl(null)}>Back</SecondaryButton>
@@ -143,7 +172,7 @@ export default function OrderClosePage() {
             {ask && (
                 <Modal title={ask.kind === 'reopen' ? 'Reopen (factory admin)' : 'Acknowledge the closure'} onClose={() => setAsk(null)}>
                     <div className="space-y-3 w-[min(440px,85vw)]">
-                        <p className="text-sm text-slate-600">{ask.kind === 'reopen' ? 'Back to shipped / approved as it stands. Released allocations stay released — allocate again if needed.' : 'For the record: the snapshot — figures, surplus to the outlet, forced or not.'}</p>
+                        <p className="text-sm text-slate-600">{ask.kind === 'reopen' ? 'Back to shipped / approved as it stands. Released allocations stay released — allocate again if needed. The batches closed with the order open again.' : 'For the record: the snapshot — figures, surplus to the outlet, forced or not.'}</p>
                         <Field label={ask.kind === 'reopen' ? 'Reason *' : 'Note'}><input className={inputCls} value={ask.text} onChange={e => setAsk({ ...ask, text: e.target.value })} autoFocus /></Field>
                         <ErrorBox text={formError} />
                         <div className="flex justify-end gap-2"><SecondaryButton onClick={() => setAsk(null)}>Back</SecondaryButton>

@@ -50,7 +50,7 @@ export const ROLE_LABELS = {
     preparation_unloader: 'Preparation Unloader', sewing_part_operator: 'Sewing Part Operator', universal_checker: 'Universal Checker',
     garment_checker: 'Garment Checker', quality_manager: 'Quality Manager', numbering_user: 'Numbering User', validation_user: 'Validation User',
     store_manager: 'Store Manager', supplier: 'Supplier', dispatch_officer: 'Dispatch Officer', recut_operator: 'Re-cut (numbering)', purchase_manager: 'Purchase Manager',
-    fabric_store_manager: 'Fabric Store Manager', merchandiser: 'Merchandiser', sales_manager: 'Sales Manager', mechanic: 'Mechanic',
+    fabric_store_manager: 'Fabric Store Manager', merchandiser: 'Merchandiser', sales_manager: 'Sales Manager', mechanic: 'Mechanic', maintenance_store_keeper: 'Maintenance Store Keeper',
     floor_incharge: 'Floor In-charge',
     industrial_engineer: 'Industrial Engineer',
     section_tablet: 'Section Tablet',   // 3.0 floor login (28 Nov 2026): the scan station of the line its workstation is on   // 3.0 role (28 Nov 2026): Operation Bulletins per style   // 3.0 role (18 Oct 2026): approves stage completion over rejected pieces

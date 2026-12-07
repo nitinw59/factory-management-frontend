@@ -17,13 +17,20 @@ export const packingApi = {
     dispatch: (id) => api.get(`/v3/packing/dispatches/${id}`),
     createDispatch: (body) => api.post('/v3/packing/dispatches', body),
     updateDispatch: (id, body) => api.put(`/v3/packing/dispatches/${id}`, body),
-    confirmDispatch: (id, overReason) => api.post(`/v3/packing/dispatches/${id}/dispatch`, { over_reason: overReason }),
+    // close (7 Dec 2026, Ship and close): { close_batch_ids, close_reason } — the batches ticked close with the note
+    confirmDispatch: (id, overReason, close = {}) => api.post(`/v3/packing/dispatches/${id}/dispatch`, { over_reason: overReason, ...close }),
     cancelDispatch: (id, reason) => api.post(`/v3/packing/dispatches/${id}/cancel`, { reason }),
+    // Ship and close (7 Dec 2026, migration 114)
+    closePreview: (id) => api.get(`/v3/packing/dispatches/${id}/close-preview`),
+    batchClosure: (batchId) => api.get(`/v3/packing/batches/${batchId}/closure`),
+    closeBatch: (batchId, dispatchId, reason) => api.post(`/v3/packing/batches/${batchId}/close`, { dispatch_id: dispatchId, reason }),
+    reopenBatch: (batchId, reason) => api.post(`/v3/packing/batches/${batchId}/reopen`, { reason }),
 };
 
 // Shipped → Closed (20 Oct 2026, phase 7) — backend routes/v3/orderCloseRoutes.js (/api/v3/order-close).
 export const orderCloseApi = {
     get: (orderId) => api.get(`/v3/order-close/${orderId}`),
+    batches: (orderId) => api.get(`/v3/order-close/${orderId}/batches`),   // its batches close with it (7 Dec 2026)
     shortClose: (orderId, lines, reason) => api.post(`/v3/order-close/${orderId}/short-close`, { lines, reason }),
     close: (orderId, body) => api.post(`/v3/order-close/${orderId}/close`, body),          // { note, confirm_warnings, outlet: { handed_by, note, lines } }
     forceClose: (orderId, body) => api.post(`/v3/order-close/${orderId}/force-close`, body), // { reason, note, outlet }

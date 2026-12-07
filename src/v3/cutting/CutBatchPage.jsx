@@ -208,7 +208,7 @@ const scrollParent = (el) => {
     return window;
 };
 
-const ACTION = { PRIORITY: 'Priority', CREATED: 'Created', EDITED: 'Edited', ROLL_ADDED: 'Roll added', ROLL_REMOVED: 'Roll removed', ROLL_CUT: 'Roll cut', ROLL_RECUT: 'Roll re-cut', END_BIT: 'End bit', FINALIZED: 'Finalised', CANCELLED: 'Cancelled', OVER_CUT: 'Over-cut', POCKETS: 'Pockets & lining', UNFINALIZED: 'Back to cutting' };
+const ACTION = { PRIORITY: 'Priority', CREATED: 'Created', EDITED: 'Edited', ROLL_ADDED: 'Roll added', ROLL_REMOVED: 'Roll removed', ROLL_CUT: 'Roll cut', ROLL_RECUT: 'Roll re-cut', END_BIT: 'End bit', FINALIZED: 'Finalised', CANCELLED: 'Cancelled', OVER_CUT: 'Over-cut', POCKETS: 'Pockets & lining', UNFINALIZED: 'Back to cutting', CLOSED: 'Closed (ship and close)', REOPENED: 'Reopened' };
 
 export default function CutBatchPage() {
     const { id } = useParams();

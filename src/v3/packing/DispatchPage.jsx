@@ -7,6 +7,8 @@
 // The vehicle no. is optional.
 // 1 Dec 2026 (migration 104): a receipt of many batches — each line shows its batch and the line it came from, a batch
 // breakdown up top; while a draft each line's quantity can change (up to what is free in its batch there) or be taken off.
+// 7 Dec 2026 (migration 114, "we have ship and close in despatch portal"): Ship and close — tick the batches that close with this
+// receipt (garments left over need a reason and stay as the batch's shortage); Close batch / Reopen once dispatched.
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Truck, Ban, FileDown, AlertTriangle, Save } from 'lucide-react';
@@ -18,9 +20,10 @@ import { fmtDate } from '../salesOrders/SalesOrderStatusBadge';
 import { loadLetterhead } from '../components/letterhead';
 import { exportDispatchNote } from './packPrint';
 import { DispatchStatus } from './PackingPage';
+import { ShipAndClosePanel } from './BatchClose';
 
 const FIELDS = [['dispatch_date', 'Date', 'date'], ['vehicle_no', 'Vehicle no.'], ['transporter', 'Transporter'], ['lr_no', 'LR no.'], ['invoice_no', 'Invoice no.'], ['destination', 'Destination']];
-const ACTION = { CREATED: 'Created', EDITED: 'Edited', DISPATCHED: 'Dispatched', CANCELLED: 'Cancelled' };
+const ACTION = { CREATED: 'Created', EDITED: 'Edited', DISPATCHED: 'Dispatched', CANCELLED: 'Cancelled', BATCHES_CLOSED: 'Batch(es) closed', BATCH_REOPENED: 'Batch reopened' };
 // a receipt line's key: its source (many-batch receipts) and its order line × colour × size
 const lineKey = (l) => `${l.source_line_id ? `${l.source_stage_type_id}|${l.source_line_id}|${l.source_batch_id}#` : ''}${l.line_id}|${l.colour_id}|${l.size_id}`;
 
@@ -34,6 +37,8 @@ export default function DispatchPage() {
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
     const [ask, setAsk] = useState(null);   // { kind: 'over' | 'cancel', text }
+    const [closeIds, setCloseIds] = useState(new Set());   // Ship and close: batches ticked to close with this receipt
+    const [closeReason, setCloseReason] = useState('');
     const take = (x) => {
         setD(x); setF(Object.fromEntries([...FIELDS.map(([k]) => [k, x[k] || '']), ['notes', x.notes || ''], ['boxes', x.boxes ?? '']])); setPicked(new Set(x.cartons.map(c => c.id)));
         setQty(Object.fromEntries((x.lines || []).map(l => [lineKey(l), String(l.qty)])));
@@ -54,6 +59,9 @@ export default function DispatchPage() {
     const all = [...d.cartons, ...(d.available_cartons || [])];
     const dirtyCartons = draft && (picked.size !== d.cartons.length || d.cartons.some(c => !picked.has(c.id)));
     const pdf = async () => { const lh = await loadLetterhead(); exportDispatchNote(d, lh.company, { logo: lh.logo }); };
+    const closeBody = closeIds.size ? { close_batch_ids: [...closeIds], close_reason: closeReason.trim() || undefined } : {};
+    const closing = closeIds.size ? ` Batch ${(d.batches || []).filter(b => closeIds.has(String(b.batch_id))).map(b => `#${b.floor_no}`).filter((v, i, a) => a.indexOf(v) === i).join(', ')} close(s) with it — off every line screen.` : '';
+    const dispatchNow = async (overReason) => { const x = await run(() => packingApi.confirmDispatch(id, overReason, closeBody)); if (x) { setCloseIds(new Set()); setCloseReason(''); } return x; };
     return (
         <div>
             <Link to="/v3/packing?tab=dispatches" className="inline-flex items-center gap-1 text-sm font-semibold text-slate-500 hover:text-indigo-600 mb-3"><ArrowLeft size={15} /> Dispatch receipts</Link>
@@ -128,6 +136,8 @@ export default function DispatchPage() {
                 </div>
             )}
 
+            {d.status !== 'CANCELLED' && <ShipAndClosePanel d={d} perms={perms} closeIds={closeIds} setCloseIds={setCloseIds} closeReason={closeReason} setCloseReason={setCloseReason} onChanged={load} />}
+
             {canEdit && (
                 <div className="flex flex-wrap gap-2 justify-end mb-5">
                     <SecondaryButton onClick={save} disabled={busy}><Save size={14} /> Save{dirtyCartons ? ' (cartons changed)' : ''}</SecondaryButton>
@@ -135,7 +145,7 @@ export default function DispatchPage() {
                         const saved = await save();   // fresh warnings for the cartons as saved
                         if (!saved) return;
                         if (saved.over_shipment?.length) { setAsk({ kind: 'over', text: '' }); return; }
-                        if (window.confirm(`Dispatch ${saved.dispatch_no}? ${saved.qty} garment(s) leave the factory.`)) run(() => packingApi.confirmDispatch(id));
+                        if (window.confirm(`Dispatch ${saved.dispatch_no}? ${saved.qty} garment(s) leave the factory.${closing}`)) dispatchNow();
                     }}><Truck size={14} /> Dispatch</PrimaryButton>
                 </div>
             )}
@@ -156,7 +166,7 @@ export default function DispatchPage() {
                         <div className="flex justify-end gap-2">
                             <SecondaryButton onClick={() => setAsk(null)}>Back</SecondaryButton>
                             <PrimaryButton busy={busy} disabled={busy || !ask.text.trim()} onClick={async () => {
-                                const ok = await run(() => (ask.kind === 'over' ? packingApi.confirmDispatch(id, ask.text.trim()) : packingApi.cancelDispatch(id, ask.text.trim())));
+                                const ok = ask.kind === 'over' ? await dispatchNow(ask.text.trim()) : await run(() => packingApi.cancelDispatch(id, ask.text.trim()));
                                 if (ok) setAsk(null);
                             }}>{ask.kind === 'over' ? 'Dispatch' : 'Cancel the receipt'}</PrimaryButton>
                         </div>
