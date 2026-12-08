@@ -25,7 +25,8 @@ export function directProblem(items) {
 }
 export const directPayload = (items) => items.map(it => ({ kind: it.kind, item_id: it.item_id, qty: Number(it.qty), extra_reason: it.extra_reason, extra_note: it.extra_note || null }));
 
-export default function DirectItemsEditor({ items, setItems, supplierId, defaultReason = '' }) {
+// hideList (8 Dec 2026, New PO page): only the search — the page lists the added items with the PO's other lines.
+export default function DirectItemsEditor({ items, setItems, supplierId, defaultReason = '', hideList = false }) {
     const [kind, setKind] = useState('FABRIC');
     const [q, setQ] = useState('');
     const [found, setFound] = useState(null);
@@ -66,7 +67,7 @@ export default function DirectItemsEditor({ items, setItems, supplierId, default
                     );
                 })}
             </div>
-            {items.length > 0 && (
+            {!hideList && items.length > 0 && (
                 <div className="border border-amber-200 bg-amber-50/40 rounded-lg divide-y divide-amber-100">
                     {items.map((it, i) => (
                         <div key={`${it.kind}:${it.item_id}`} className="p-3 grid gap-2 sm:grid-cols-[1fr_9rem_14rem] items-start">

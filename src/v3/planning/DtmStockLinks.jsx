@@ -131,10 +131,26 @@ export function DtmLinkModal({ orderId, item, onClose, onDone }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [raise, setRaise] = useState(true);
+    const [drafts, setDrafts] = useState(null);   // open requisitions the balance can go on (as the raise dialog)
+    const [target, setTarget] = useState('new');
     const [sent, setSent] = useState(null);   // the answer after sending: { pr, pr_skipped }
     useEffect(() => {
         planningApi.dtmLinkSources({ order_id: orderId, item_id: item.item_id }).then(r => setD(r.data)).catch(err => setError(apiError(err, 'Failed to load the stock.')));
     }, [orderId, item.item_id]);
+    // "it must ask which list" (owner, 7 Dec 2026): like the raise dialog — drafts and sent-back production requisitions, the one
+    // already holding this order first, then the latest; default the first, else a new requisition.
+    useEffect(() => {
+        if (!d?.can_raise) return;
+        Promise.all([planningApi.prs({ status: 'DRAFT' }), planningApi.prs({ status: 'REJECTED' })])
+            .then(([a, b]) => {
+                const has = (p) => (d.order_no && String(p.order_nos || '').includes(d.order_no) ? 1 : 0);
+                const list = [...new Map([...a.data, ...b.data].map(p => [String(p.id), p])).values()].filter(p => p.purpose !== 'STORE')
+                    .sort((x, y) => (has(y) - has(x)) || Number(y.id) - Number(x.id));
+                setDrafts(list); setTarget(list.length ? String(list[0].id) : 'new');
+            })
+            .catch(() => { setDrafts([]); setTarget('new'); });
+    }, [d]);
+    const draftLabel = (p) => `${p.pr_no}${p.status === 'REJECTED' ? ' (sent back)' : ' (draft)'} · ${p.line_count} line${p.line_count === 1 ? '' : 's'}${p.order_nos ? ` · ${p.order_nos}` : ''}`;
     const noStock = d?.no_stock || [];
     const src = d?.sources.find(s => s.id === sourceId) || noStock.find(s => s.id === sourceId);
     const matchOnly = !!src && !(src.free > 0);
@@ -181,7 +197,7 @@ export function DtmLinkModal({ orderId, item, onClose, onDone }) {
                     {sent ? (
                         <div className="space-y-2 text-sm">
                             <p className="font-bold text-emerald-800">Sent to the merchandiser for approval.</p>
-                            {sent.pr && <p className="text-slate-700">Draft requisition <Link to={`/v3/planning/purchase-requisitions/${sent.pr.id}`} className="font-bold text-indigo-700 hover:underline">{sent.pr.pr_no}</Link> raised for this order's balance. Check the quantity and submit it; it moves to {src?.label} when the match is approved.</p>}
+                            {sent.pr && <p className="text-slate-700">This order's balance {sent.pr.added ? 'added to requisition' : 'raised on a new draft requisition'} <Link to={`/v3/planning/purchase-requisitions/${sent.pr.id}`} className="font-bold text-indigo-700 hover:underline">{sent.pr.pr_no}</Link>. Check the quantity and submit it; it moves to {src?.label} when the match is approved.</p>}
                             {sent.pr_skipped && <p className="text-amber-800">{sent.pr_skipped}</p>}
                             <div className="flex justify-end"><PrimaryButton onClick={onDone}>Done</PrimaryButton></div>
                         </div>
@@ -229,15 +245,25 @@ export function DtmLinkModal({ orderId, item, onClose, onDone }) {
                         <Field label="Note"><input className={inputCls} maxLength={500} value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. rack B2, close to the fabric" /></Field>
                     </div>
                     {matchOnly && (offerRaise ? (
-                        <label className="flex items-start gap-2 text-sm text-slate-700">
-                            <input type="checkbox" className="mt-0.5" checked={raise} onChange={e => setRaise(e.target.checked)} />
-                            <span>Raise a draft requisition now for the <b>{fmt(d.to_raise, u)} {u}</b> this order still has to buy. You submit it after checking the quantity; it moves to {src.label} when the match is approved.</span>
-                        </label>
+                        <div className="space-y-2">
+                            <label className="flex items-start gap-2 text-sm text-slate-700">
+                                <input type="checkbox" className="mt-0.5" checked={raise} onChange={e => setRaise(e.target.checked)} />
+                                <span>Raise the <b>{fmt(d.to_raise, u)} {u}</b> this order still has to buy on a requisition now. You submit it after checking the quantity; it moves to {src.label} when the match is approved.</span>
+                            </label>
+                            {raise && (drafts === null ? <Loading /> : (
+                                <Field label="Put it on">
+                                    <select className={inputCls} value={target} onChange={e => setTarget(e.target.value)} aria-label="Requisition to put it on">
+                                        {drafts.map(p => <option key={p.id} value={String(p.id)}>{draftLabel(p)}</option>)}
+                                        <option value="new">New requisition</option>
+                                    </select>
+                                </Field>
+                            ))}
+                        </div>
                     ) : d.to_raise > 0 ? <p className="text-xs text-slate-500">{fmt(d.to_raise, u)} {u} is still to buy — the merchandiser or the trim store raises it from the buy list.</p>
                         : <p className="text-xs text-slate-500">This order's need is already on a requisition or PO — it moves to {src.label} when the match is approved.</p>)}
                     <div className="flex justify-end gap-2">
                         <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
-                        <PrimaryButton busy={busy} disabled={busy || bad} onClick={save}>{matchOnly ? (offerRaise && raise ? 'Ask to match and raise requisition' : 'Ask to match (buy all)') : 'Send for approval'}</PrimaryButton>
+                        <PrimaryButton busy={busy} disabled={busy || bad || (offerRaise && raise && drafts === null)} onClick={save}>{matchOnly ? (offerRaise && raise ? (target === 'new' ? 'Ask to match and raise requisition' : 'Ask to match and add to requisition') : 'Ask to match (buy all)') : 'Send for approval'}</PrimaryButton>
                     </div>
                     </>}
                 </>}
@@ -247,7 +273,7 @@ export function DtmLinkModal({ orderId, item, onClose, onDone }) {
     async function save() {
         setBusy(true); setError('');
         try {
-            const r = await planningApi.createDtmLink({ order_id: orderId, dtm_item_id: item.item_id, source_item_id: sourceId, qty: n, note: note.trim() || undefined, raise_pr: offerRaise && raise ? true : undefined });
+            const r = await planningApi.createDtmLink({ order_id: orderId, dtm_item_id: item.item_id, source_item_id: sourceId, qty: n, note: note.trim() || undefined, raise_pr: offerRaise && raise ? true : undefined, pr_id: offerRaise && raise && target !== 'new' ? target : undefined });
             if (r.data?.pr || r.data?.pr_skipped) { setSent(r.data); setBusy(false); } else onDone();
         }
         catch (err) { setError(apiError(err, 'Failed to link the stock.')); setBusy(false); }

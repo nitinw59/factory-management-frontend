@@ -10,6 +10,7 @@ import { Plus, Trash2, ShoppingBag, AlertTriangle, Paperclip } from 'lucide-reac
 import { purchasingApi } from '../api/purchasingApi';
 import { apiError } from '../api/mastersApi';
 import { PageHeader, Field, inputCls, PrimaryButton, ErrorBox, Loading } from '../components/ui';
+import GstSelect from '../components/GstSelect';
 import { todayLocal } from '../salesOrders/SalesOrderStatusBadge';
 
 const money = (v) => `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -108,7 +109,7 @@ export default function DirectPurchasePage() {
                                     <span className="block text-[11px] text-slate-500">{l.item.item_group === 'SPARE' ? 'Spare' : 'General'} · {l.item.category}{l.item.last_rate != null ? ` · last rate ₹${l.item.last_rate}` : ''}</span></td>
                                 <td className="px-3 py-1.5 text-right whitespace-nowrap"><input className={`${inputCls} !w-20 text-right inline-block`} type="number" min="0" step="any" value={l.qty} onChange={e => setLine(i, { qty: e.target.value })} aria-label={`${l.item.name} quantity`} /> <span className="text-xs text-slate-500">{l.item.purchase_uom}</span></td>
                                 <td className="px-3 py-1.5 text-right"><input className={`${inputCls} !w-28 text-right inline-block`} type="number" min="0" step="0.01" value={l.rate} onChange={e => setLine(i, { rate: e.target.value })} aria-label={`${l.item.name} rate`} /></td>
-                                <td className="px-3 py-1.5 text-right"><input className={`${inputCls} !w-16 text-right inline-block`} type="number" min="0" max="40" step="any" value={l.gst_pct} onChange={e => setLine(i, { gst_pct: e.target.value })} aria-label={`${l.item.name} GST`} /></td>
+                                <td className="px-3 py-1.5 text-right"><GstSelect all className={`${inputCls} !w-24 !px-1 inline-block`} value={l.gst_pct} onChange={v => setLine(i, { gst_pct: String(v) })} aria-label={`${l.item.name} GST`} /></td>
                                 <td className="px-3 py-1.5 text-right tabular-nums">{money(amount(l))}</td>
                                 <td className="px-2"><button type="button" className="p-1 text-rose-500" onClick={() => setLines(ls => ls.filter((_, j) => j !== i))} aria-label={`Remove ${l.item.name}`}><Trash2 size={14} /></button></td>
                             </tr>

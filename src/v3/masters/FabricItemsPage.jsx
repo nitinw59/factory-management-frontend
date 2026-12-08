@@ -4,6 +4,7 @@ import { Plus, Pencil, Copy } from 'lucide-react';
 import Modal from '../../shared/Modal';
 import { mastersApi, apiError } from '../api/mastersApi';
 import { PageHeader, SearchInput, Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, ActiveBadge, Loading, useMastersPermissions } from '../components/ui';
+import GstSelect from '../components/GstSelect';
 
 const empty = { mill: '', article_code: '', shade_code: '', shade_name: '', composition: '', gsm: '', width: '', width_unit: 'in', usage_uom: 'm', hsn_code: '', gst_pct: '', is_active: true };
 
@@ -104,7 +105,7 @@ export default function FabricItemsPage() {
                         <Field label="Composition" hint='e.g. "98% cotton 2% elastane"'><input className={inputCls} value={editing.composition} onChange={set('composition')} /></Field>
                         <div className="grid grid-cols-2 gap-3">
                             <Field label="HSN code" hint="4, 6 or 8 digits — printed on purchase orders."><input className={inputCls} inputMode="numeric" value={editing.hsn_code} onChange={set('hsn_code')} /></Field>
-                            <Field label="GST %" hint="Default GST on purchase orders, e.g. 5."><input className={inputCls} type="number" min="0" max="40" step="0.01" value={editing.gst_pct} onChange={set('gst_pct')} /></Field>
+                            <Field label="GST %" hint="Default GST on purchase orders (fabric: usually 5%). Rates: Setup → GST."><GstSelect className={inputCls} allowEmpty emptyLabel="Not set" value={editing.gst_pct} onChange={v => setEditing({ ...editing, gst_pct: v })} /></Field>
                         </div>
                         <div className="grid grid-cols-4 gap-3">
                             <Field label="GSM"><input className={inputCls} type="number" min="0" step="any" value={editing.gsm} onChange={set('gsm')} /></Field>

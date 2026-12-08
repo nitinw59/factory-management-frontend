@@ -13,17 +13,23 @@
 // Size families (5 Dec 2026, migration 110): an item the merchandiser picks on the BOM (e.g. BLACK BASE — TPP size label) whose
 // real item per size is linked here (Sizes); orders get the item of each size. Never bought or stocked, so the store's stock view
 // leaves families out; the master shows them with their sizes, and each size item says which family it belongs to.
+// 8 Dec 2026 (owner on ?q=120tkt: "suggest ui and ux improvements" → "build phase 1 and phase 2"): a DTM quality lists its
+// placeholders (read only — no stock or price, 2 Dec decision), how many are matched to a real item, and warns when they buy in
+// another unit than the quality ("Bring them in line"); searching a placeholder's code or fabric finds its quality; a real item says
+// which quality it was matched for. Purchase unit from a list (purchaseUnits.js) with a preview of what it means on a PO. Columns:
+// no repeated trim type; Units, GST / HSN, one "Last moved"; a "Missing GST / HSN" chip. Clicking a quality opens its placeholders.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Plus, Pencil, History, Copy, FileSpreadsheet, ChevronDown, ChevronRight, Send, CheckCircle2, XCircle, Undo2, Clock, X, Ruler } from 'lucide-react';
+import { Plus, Pencil, History, Copy, FileSpreadsheet, ChevronDown, ChevronRight, Send, CheckCircle2, XCircle, Undo2, Clock, X, Ruler, AlertTriangle, Link2, RefreshCw } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { DtmChip } from '../boms/dtmShared';
 import Modal from '../../shared/Modal';
 import { mastersApi, apiError } from '../api/mastersApi';
 import { PageHeader, SearchInput, Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, ActiveBadge, Loading, fmtQty, useMastersPermissions } from '../components/ui';
+import GstSelect from '../components/GstSelect';
+import { PURCHASE_UNITS, FIXED_UNITS, isListedUnit, unitsText, unitPreview } from './purchaseUnits';
 import { todayLocal, fmtDate } from '../salesOrders/SalesOrderStatusBadge';
 
-const PURCHASE_UNITS = ['pcs', 'cone', 'gross', 'box', 'roll', 'packet', 'dozen'];
 const UOM_LABEL = { pcs: 'pcs', m: 'm' };
 // Chips that filter (23 Nov 2026). WAITING only for those who see requests.
 const VIEWS = [
@@ -35,6 +41,7 @@ const VIEWS = [
     { key: 'ONORDER', label: 'On order', test: it => Number(it.on_order) > 0, tone: 'sky', hint: 'on purchase orders sent to the supplier, not received yet' },
     { key: 'DTM', label: 'DTM qualities', test: it => it.is_dtm_quality, tone: 'violet' },
     { key: 'FAMILY', label: 'Size families', test: it => it.is_size_family, tone: 'violet', hint: 'picked on BOMs; orders get the item of each size', master: true },
+    { key: 'NOGST', label: 'Missing GST / HSN', test: it => !it.is_size_family && (it.gst_pct == null || it.gst_pct === '' || !it.hsn_code), tone: 'amber', hint: 'no GST % or no HSN code — Setup → GST suggests the rate' },
     { key: 'INACTIVE', label: 'Inactive', test: it => !it.is_active, tone: 'rose' },
     { key: 'WAITING', label: 'Waiting for approval', test: (it, w) => w.has(String(it.id)), tone: 'amber', requests: true },
 ];
@@ -42,11 +49,8 @@ const TONE = { emerald: 'border-emerald-300 text-emerald-700', slate: 'border-sl
 const UI_KEY = 'v3.trimstock.ui';
 const readUi = () => { try { return JSON.parse(sessionStorage.getItem(UI_KEY) || 'null') || {}; } catch { return {}; } };
 const writeUi = (patch) => { try { sessionStorage.setItem(UI_KEY, JSON.stringify({ ...readUi(), ...patch })); } catch { /* private mode */ } };
-const COLS = 12;
-
-const conversionText = (it) => (it.purchase_uom === it.usage_uom && Number(it.usage_per_purchase_uom) === 1
-    ? `bought in ${it.usage_uom}`
-    : `1 ${it.purchase_uom} = ${fmtQty(it.usage_per_purchase_uom)} ${UOM_LABEL[it.usage_uom]}`);
+const COLS = 11;
+const gstOf = (x) => (x.gst_pct == null || x.gst_pct === '' ? null : Number(x.gst_pct));
 
 const inPurchaseUnits = (it) => {
     const n = Number(it.on_hand) / Number(it.usage_per_purchase_uom);
@@ -118,7 +122,11 @@ export default function TrimItemsPage() {
     const [exportOpen, setExportOpen] = useState(false);
     const [requests, setRequests] = useState([]);
     const [notice, setNotice] = useState('');
+    const [savedNote, setSavedNote] = useState('');   // a base item's DTM stand-ins that followed its purchase unit (8 Dec 2026)
     const [familyItem, setFamilyItem] = useState(null);
+    const [placeholders, setPlaceholders] = useState([]);   // DTM placeholders (hidden rows) — shown under their quality
+    const [phOpen, setPhOpen] = useState({});               // quality id → placeholders shown (overrides the search's auto-open)
+    const [syncing, setSyncing] = useState(null);
     const stockView = params.get('stock') === '1';
     // Store manager / purchase manager: add and edit go through a request; the merchandiser / factory admin approve.
     const requestMode = !perms.trims && perms.trimRequest;
@@ -128,7 +136,7 @@ export default function TrimItemsPage() {
     const load = useCallback(() => {
         Promise.all([mastersApi.trimItems({ include: 'dtm', stock: '1' }), mastersApi.trimTypes()])
             // The store's stock view leaves size families out (never stocked); the master lists them.
-            .then(([i, t]) => { setItems(i.data.filter(x => !x.dtm_base_item_id && !(stockView && x.is_size_family))); setTypes(t.data); })
+            .then(([i, t]) => { setItems(i.data.filter(x => !x.dtm_base_item_id && !(stockView && x.is_size_family))); setPlaceholders(i.data.filter(x => x.dtm_base_item_id)); setTypes(t.data); })
             .catch(err => setError(apiError(err, 'Failed to load trim items.')));
     }, [stockView]);
     useEffect(() => { load(); }, [load]);
@@ -139,12 +147,28 @@ export default function TrimItemsPage() {
     // Items with a change waiting for approval.
     const waitingChange = useMemo(() => new Set(requests.filter(r => r.kind === 'EDIT' && r.status === 'SUBMITTED').map(r => String(r.trim_item_id))), [requests]);
 
-    // Search and type first; the chips count within that, then filter.
-    const searched = useMemo(() => {
-        const q = search.trim().toLowerCase();
-        return (items || []).filter(it => (!typeFilter || String(it.trim_type_id) === typeFilter)
-            && (!q || `${it.brand} ${it.code} ${it.description || ''} ${it.dtm_reference || ''} ${it.trim_type_name || ''}`.toLowerCase().includes(q)));
-    }, [items, search, typeFilter]);
+    // DTM placeholders by their quality, and by the real item they were matched to.
+    const dtm = useMemo(() => {
+        const byBase = new Map(); const byMatch = new Map();
+        const add = (m, k, p) => { if (!m.has(k)) m.set(k, []); m.get(k).push(p); };
+        for (const p of placeholders) { add(byBase, String(p.dtm_base_item_id), p); if (p.dtm_matched_item_id) add(byMatch, String(p.dtm_matched_item_id), p); }
+        for (const list of byBase.values()) list.sort((a, b) => a.code.localeCompare(b.code));
+        return { byBase, byMatch };
+    }, [placeholders]);
+    const phOf = useCallback((it) => dtm.byBase.get(String(it.id)) || [], [dtm]);
+    // Placeholders that buy differently from their quality (unit, conversion, GST, HSN) — "68 MTR" came from such drift.
+    const driftOf = useCallback((it) => phOf(it).filter(p => p.purchase_uom !== it.purchase_uom || Number(p.usage_per_purchase_uom) !== Number(it.usage_per_purchase_uom)
+        || gstOf(p) !== gstOf(it) || (p.hsn_code || null) !== (it.hsn_code || null)), [phOf]);
+    const q = search.trim().toLowerCase();
+    const phHits = useMemo(() => (q ? new Set(placeholders.filter(p => `${p.code} ${p.dtm_reference || ''} ${p.description || ''}`.toLowerCase().includes(q)).map(p => String(p.id))) : new Set()), [placeholders, q]);
+    const ownHit = (it) => Boolean(q) && `${it.brand} ${it.code} ${it.description || ''} ${it.dtm_reference || ''} ${it.trim_type_name || ''}`.toLowerCase().includes(q);
+    // Opens by itself only when the search found a placeholder, not the quality itself ("120TKT-DTM-822", not "120tkt").
+    const phShown = (it) => (phOpen[it.id] !== undefined ? phOpen[it.id] : !ownHit(it) && phOf(it).some(p => phHits.has(String(p.id))));
+    const togglePh = (it) => setPhOpen(o => ({ ...o, [it.id]: !phShown(it) }));
+
+    // Search and type first; the chips count within that, then filter. A placeholder's code or fabric finds its quality.
+    const searched = useMemo(() => (items || []).filter(it => (!typeFilter || String(it.trim_type_id) === typeFilter)
+        && (!q || ownHit(it) || phOf(it).some(p => phHits.has(String(p.id))))), [items, q, typeFilter, phOf, phHits]);   // eslint-disable-line react-hooks/exhaustive-deps
     const views = VIEWS.filter(v => (!v.requests || seesRequests) && (!v.master || !stockView));
     const counts = useMemo(() => Object.fromEntries(views.map(v => [v.key, searched.filter(it => v.test(it, waitingChange)).length])), [searched, waitingChange, seesRequests]);   // eslint-disable-line react-hooks/exhaustive-deps
     const shown = useMemo(() => searched.filter(it => (VIEWS.find(v => v.key === view) || VIEWS[0]).test(it, waitingChange)), [searched, view, waitingChange]);
@@ -204,6 +228,15 @@ export default function TrimItemsPage() {
         });
     };
 
+    const bringInLine = async (it) => {
+        setSyncing(it.id); setError('');
+        try {
+            const { data } = await mastersApi.syncTrimStandIns(it.id);
+            setSavedNote(`${it.brand} · ${it.code}: ${data.synced.length} DTM placeholder(s) brought in line — they now buy as ${unitsText(data)}, with the quality's GST and HSN. Requisitions and POs already made keep their unit.`);
+            load();
+        } catch (err) { setError(apiError(err, 'Could not bring the placeholders in line.')); } finally { setSyncing(null); }
+    };
+
     const save = async () => {
         setSaving(true); setFormError('');
         try {
@@ -213,8 +246,11 @@ export default function TrimItemsPage() {
                 setEditing(null); loadRequests();
                 return;
             }
-            if (editing.id) await mastersApi.updateTrimItem(editing.id, editing);
-            else await mastersApi.createTrimItem(editing);
+            if (editing.id) {
+                const { data } = await mastersApi.updateTrimItem(editing.id, editing);
+                const synced = data?.stand_ins_synced || [];
+                setSavedNote(synced.length ? `${editing.brand} · ${editing.code} saved. Its ${synced.length} DTM placeholder(s) follow — they buy as ${unitsText(data)}, with its GST and HSN: ${synced.slice(0, 8).map(x => x.code).join(', ')}${synced.length > 8 ? ` and ${synced.length - 8} more` : ''}. Requisitions and POs already made keep their unit.` : '');
+            } else await mastersApi.createTrimItem(editing);
             setEditing(null); load();
         } catch (err) {
             setFormError(apiError(err, 'Failed to save.'));
@@ -253,6 +289,7 @@ export default function TrimItemsPage() {
             />
             {perms.trimsAdd && types.length === 0 && items && <p className="text-sm text-amber-700 mb-3">Add a trim type first.</p>}
             <ErrorBox text={error} />
+            {savedNote && <p className="mb-3 text-sm bg-indigo-50 border border-indigo-200 text-indigo-900 rounded-lg px-3 py-2 flex items-center gap-2">{savedNote}<button type="button" className="ml-auto text-indigo-700 hover:text-indigo-900" onClick={() => setSavedNote('')} aria-label="Close"><X size={14} /></button></p>}
             {notice && <p className="mb-3 text-sm bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg px-3 py-2 flex items-center gap-2"><Send size={14} /> {notice} The merchandiser or factory admin approves it — see Requests below.<button type="button" className="ml-auto text-emerald-700 hover:text-emerald-900" onClick={() => setNotice('')} aria-label="Close"><X size={14} /></button></p>}
             {seesRequests && (requests.length > 0 || params.get('requests')) && (
                 <RequestsPanel requests={requests} approver={perms.trimApprove} onChanged={() => { loadRequests(); load(); }} />
@@ -275,9 +312,9 @@ export default function TrimItemsPage() {
                     <table className="w-full text-sm min-w-[1080px]">
                         <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider shadow-[0_1px_0_#e2e8f0]">
                             <tr>
-                                <th className="px-2.5 py-2.5 w-24">Trim type</th><th className="px-2.5 py-2.5 min-w-[200px]">Brand · code</th><th className="px-2.5 py-2.5">Specs</th><th className="px-2.5 py-2.5">Units</th>
+                                <th className="px-2.5 py-2.5 min-w-[260px]">Brand · code</th><th className="px-2.5 py-2.5">Specs</th><th className="px-2.5 py-2.5">Units</th><th className="px-2.5 py-2.5">GST · HSN</th>
                                 <th className="px-2.5 py-2.5 text-right">On hand</th><th className="px-2.5 py-2.5 text-right">Allocated</th><th className="px-2.5 py-2.5 text-right">Free</th><th className="px-2.5 py-2.5 text-right">On order</th>
-                                <th className="px-2.5 py-2.5">Last received</th><th className="px-2.5 py-2.5">Last issued</th><th className="px-2.5 py-2.5">Status</th><th className="px-2.5 py-2.5 w-24" />
+                                <th className="px-2.5 py-2.5">Last moved</th><th className="px-2.5 py-2.5">Status</th><th className="px-2.5 py-2.5 w-24" />
                             </tr>
                         </thead>
                         {groups.length === 0 && <tbody><tr><td colSpan={COLS} className="px-4 py-8 text-center text-slate-400">{(items || []).length ? 'Nothing here — try another chip or clear the search.' : 'No trim items.'}</td></tr></tbody>}
@@ -294,10 +331,11 @@ export default function TrimItemsPage() {
                                 </tr>
                                 {isOpen(g) && g.items.map(it => {
                                     const u = UOM_LABEL[it.usage_uom];
-                                    return (
-                                        <tr key={it.id} className="border-t border-slate-100 align-top cursor-pointer hover:bg-slate-50" title="Open its stock history"
-                                            onClick={(e) => { if (!e.target.closest('button, a, input')) setLedgerItem(it); }}>
-                                            <td className="px-2.5 py-2.5 text-xs font-semibold text-slate-600 w-24">{it.trim_type_name}</td>
+                                    const ph = phOf(it); const drift = ph.length ? driftOf(it) : []; const matchedFor = dtm.byMatch.get(String(it.id)) || [];
+                                    const opensPh = it.is_dtm_quality || ph.length > 0;
+                                    return [
+                                        <tr key={it.id} className="border-t border-slate-100 align-top cursor-pointer hover:bg-slate-50" title={opensPh ? 'Show its DTM placeholders' : 'Open its stock history'}
+                                            onClick={(e) => { if (e.target.closest('button, a, input')) return; if (opensPh) togglePh(it); else setLedgerItem(it); }}>
                                             <td className="px-2.5 py-2.5">
                                                 <span className="font-semibold text-slate-800">{it.brand} · {it.code}</span>
                                                 {waitingChange.has(String(it.id)) && <span className="ml-2 inline-flex items-center gap-1 text-[11px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200"><Clock size={11} /> change waiting</span>}
@@ -306,9 +344,19 @@ export default function TrimItemsPage() {
                                                     {it.size_members ? <>sizes {it.size_member_sizes}</> : <span className="text-amber-700 font-semibold">no size items linked yet</span>} — picked on BOMs, orders get the item of each size. No stock.</span>}
                                                 {it.size_family_id && <span className="block mt-1 text-[11px] font-semibold text-violet-700">Size {it.size_name} of {it.size_family_label}</span>}
                                                 {it.is_dtm_quality && <span className="block mt-1 text-xs text-slate-600"><DtmChip /> DTM quality: no stock. Its real items are named {it.dtm_name} + the supplier's code.</span>}
+                                                {ph.length > 0 && <button type="button" onClick={() => togglePh(it)} className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-violet-700 hover:underline">
+                                                    {phShown(it) ? <ChevronDown size={13} /> : <ChevronRight size={13} />} {ph.length} placeholder{ph.length === 1 ? '' : 's'}{(() => { const m = ph.filter(p => p.dtm_matched_item_id).length; return m ? ` · ${m} matched to a real item` : ' · none matched yet'; })()}</button>}
+                                                {drift.length > 0 && <span className="mt-1 flex flex-wrap items-center gap-2 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                                                    <AlertTriangle size={13} className="shrink-0" /> {drift.length} placeholder{drift.length === 1 ? '' : 's'} still buy{drift.length === 1 ? 's' : ''} as {[...new Set(drift.map(p => unitsText(p)))].slice(0, 2).join(' / ')} — the quality says {unitsText(it)}.
+                                                    {perms.trims ? <button type="button" disabled={syncing === it.id} onClick={() => bringInLine(it)} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-600 text-white font-bold hover:bg-amber-700 disabled:opacity-50"><RefreshCw size={12} /> Bring them in line</button>
+                                                        : <span className="font-normal">The merchandiser or factory admin can bring them in line.</span>}</span>}
+                                                {matchedFor.length > 0 && <span className="mt-1 flex items-center gap-1 text-xs text-violet-800"><Link2 size={12} /> real item of DTM {matchedFor[0].dtm_base_label}{matchedFor.length === 1 ? ` — for ${matchedFor[0].code}` : ` — for ${matchedFor.length} placeholders`}</span>}
                                             </td>
                                             <td className="px-2.5 py-2.5 text-xs text-slate-600">{specsText(it) || '—'}</td>
-                                            <td className="px-2.5 py-2.5 text-xs text-slate-600">{u} · {conversionText(it)}</td>
+                                            <td className="px-2.5 py-2.5 text-xs text-slate-600 whitespace-nowrap">{unitsText(it)}{!isListedUnit(it.purchase_uom) && <span className="block text-[11px] font-semibold text-amber-700" title={`Units are picked from a list now: ${PURCHASE_UNITS.join(', ')}`}>"{it.purchase_uom}" — old spelling</span>}</td>
+                                            <td className="px-2.5 py-2.5 text-xs whitespace-nowrap">{it.is_size_family ? <span className="text-slate-300">—</span> : <>
+                                                {gstOf(it) != null ? <span className="font-semibold text-slate-700">{gstOf(it)}%</span> : <Link to="/v3/masters/gst" className="font-semibold text-amber-700 hover:underline" title="Setup → GST suggests a rate">GST not set</Link>}
+                                                <span className={`block text-[11px] ${it.hsn_code ? 'text-slate-500' : 'text-amber-700'}`}>{it.hsn_code ? `HSN ${it.hsn_code}` : 'no HSN'}</span></>}</td>
                                             <td className="px-2.5 py-2.5 text-right tabular-nums">
                                                 <span className="font-bold text-slate-800">{fmtQty(it.on_hand)} {u}</span>
                                                 {Number(it.usage_per_purchase_uom) !== 1 && Number(it.on_hand) > 0 && <span className="block text-xs text-slate-400">≈ {inPurchaseUnits(it)}</span>}
@@ -318,8 +366,9 @@ export default function TrimItemsPage() {
                                             <td className={`px-2.5 py-2.5 text-right tabular-nums font-semibold ${Number(it.free) < 0 ? 'text-rose-700' : ''}`}>{fmtQty(it.free ?? it.on_hand)}
                                                 {Number(it.on_hand) > 0 && !it.needed && !it.is_dtm_quality && <span className="block text-[11px] font-semibold text-amber-700">no order needs it</span>}</td>
                                             <td className={`px-2.5 py-2.5 text-right tabular-nums ${Number(it.on_order) > 0 ? 'font-semibold text-sky-700' : 'text-slate-400'}`}>{Number(it.on_order) > 0 ? <>{fmtQty(it.on_order)}<span className="block text-[11px] font-normal text-slate-500">{it.on_order_pos} PO{it.on_order_pos === 1 ? '' : 's'}</span></> : '—'}</td>
-                                            <td className="px-2.5 py-2.5 text-xs text-slate-600 whitespace-nowrap">{it.last_in ? fmtDate(it.last_in) : '—'}</td>
-                                            <td className="px-2.5 py-2.5 text-xs text-slate-600 whitespace-nowrap">{it.last_issue ? fmtDate(it.last_issue) : Number(it.on_hand) > 0 ? <span className="text-amber-700">never</span> : '—'}</td>
+                                            <td className="px-2.5 py-2.5 text-xs text-slate-600 whitespace-nowrap">{!it.last_in && !it.last_issue ? '—' : <>
+                                                <span className="block">In {it.last_in ? fmtDate(it.last_in) : '—'}</span>
+                                                <span className="block">Out {it.last_issue ? fmtDate(it.last_issue) : Number(it.on_hand) > 0 ? <span className="text-amber-700">never</span> : '—'}</span></>}</td>
                                             <td className="px-2.5 py-2.5"><ActiveBadge active={it.is_active} /></td>
                                             <td className="px-2.5 py-2.5 text-right whitespace-nowrap">
                                                 <button type="button" onClick={() => setLedgerItem(it)} className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100" aria-label={`Stock history of ${it.brand} ${it.code}`}><History size={15} /></button>
@@ -331,15 +380,18 @@ export default function TrimItemsPage() {
                                                         aria-label={`Sizes of ${it.brand} ${it.code}`} title={it.is_size_family ? 'Size items of this family' : 'Make it a size family (one item on the BOM, its item per size on orders)'}><Ruler size={15} /></button>)}
                                                 {canAdd && <button type="button" onClick={() => startCopy(it)} className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100" aria-label={`Copy ${it.brand} ${it.code} into a new item`} title="Copy into a new item"><Copy size={15} /></button>}
                                             </td>
-                                        </tr>
-                                    );
+                                        </tr>,
+                                        ph.length > 0 && phShown(it) && <tr key={`${it.id}-ph`} className="bg-violet-50/40"><td colSpan={COLS} className="px-6 pb-3 pt-1">
+                                            <PlaceholderTable list={ph} base={it} hits={ownHit(it) ? new Set() : phHits} />
+                                        </td></tr>,
+                                    ];
                                 })}
                             </tbody>
                         ))}
                         {shown.length > 0 && (
                             // Units differ per item, so the total counts items.
                             <tfoot className="sticky bottom-0 border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-600">
-                                <tr><td colSpan={COLS} className="px-3 py-2.5">Total · {shown.length} item{shown.length === 1 ? '' : 's'} in {groups.length} type{groups.length === 1 ? '' : 's'}{view !== 'ALL' ? ` (of ${searched.length})` : ''} · <span className="text-emerald-700">{shown.filter(VIEWS[1].test).length} in stock</span> · {shown.filter(VIEWS[2].test).length} zero stock · <span className="text-indigo-700">{shown.filter(VIEWS[3].test).length} reserved</span> · <span className="text-sky-700">{shown.filter(VIEWS[5].test).length} on order</span> · <span className="text-amber-700">{shown.filter(VIEWS[4].test).length} no order needs it</span></td></tr>
+                                <tr><td colSpan={COLS} className="px-3 py-2.5">Total · {shown.length} item{shown.length === 1 ? '' : 's'} in {groups.length} type{groups.length === 1 ? '' : 's'}{view !== 'ALL' ? ` (of ${searched.length})` : ''} · <span className="text-emerald-700">{shown.filter(VIEWS[1].test).length} in stock</span> · {shown.filter(VIEWS[2].test).length} zero stock · <span className="text-indigo-700">{shown.filter(VIEWS[3].test).length} reserved</span> · <span className="text-sky-700">{shown.filter(VIEWS[5].test).length} on order</span> · <span className="text-amber-700">{shown.filter(VIEWS[4].test).length} no order needs it</span> · <span className="text-amber-700">{shown.filter(VIEWS.find(v => v.key === 'NOGST').test).length} missing GST / HSN</span>{(() => { const n = shown.reduce((a, it) => a + phOf(it).length, 0); return n ? ` · ${n} DTM placeholders under ${shown.filter(it => phOf(it).length).length} qualit${shown.filter(it => phOf(it).length).length === 1 ? 'y' : 'ies'}` : ''; })()}</td></tr>
                             </tfoot>
                         )}
                     </table>
@@ -352,12 +404,7 @@ export default function TrimItemsPage() {
                     : (editing.id ? 'Edit trim item' : editing.copiedFrom ? `Add trim item — copy of ${editing.copiedFrom}` : 'Add trim item')} onClose={() => setEditing(null)}>
                     <div className="space-y-4 w-[min(620px,85vw)]">
                         {requestMode && <p className="text-sm bg-sky-50 border border-sky-200 text-sky-900 rounded-lg px-3 py-2">This goes to the merchandiser or factory admin for approval. {editing.id ? 'The item keeps its current values until the change is approved.' : 'The item can be used on BOMs and purchase orders once it is approved.'}</p>}
-                        <div className="grid grid-cols-2 gap-3">
-                            <Field label="Brand *" hint='As written by the brand, e.g. "Coats".'><input className={inputCls} value={editing.brand} onChange={e => setEditing({ ...editing, brand: e.target.value })} autoFocus={!editing.copiedFrom} /></Field>
-                            <Field label="Code *" hint='Brand code incl. shade, e.g. "1234".'><input className={inputCls} value={editing.code} onChange={e => setEditing({ ...editing, code: e.target.value })} autoFocus={!!editing.copiedFrom} /></Field>
-                        </div>
-                        <Field label="Description" hint='e.g. "Navy", "Epic TKT 120".'><input className={inputCls} value={editing.description} onChange={e => setEditing({ ...editing, description: e.target.value })} /></Field>
-                        <Field label="Trim type *">
+                        <Field label="Trim type *" hint="Decides the spec fields and the usual unit.">
                             <select className={inputCls} value={editing.trim_type_id}
                                 onChange={e => {
                                     const t = types.find(x => String(x.id) === e.target.value);
@@ -366,6 +413,11 @@ export default function TrimItemsPage() {
                                 {types.filter(t => t.is_active || String(t.id) === String(editing.trim_type_id)).map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                             </select>
                         </Field>
+                        <div className="grid grid-cols-2 gap-3">
+                            <Field label="Brand *" hint='As written by the brand, e.g. "Coats".'><input className={inputCls} value={editing.brand} onChange={e => setEditing({ ...editing, brand: e.target.value })} autoFocus={!editing.copiedFrom} /></Field>
+                            <Field label="Code *" hint='Brand code incl. shade, e.g. "1234".'><input className={inputCls} value={editing.code} onChange={e => setEditing({ ...editing, code: e.target.value })} autoFocus={!!editing.copiedFrom} /></Field>
+                        </div>
+                        <Field label="Description" hint='e.g. "Navy", "Epic TKT 120".'><input className={inputCls} value={editing.description} onChange={e => setEditing({ ...editing, description: e.target.value })} /></Field>
                         {editingType?.spec_fields?.length > 0 && (
                             <div className="grid grid-cols-2 gap-3">
                                 {editingType.spec_fields.map(f => (
@@ -382,17 +434,29 @@ export default function TrimItemsPage() {
                                     <option value="pcs">pieces</option><option value="m">metres</option>
                                 </select>
                             </Field>
-                            <Field label="Purchase unit *">
-                                <input className={inputCls} list="v3-purchase-units" value={editing.purchase_uom} onChange={e => setEditing({ ...editing, purchase_uom: e.target.value })} />
-                                <datalist id="v3-purchase-units">{PURCHASE_UNITS.map(u => <option key={u} value={u} />)}</datalist>
+                            <Field label="Purchase unit *" hint="What the supplier sells it in.">
+                                <select className={inputCls} value={editing.purchase_uom || ''} onChange={e => { const unit = e.target.value; const fx = FIXED_UNITS[unit]; setEditing({ ...editing, purchase_uom: unit, ...(fx && fx.usage === editing.usage_uom ? { usage_per_purchase_uom: fx.factor } : {}) }); }}>
+                                    {!editing.purchase_uom && <option value="">Pick</option>}
+                                    {PURCHASE_UNITS.map(u => <option key={u} value={u}>{u}</option>)}
+                                    {editing.purchase_uom && !isListedUnit(editing.purchase_uom) && <option value={editing.purchase_uom}>{editing.purchase_uom} (old spelling)</option>}
+                                </select>
                             </Field>
-                            <Field label={`${UOM_LABEL[editing.usage_uom]} per ${editing.purchase_uom || 'unit'} *`} hint="e.g. 5000 m per cone, 144 pcs per gross.">
-                                <input className={inputCls} type="number" min="0" step="any" value={editing.usage_per_purchase_uom} onChange={e => setEditing({ ...editing, usage_per_purchase_uom: e.target.value })} />
+                            <Field label={`${UOM_LABEL[editing.usage_uom]} per ${editing.purchase_uom || 'unit'} *`} hint={FIXED_UNITS[editing.purchase_uom] ? 'Fixed for this unit.' : 'e.g. 5000 m per cone.'}>
+                                <input className={inputCls} type="number" min="0" step="any" value={editing.usage_per_purchase_uom} disabled={Boolean(FIXED_UNITS[editing.purchase_uom]) && FIXED_UNITS[editing.purchase_uom].usage === editing.usage_uom} onChange={e => setEditing({ ...editing, usage_per_purchase_uom: e.target.value })} />
                             </Field>
                         </div>
+                        {(() => {
+                            const pv = unitPreview(editing.purchase_uom, editing.usage_per_purchase_uom, editing.usage_uom);
+                            const n = editing.id ? (dtm.byBase.get(String(editing.id)) || []).length : 0;
+                            return (pv.text || pv.problem || n > 0) && <div className="-mt-1 space-y-1 text-xs">
+                                {pv.text && <p className="text-slate-700 bg-slate-50 border border-slate-200 rounded px-2 py-1.5">→ {pv.text}</p>}
+                                {pv.problem && <p className="flex items-center gap-1 font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded px-2 py-1.5"><AlertTriangle size={13} /> {pv.problem}</p>}
+                                {n > 0 && <p className="text-violet-900 bg-violet-50 border border-violet-200 rounded px-2 py-1.5">Its {n} DTM placeholder{n === 1 ? '' : 's'} follow{n === 1 ? 's' : ''} the purchase unit, conversion, GST and HSN. Requisitions and POs already made keep their unit.</p>}
+                            </div>;
+                        })()}
                         <div className="grid grid-cols-2 gap-3">
                             <Field label="HSN code" hint="4, 6 or 8 digits — printed on purchase orders."><input className={inputCls} inputMode="numeric" value={editing.hsn_code ?? ''} onChange={e => setEditing({ ...editing, hsn_code: e.target.value })} /></Field>
-                            <Field label="GST %" hint="Default GST on purchase orders, e.g. 12."><input className={inputCls} type="number" min="0" max="40" step="0.01" value={editing.gst_pct ?? ''} onChange={e => setEditing({ ...editing, gst_pct: e.target.value })} /></Field>
+                            <Field label="GST %" hint="Default GST on purchase orders. Rates: Setup → GST."><GstSelect className={inputCls} allowEmpty emptyLabel="Not set" value={editing.gst_pct ?? ''} onChange={v => setEditing({ ...editing, gst_pct: v })} /></Field>
                         </div>
                         {editing.is_dtm_quality && <Field label="Quality name *" hint="Starts the name of the real items, e.g. TKT 120 33445. Items already made keep their names."><input className={inputCls} maxLength={80} value={editing.dtm_name ?? ''} onChange={e => setEditing({ ...editing, dtm_name: e.target.value })} /></Field>}
                         {editing.id && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={editing.is_active} onChange={e => setEditing({ ...editing, is_active: e.target.checked })} /> Active</label>}
@@ -433,12 +497,21 @@ function RequestsPanel({ requests, approver, onChanged }) {
         finally { setBusy(null); }
     };
     const waiting = requests.filter(r => r.status === 'SUBMITTED').length;
+    // Folded to one line when nothing waits (8 Dec 2026): decided requests filled the first screen and pushed the items down.
+    const [shown, setShown] = useState(waiting > 0);
+    useEffect(() => { if (waiting > 0) setShown(true); }, [waiting]);
     const labelOf = (r) => (r.kind === 'EDIT' ? r.item_label : `${r.proposed?.brand} · ${r.proposed?.code}`);
+    if (!shown) return (
+        <button type="button" onClick={() => setShown(true)} className="mb-3 w-full flex items-center gap-2 text-left text-sm bg-white border border-slate-200 rounded-xl px-4 py-2 hover:bg-slate-50">
+            <ChevronRight size={15} className="text-slate-400" /><span className="font-black text-slate-800">Trim item requests</span>
+            <span className="text-xs font-semibold text-slate-500">none waiting · {requests.length} decided in the last 14 days — show</span>
+        </button>);
     return (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden mb-4">
             <div className="flex flex-wrap items-center gap-2 px-4 py-2 bg-amber-50/60 border-b border-slate-200">
                 <p className="font-black text-slate-800">Trim item requests</p>
                 <span className="text-xs font-semibold text-slate-500">{approver ? 'From the store manager and the purchase manager — approve to put them in the master.' : 'Your requests — the merchandiser or factory admin approves them.'}</span>
+                {!waiting && <button type="button" onClick={() => setShown(false)} className="ml-auto text-xs font-bold text-indigo-700 hover:underline">Hide</button>}
             </div>
             <ErrorBox text={error} />
             <div className="overflow-x-auto">
@@ -736,5 +809,33 @@ function LedgerModal({ item, canAdjust, onClose, onChanged }) {
                 )}
             </div>
         </Modal>
+    );
+}
+
+// A DTM quality's placeholders (8 Dec 2026) — read only: no stock or price (owner, 2 Dec 2026: they stay as hidden rows). Each is
+// the quality in one fabric's colour until a real item is matched (the supplier code on a PO, or the store's in-house link).
+function PlaceholderTable({ list, base, hits }) {
+    const differs = (p) => p.purchase_uom !== base.purchase_uom || Number(p.usage_per_purchase_uom) !== Number(base.usage_per_purchase_uom);
+    const gst = (x) => (x.gst_pct == null || x.gst_pct === '' ? null : Number(x.gst_pct));
+    const matched = list.filter(p => p.dtm_matched_item_id).length;
+    const drifted = list.filter(p => differs(p) || gst(p) !== gst(base) || (p.hsn_code || null) !== (base.hsn_code || null)).length;
+    return (
+        <div className="bg-white border border-violet-200 rounded-lg overflow-x-auto">
+            <table className="w-full text-xs">
+                <thead className="text-[10px] font-bold uppercase tracking-wider text-violet-800 bg-violet-50"><tr>
+                    <th className="px-2 py-1.5 text-left">Placeholder</th><th className="px-2 py-1.5 text-left">Colour of (fabric)</th><th className="px-2 py-1.5 text-left">Buys as</th>
+                    <th className="px-2 py-1.5 text-left">GST · HSN</th><th className="px-2 py-1.5 text-left">Matched real item</th><th className="px-2 py-1.5 text-left">Status</th></tr></thead>
+                <tbody>{list.map(p => (
+                    <tr key={p.id} className={`border-t border-slate-100 ${hits.has(String(p.id)) ? 'bg-yellow-50' : ''}`}>
+                        <td className="px-2 py-1.5 font-semibold text-slate-800 whitespace-nowrap">{p.code}</td>
+                        <td className="px-2 py-1.5 text-slate-600">{p.dtm_reference || '—'}</td>
+                        <td className={`px-2 py-1.5 whitespace-nowrap ${differs(p) ? 'font-semibold text-amber-800' : 'text-slate-600'}`}>{unitsText(p)}{differs(p) && <AlertTriangle size={11} className="inline ml-1" />}</td>
+                        <td className={`px-2 py-1.5 whitespace-nowrap ${gst(p) !== gst(base) || (p.hsn_code || null) !== (base.hsn_code || null) ? 'font-semibold text-amber-800' : 'text-slate-600'}`}>{gst(p) != null ? `${gst(p)}%` : '—'}{p.hsn_code ? ` · ${p.hsn_code}` : ''}</td>
+                        <td className="px-2 py-1.5">{p.dtm_matched_item_id ? <span className="inline-flex items-center gap-1 font-semibold text-violet-800"><Link2 size={11} /> {p.dtm_matched_label || `#${p.dtm_matched_item_id}`}{p.dtm_match_source ? <span className="font-normal text-slate-500"> · via {p.dtm_match_source === 'PO' ? 'PO supplier code' : p.dtm_match_source.toLowerCase().replace(/_/g, ' ')}</span> : null}</span> : <span className="text-slate-400">not matched yet</span>}</td>
+                        <td className="px-2 py-1.5">{p.is_active ? 'active' : <span className="text-rose-700">inactive</span>}</td>
+                    </tr>))}</tbody>
+                <tfoot className="border-t-2 border-violet-200 bg-violet-50/60 font-bold text-violet-900"><tr><td className="px-2 py-1.5" colSpan={6}>{list.length} placeholder(s) · {matched} matched · {list.length - matched} not matched{drifted ? <span className="text-amber-800"> · {drifted} buy differently from the quality</span> : ''} — read only: no stock or price on placeholders</td></tr></tfoot>
+            </table>
+        </div>
     );
 }

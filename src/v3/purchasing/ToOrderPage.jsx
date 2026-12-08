@@ -1,12 +1,17 @@
 // To order (3 Nov 2026, owner: "there is no way for purchase manager to see line items to order"): one row per item on an approved
 // requisition that is not yet fully on a purchase order, earliest need first. Tick lines and create the PO; a DTM need still waiting
 // for its code gets it on the PO, or goes In-house from the order page.
+// 8 Dec 2026 (owner: "add close line button where user select line items and can create purchase order or close line"): the ticked
+// lines can also be closed with a reason (purchase manager / factory admin) — not needed, bought outside 3.0 … Each need goes back to
+// the buy list and the raiser sees it in My work, as when one line is closed on the requisition.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ShoppingBag } from 'lucide-react';
+import { ShoppingBag, XCircle } from 'lucide-react';
 import { purchasingApi } from '../api/purchasingApi';
 import { apiError } from '../api/mastersApi';
-import { PageHeader, SearchInput, PrimaryButton, ErrorBox, Loading } from '../components/ui';
+import { PageHeader, SearchInput, PrimaryButton, SecondaryButton, ErrorBox, Loading } from '../components/ui';
+import Modal from '../../shared/Modal';
+import { planningApi } from '../api/planningApi';
 import { fmtDate } from '../salesOrders/SalesOrderStatusBadge';
 import { useV3Live } from '../live';
 
@@ -27,6 +32,10 @@ export default function ToOrderPage() {
     const [colour, setColour] = useState('');
     const [dtmOnly, setDtmOnly] = useState(false);
     const [picked, setPicked] = useState(() => new Set());
+    const [canClose, setCanClose] = useState(false);
+    const [closing, setClosing] = useState(false);   // the close dialog
+    const [notice, setNotice] = useState('');
+    useEffect(() => { planningApi.permissions().then(r => setCanClose(Boolean(r.data?.prApprove))).catch(() => {}); }, []);
     const load = useCallback(() => purchasingApi.openRequisitionLines().then(r => setLines(r.data)).catch(err => setError(apiError(err, 'Failed to load the lines to order.'))), []);
     useEffect(() => { load(); }, [load]);
     useV3Live(load);
@@ -64,6 +73,7 @@ export default function ToOrderPage() {
         <div>
             <PageHeader title="To order" subtitle="Items on approved requisitions that are not yet on a purchase order, earliest need first. Tick the lines for one supplier and create the PO." />
             <ErrorBox text={error} />
+            {notice && <p className="mb-3 text-sm font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 whitespace-pre-line">{notice}</p>}
             <div className="flex flex-wrap items-center gap-2 mb-3">
                 <div className="w-72"><SearchInput value={search} onChange={setSearch} placeholder="Item, type, colour, order, requisition" /></div>
                 <select className="px-3 py-2 text-sm border border-slate-300 rounded-lg" value={kind} onChange={e => setKind(e.target.value)} aria-label="Kind of item">
@@ -78,6 +88,7 @@ export default function ToOrderPage() {
                 {filtered && <button type="button" onClick={clearAll} className="text-sm font-bold text-slate-600 hover:underline">Clear filters</button>}
                 <div className="ml-auto flex items-center gap-3">
                     {stillThere.length > 0 && <span className="text-sm text-slate-600">{stillThere.length} line(s) ticked</span>}
+                    {canClose && <SecondaryButton disabled={!stillThere.length} onClick={() => { setNotice(''); setClosing(true); }}><XCircle size={14} /> Close lines</SecondaryButton>}
                     <PrimaryButton disabled={!stillThere.length} onClick={() => navigate(`/v3/purchasing/orders/new?lines=${stillThere.join(',')}`)}><ShoppingBag size={14} /> Create purchase order</PrimaryButton>
                 </div>
             </div>
@@ -121,6 +132,46 @@ export default function ToOrderPage() {
                     </table>
                 </div>
             )}
+            {closing && <CloseLinesModal lines={(lines || []).filter(l => stillThere.includes(l.id))} onClose={() => setClosing(false)}
+                onDone={(r) => {
+                    setClosing(false);
+                    setPicked(cur => { const n = new Set(cur); r.closed.forEach(x => n.delete(x.id)); return n; });
+                    setNotice(`${r.closed.length} line(s) closed${r.skipped.length ? ` · ${r.skipped.length} not closed:\n${r.skipped.map(x => `${x.pr_no || ''} line ${x.line_no || x.id} — ${x.why}`).join('\n')}` : ''}. Their needs are back on the buy list; the raiser sees them in My work.`);
+                    load();
+                }} />}
         </div>
+    );
+}
+
+// Close the ticked lines with a reason (8 Dec 2026)
+const REASONS = ['Not needed any more', 'Bought outside 3.0', 'Order before SO3/2026-27/0011 — materials handled outside 3.0', 'Covered from stock'];
+function CloseLinesModal({ lines, onClose, onDone }) {
+    const [reason, setReason] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const prs = [...new Set(lines.map(l => l.pr_no))];
+    const orders = [...new Set(lines.flatMap(l => l.orders))];
+    const go = async () => {
+        setBusy(true); setError('');
+        try { const { data } = await planningApi.closePrLines(lines.map(l => l.id), reason.trim()); onDone(data); }
+        catch (err) { setError(apiError(err, 'Not closed.')); } finally { setBusy(false); }
+    };
+    return (
+        <Modal title={`Close ${lines.length} line(s)`} onClose={onClose}>
+            <div className="space-y-3 max-w-2xl">
+                <p className="text-sm text-slate-600">{lines.length} line(s) from {prs.length} requisition(s){orders.length ? ` · orders ${orders.join(', ')}` : ''}. They come off To order and stop counting as on order. Each need goes back to the planner's buy list, and whoever raised the requisition sees it in My work.</p>
+                <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-lg">
+                    <table className="w-full text-xs">
+                        <thead className="bg-slate-50 text-slate-500 font-bold uppercase"><tr><th className="px-2 py-1.5 text-left">Item</th><th className="px-2 py-1.5 text-left">Requisition</th><th className="px-2 py-1.5 text-left">Order</th><th className="px-2 py-1.5 text-right">To order</th></tr></thead>
+                        <tbody>{lines.map(l => <tr key={l.id} className="border-t border-slate-100"><td className="px-2 py-1">{l.label}</td><td className="px-2 py-1 whitespace-nowrap">{l.pr_no} · {l.line_no}</td><td className="px-2 py-1">{l.orders.join(', ') || '—'}</td><td className="px-2 py-1 text-right tabular-nums whitespace-nowrap">{fmt(l.remaining, l.uom)} {l.uom}</td></tr>)}</tbody>
+                        <tfoot><tr className="border-t-2 border-slate-200 bg-slate-50 font-bold"><td className="px-2 py-1.5" colSpan={3}>{lines.length} line(s)</td><td /></tr></tfoot>
+                    </table>
+                </div>
+                <div className="flex flex-wrap gap-1.5">{REASONS.map(r => <button key={r} type="button" onClick={() => setReason(r)} className={`px-2.5 py-1 rounded-lg border text-xs font-semibold ${reason === r ? 'border-indigo-600 bg-indigo-50 text-indigo-800' : 'border-slate-300 text-slate-600'}`}>{r}</button>)}</div>
+                <textarea className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" rows={2} maxLength={1000} placeholder="Reason for closing (required)" value={reason} onChange={e => setReason(e.target.value)} />
+                <ErrorBox text={error} />
+                <div className="flex justify-end gap-2"><SecondaryButton onClick={onClose}>Cancel</SecondaryButton><PrimaryButton busy={busy} disabled={busy || !reason.trim()} onClick={go}>Close {lines.length} line(s)</PrimaryButton></div>
+            </div>
+        </Modal>
     );
 }

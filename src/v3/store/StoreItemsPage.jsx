@@ -9,6 +9,7 @@ import Modal from '../../shared/Modal';
 import { storeApi } from '../api/storeApi';
 import { apiError } from '../api/mastersApi';
 import { PageHeader, SearchInput, Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading, ActiveBadge } from '../components/ui';
+import GstSelect from '../components/GstSelect';
 import { todayLocal } from '../salesOrders/SalesOrderStatusBadge';
 import { UNITS, GROUP_LABEL, inr, fmt, useStorePermissions, exportStock } from './storeShared';
 import LocationList from '../components/LocationList';
@@ -138,7 +139,7 @@ export default function StoreItemsPage() {
                             <Field label="Bought in" hint="Purchase unit, e.g. pkt, box, can"><input className={inputCls} value={form.purchase_uom} placeholder={form.usage_uom} onChange={e => set({ purchase_uom: e.target.value })} /></Field>
                             <Field label={`${form.usage_uom} per ${form.purchase_uom || form.usage_uom}`}><input className={inputCls} type="number" min="0" step="any" value={form.usage_per_purchase_uom} disabled={!form.purchase_uom || form.purchase_uom === form.usage_uom} onChange={e => set({ usage_per_purchase_uom: e.target.value })} /></Field>
                             <Field label="HSN code"><input className={inputCls} value={form.hsn_code || ''} onChange={e => set({ hsn_code: e.target.value })} /></Field>
-                            <Field label="GST %"><input className={inputCls} type="number" min="0" max="40" step="0.01" value={form.gst_pct} onChange={e => set({ gst_pct: e.target.value })} /></Field>
+                            <Field label="GST %"><GstSelect className={inputCls} allowEmpty emptyLabel="Not set" value={form.gst_pct} onChange={v => set({ gst_pct: v })} /></Field>
                             <Field label="Location"><LocationList area="STORE" /><input className={inputCls} list="v3-locations-STORE" value={form.location || ''} onChange={e => set({ location: e.target.value })} placeholder="Shelf 3, row 2" /></Field>
                             <Field label={`Minimum stock (${form.usage_uom})`} hint="Reorder level; 0 = not watched"><input className={inputCls} type="number" min="0" step="any" value={form.min_stock} onChange={e => set({ min_stock: e.target.value })} /></Field>
                             <Field label={`Reorder quantity (${form.usage_uom})`} hint="Usual quantity to buy"><input className={inputCls} type="number" min="0" step="any" value={form.reorder_qty} onChange={e => set({ reorder_qty: e.target.value })} /></Field>

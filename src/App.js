@@ -284,6 +284,7 @@ const V3ReconciliationPage = lazyPage(() => import('./v3/reconciliations/Reconci
 const V3OrderTrimsPage = lazyPage(() => import('./v3/reconciliations/OrderTrimsPage'));   // trims by sales order (1 Dec 2026) — now sends to the order page
 const V3OrderReconciliationPage = lazyPage(() => import('./v3/reconciliations/OrderReconciliationPage'));   // fabric + trims by sales order (2 Dec 2026)
 const V3DepartmentLinesPage = lazyPage(() => import('./v3/masters/DepartmentLinesPage'));   // HR department → line (2 Dec 2026, migration 107)
+const V3GstPage = lazyPage(() => import('./v3/masters/GstPage'));   // GST rates + items without GST (8 Dec 2026, migration 116)
 const V3TrimRatesPage = lazyPage(() => import('./v3/masters/TrimRatesPage'));             // standard rates of trims (1 Dec 2026, migration 105)   // fabric end bits (19 Oct 2026, phase 3)
 const V3MaterialReturnsPage = lazyPage(() => import('./v3/returns/MaterialReturnsPage'));   // return slips — cutting room back to the store (21 Oct 2026)
 const V3MaterialReturnPage = lazyPage(() => import('./v3/returns/MaterialReturnPage'));
@@ -453,6 +454,7 @@ const appRoutes = (
           <Route path="reconciliations/:id" element={<V3ReconciliationPage />} />
           <Route path="masters/trim-rates" element={<V3TrimRatesPage />} />
           <Route path="masters/department-lines" element={<V3DepartmentLinesPage />} />
+          <Route path="masters/gst" element={<V3GstPage />} />
           <Route path="material-returns" element={<V3MaterialReturnsPage />} />
           <Route path="material-returns/:id" element={<V3MaterialReturnPage />} />
           <Route path="replacement-fabric" element={<V3ReplacementFabricPage />} />

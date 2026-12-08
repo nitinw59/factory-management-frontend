@@ -10,6 +10,8 @@ import Modal from '../../shared/Modal';
 import { stylesApi } from '../api/stylesApi';
 import { apiError } from '../api/mastersApi';
 import { Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox } from '../components/ui';
+import GstSelect from '../components/GstSelect';
+import { PURCHASE_UNITS, FIXED_UNITS, unitPreview } from '../masters/purchaseUnits';
 
 export default function DtmModal({ bom, line, fabricLines, trimItems, onDone, onClose }) {
     const [added, setAdded] = useState([]);   // qualities added here, until the page's list reloads
@@ -90,11 +92,13 @@ export default function DtmModal({ bom, line, fabricLines, trimItems, onDone, on
                             <div className="grid grid-cols-3 gap-2">
                                 <Field label="Name *" hint="e.g. TKT 120"><input className={inputCls} maxLength={60} value={adding.name} onChange={e => setAdding({ ...adding, name: e.target.value })} /></Field>
                                 <Field label="Brand *"><input className={inputCls} maxLength={80} value={adding.brand} onChange={e => setAdding({ ...adding, brand: e.target.value })} /></Field>
-                                <Field label="Purchase unit *" hint="e.g. CONE, GROSS"><input className={inputCls} maxLength={20} value={adding.purchase_uom} onChange={e => setAdding({ ...adding, purchase_uom: e.target.value })} /></Field>
+                                <Field label="Purchase unit *" hint="What the supplier sells it in."><select className={inputCls} value={adding.purchase_uom} onChange={e => { const unit = e.target.value; const fx = FIXED_UNITS[unit]; setAdding({ ...adding, purchase_uom: unit, ...(fx && fx.usage === line.uom ? { usage_per_purchase_uom: String(fx.factor) } : {}) }); }}>
+                                    <option value="">Pick</option>{PURCHASE_UNITS.map(u => <option key={u} value={u}>{u}</option>)}</select></Field>
                                 <Field label={`${line.uom} per purchase unit *`}><input className={inputCls} type="number" min="0" step="any" value={adding.usage_per_purchase_uom} onChange={e => setAdding({ ...adding, usage_per_purchase_uom: e.target.value })} /></Field>
                                 <Field label="HSN"><input className={inputCls} inputMode="numeric" value={adding.hsn_code} onChange={e => setAdding({ ...adding, hsn_code: e.target.value })} /></Field>
-                                <Field label="GST %"><input className={inputCls} type="number" min="0" max="40" step="0.01" value={adding.gst_pct} onChange={e => setAdding({ ...adding, gst_pct: e.target.value })} /></Field>
+                                <Field label="GST %"><GstSelect className={inputCls} allowEmpty emptyLabel="Not set" value={adding.gst_pct} onChange={v => setAdding({ ...adding, gst_pct: v })} /></Field>
                             </div>
+                            {(() => { const pv = unitPreview(adding.purchase_uom, adding.usage_per_purchase_uom, line.uom); return (pv.text || pv.problem) && <p className={`text-xs rounded px-2 py-1.5 border ${pv.problem ? 'font-semibold text-amber-900 bg-amber-50 border-amber-200' : 'text-slate-700 bg-slate-50 border-slate-200'}`}>{pv.problem || `→ ${pv.text}`}</p>; })()}
                             <div className="flex justify-end gap-2">
                                 <SecondaryButton onClick={() => setAdding(null)}>Cancel</SecondaryButton>
                                 <PrimaryButton busy={busy} disabled={busy || !adding.name.trim() || !adding.brand.trim() || !adding.purchase_uom.trim() || !(Number(adding.usage_per_purchase_uom) > 0)} onClick={addQuality}>Create quality</PrimaryButton>

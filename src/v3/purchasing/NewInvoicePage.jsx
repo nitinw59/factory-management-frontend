@@ -21,6 +21,8 @@ import SearchableSelect from '../../shared/SearchableSelect';
 import { purchasingApi } from '../api/purchasingApi';
 import { apiError } from '../api/mastersApi';
 import { PageHeader, Field, SearchInput, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading } from '../components/ui';
+// A bill records what the supplier charged: every rate on Setup → GST, old ones too (marked "(old)") — 8 Dec 2026, migration 116.
+import GstSelect from '../components/GstSelect';
 import { fmtDate, todayLocal } from '../salesOrders/SalesOrderStatusBadge';
 import { useAuth } from '../../context/AuthContext';
 import { inr } from './poShared';
@@ -30,7 +32,6 @@ import { downloadGrnReceipts } from './grnPrint';
 const r2 = (n) => Math.round(Number(n) * 100) / 100;
 const fmt = (v) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 });
 const sum = (list, f) => list.reduce((s, x) => s + (Number(f(x)) || 0), 0);
-const GST_RATES = [0, 5, 12, 18, 28, 40];
 const MAX_SCAN = 15 * 1024 * 1024;
 const DRAFT_KEY = 'v3.invoiceDraft';
 const TRAIL_KEY = 'v3.invoiceTrail';
@@ -391,7 +392,6 @@ export default function NewInvoicePage() {
                                             const p = picks[l.id];
                                             const m = lineReport.get(l.id);
                                             const cl = calcLine.get(l.id);
-                                            const rates = p && !GST_RATES.includes(Number(p.gst_pct)) && p.gst_pct !== '' ? [...GST_RATES, Number(p.gst_pct)].sort((a, b) => a - b) : GST_RATES;
                                             const over_ = l.over_po > 0.0005;
                                             const u = l.purchase_uom;
                                             return [
@@ -414,7 +414,7 @@ export default function NewInvoicePage() {
                                                         <td className="px-1 py-2"><input className={`${inputCls} !py-1 !px-1.5 text-right`} type="number" min="0" step="any" value={p.qty} onChange={e => setPick(l.id, { qty: e.target.value })} aria-label="Quantity billed" /></td>
                                                         <td className="px-1 py-2"><input className={`${inputCls} !py-1 !px-1.5 text-right`} type="number" min="0" step="any" value={p.rate} onChange={e => setPick(l.id, { rate: e.target.value })} aria-label="Rate billed" /></td>
                                                         <td className="px-1 py-2"><input className={`${inputCls} !py-1 !px-1.5 text-right ${p.discount_pct !== '' && !(Number(p.discount_pct) >= 0 && Number(p.discount_pct) <= 100) ? '!border-rose-400' : ''}`} type="number" min="0" max="100" step="any" value={p.discount_pct ?? ''} onChange={e => setPick(l.id, { discount_pct: e.target.value })} placeholder="0" aria-label="Line discount %" /></td>
-                                                        <td className="px-1 py-2"><select className={`${inputCls} !py-1 !pl-1 !pr-0 text-xs`} value={Number(p.gst_pct)} onChange={e => setPick(l.id, { gst_pct: e.target.value })} aria-label="GST %">{rates.map(x => <option key={x} value={x}>{x}%</option>)}</select></td>
+                                                        <td className="px-1 py-2"><GstSelect all className={`${inputCls} !py-1 !pl-1 !pr-0 text-xs`} value={p.gst_pct === '' ? '' : Number(p.gst_pct)} onChange={v => setPick(l.id, { gst_pct: String(v) })} aria-label="GST %" /></td>
                                                         <td className="px-1 py-2"><input className={`${inputCls} !py-1 !px-1.5`} inputMode="numeric" maxLength={8} value={p.hsn_code} onChange={e => setPick(l.id, { hsn_code: e.target.value.replace(/\D/g, '') })} aria-label="HSN" /></td>
                                                         <td className={num}>{inr(cl?.taxable)}
                                                             {cl?.line_discount ? <span className="block text-[11px] font-normal text-slate-500">₹{inr(cl.value)} − {inr(cl.line_discount)}</span> : null}
@@ -455,7 +455,7 @@ export default function NewInvoicePage() {
                                         <td className="pr-2 py-1.5"><select className={`${inputCls} !py-1`} value={c.kind} onChange={e => setCharge(i, { kind: e.target.value, gst_pct: e.target.value === 'TCS' ? '0' : c.gst_pct })} aria-label="Charge">{Object.entries(CHARGE_KINDS).filter(([k]) => k !== 'DISCOUNT' || c.kind === 'DISCOUNT').map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></td>
                                         <td className="pr-2 py-1.5"><input className={`${inputCls} !py-1`} value={c.description} onChange={e => setCharge(i, { description: e.target.value })} placeholder={c.kind === 'OTHER' ? 'Say what it is *' : ''} aria-label="Description" /></td>
                                         <td className="pr-2 py-1.5"><input className={`${inputCls} !py-1 text-right`} type="number" min="0" step="0.01" value={c.amount} onChange={e => setCharge(i, { amount: e.target.value })} aria-label="Amount" /></td>
-                                        <td className="pr-2 py-1.5"><select className={`${inputCls} !py-1 !px-1`} disabled={c.kind === 'TCS'} value={Number(c.gst_pct) || 0} onChange={e => setCharge(i, { gst_pct: e.target.value })} aria-label="GST %">{GST_RATES.map(x => <option key={x} value={x}>{x}%</option>)}</select></td>
+                                        <td className="pr-2 py-1.5"><GstSelect all className={`${inputCls} !py-1 !px-1`} disabled={c.kind === 'TCS'} value={Number(c.gst_pct) || 0} onChange={v => setCharge(i, { gst_pct: String(v) })} aria-label="GST %" /></td>
                                         <td className="pr-2 py-1.5 text-right tabular-nums">{inr(chargeSums(c).gst)}</td>
                                         <td className="py-1.5"><button type="button" onClick={() => setCharges(list => list.filter((_, k) => k !== i))} className="text-slate-400 hover:text-rose-700" aria-label="Remove the charge"><X size={15} /></button></td>
                                     </tr>

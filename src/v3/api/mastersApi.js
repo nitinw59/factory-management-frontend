@@ -22,6 +22,13 @@ export const mastersApi = {
     trimItems: (params) => api.get(`${base}/trim-items`, { params }),
     // standard rates of trim items (1 Dec 2026, migration 105) — the price roles only
     trimRates: (params) => api.get(`${base}/trim-rates`, { params }),
+    // Setup → GST (8 Dec 2026, migration 116): the rates every GST dropdown offers, the suggestion per item, the fill-in list
+    gstPermissions: () => api.get(`${base}/gst/permissions`),
+    gstRates: () => api.get(`${base}/gst-rates`),
+    saveGstRates: (rates) => api.put(`${base}/gst-rates`, { rates }),          // [{ rate, label, is_active, sort_no }] — never drop one
+    gstSuggestions: (keys) => api.get(`${base}/gst-suggestions`, { params: { items: keys.join(',') } }),   // ['TRIM:12', 'FABRIC:3']
+    gstMissing: () => api.get(`${base}/gst-missing`),
+    gstFill: (items) => api.post(`${base}/gst-fill`, { items }),               // [{ key, gst_pct }]
     // Setup → Department lines (2 Dec 2026, migration 107): HR department → production line + section
     departmentLines: () => api.get(`${base}/department-lines`),
     saveDepartmentLines: (data) => api.put(`${base}/department-lines`, data),   // { rows: [{ department_id, line_id | null, section, note }] }
@@ -30,6 +37,7 @@ export const mastersApi = {
     trimRateLog: (id) => api.get(`${base}/trim-rates/${id}/log`),
     createTrimItem: (data) => api.post(`${base}/trim-items`, data),
     updateTrimItem: (id, data) => api.put(`${base}/trim-items/${id}`, data),
+    syncTrimStandIns: (id) => api.post(`${base}/trim-items/${id}/sync-stand-ins`),   // DTM placeholders take the quality's unit, GST, HSN (8 Dec 2026)
     trimItemLedger: (id) => api.get(`${base}/trim-items/${id}/ledger`),
     // Size families (5 Dec 2026, migration 110): one item on the BOM, its item per size on the order.
     sizeFamily: (id) => api.get(`${base}/trim-items/${id}/size-family`),

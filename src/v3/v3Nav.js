@@ -2,7 +2,7 @@
 // answers for (controllers/v3/access.js pageRoles). The layout shows only the
 // pages the user may open; the home page shows them as tiles; the page guard
 // maps any /v3 address (detail pages too) to its key by the longest prefix.
-import { Home, Radar, Building2, Ruler, Network, MonitorSmartphone, Bug, Landmark, Palette, SlidersHorizontal, Tags, Package, ClipboardList, Layers, Shirt, Route, ClipboardCheck, FileText, Calculator, Settings2, Boxes, ShoppingCart, FileCheck, Gauge, Warehouse, CalendarDays, Truck, ShoppingBag, PackageCheck, PackageOpen, BadgeCheck, Wrench, PackageMinus, ListRestart, ClipboardPlus, PackageX, Receipt, BarChart3, Forklift, Scissors, ScanLine, RotateCcw, Container, UserCog, Inbox, Activity, LifeBuoy, LayoutDashboard, Ban, KeyRound, Scale, Undo2, Map as MapIcon, FileMinus, Timer, Cog, Users, IdCard, PhoneCall, UserPlus, UserX, CalendarCheck, Contact, Clock3, Upload, CalendarClock, ListChecks } from 'lucide-react';
+import { Home, Radar, Building2, Ruler, Network, MonitorSmartphone, Bug, Landmark, Palette, SlidersHorizontal, Tags, Package, ClipboardList, Layers, Shirt, Route, ClipboardCheck, FileText, Calculator, Settings2, Boxes, ShoppingCart, FileCheck, Gauge, Warehouse, CalendarDays, Truck, ShoppingBag, PackageCheck, PackageOpen, BadgeCheck, Wrench, PackageMinus, ListRestart, ClipboardPlus, PackageX, Receipt, BarChart3, Forklift, Scissors, ScanLine, RotateCcw, Container, UserCog, Inbox, Activity, LifeBuoy, LayoutDashboard, Ban, KeyRound, Scale, Undo2, Map as MapIcon, FileMinus, Timer, Cog, Users, IdCard, PhoneCall, UserPlus, UserX, CalendarCheck, Contact, Clock3, Upload, CalendarClock, ListChecks, Percent } from 'lucide-react';
 
 export const NAV = [
     { section: 'Home' },
@@ -109,6 +109,7 @@ export const NAV = [
     { to: '/v3/masters/trim-items', label: 'Trim items & stock', icon: Package, key: 'masters.trimItems', text: 'Vendor items, units and stock' },
     { to: '/v3/masters/department-lines', label: 'Department lines', icon: Network, key: 'masters.departmentLines', text: 'Which line (and front / back) each HR department works on — so BF sewing people count on their line' },
     { to: '/v3/masters/trim-rates', label: 'Trim rates', icon: Package, key: 'masters.trimRates', text: 'The price of each trim: GRN, last PO or a standard rate — for kits, reconciliations and trim cost' },
+    { to: '/v3/masters/gst', label: 'GST', icon: Percent, key: 'masters.gst', text: 'The GST rates every dropdown offers, and items still without GST — with a suggestion for each' },
     { to: '/v3/masters/fabric-items', label: 'Fabric items', icon: Layers, key: 'masters.fabricItems', text: 'Mill + quality + shade' },
     { to: '/v3/stage-types', label: 'Production stages', icon: Route, key: 'styles.stageTypes', text: 'Stages used in style routes' },
     { to: '/v3/masters/opening-stock', label: 'Trim opening stock', icon: ClipboardList, key: 'masters.openingStock', text: 'Physical count of trims, once per item — the factory admin posts' },

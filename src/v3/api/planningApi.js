@@ -51,5 +51,6 @@ export const planningApi = {
     prAction: (id, action, reason) => api.post(`/v3/planning/purchase-requisitions/${id}/${action}`, reason ? { reason } : undefined),
     approvePr: (id, lines) => api.post(`/v3/planning/purchase-requisitions/${id}/approve`, { lines }),   // per-line APPROVE / REDUCE / REJECT
     closePrLine: (id, lineId, reason) => api.post(`/v3/planning/purchase-requisitions/${id}/lines/${lineId}/close`, { reason }),
+    closePrLines: (lineIds, reason) => api.post('/v3/planning/purchase-requisitions/lines/close', { line_ids: lineIds, reason }),   // several from To order (8 Dec 2026)
     notedPr: (id) => api.post(`/v3/planning/purchase-requisitions/${id}/noted`),
 };

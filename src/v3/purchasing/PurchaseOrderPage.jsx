@@ -19,6 +19,7 @@ import { adminApi } from '../../api/adminApi';
 import DocumentLink from './DocumentLink';
 import { apiError } from '../api/mastersApi';
 import { Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading } from '../components/ui';
+import GstSelect from '../components/GstSelect';
 import { fmtDate } from '../salesOrders/SalesOrderStatusBadge';
 import { PO_STATUS, EXTRA_REASONS, inr, amountInWords } from './poShared';
 import DtmCodeField from './DtmCodeField';
@@ -308,7 +309,7 @@ export default function PurchaseOrderPage() {
                                 ) : <td className={`px-3 py-2.5 ${l.rate > 0 ? '' : 'text-rose-700 font-bold'}`}>{l.rate > 0 ? inr(l.rate) : 'no rate'}</td>}
                                 {prices && <><td className="px-3 py-2.5">{inr(l.value)}</td>
                                 <td className={`px-3 py-2.5 whitespace-nowrap ${editable ? 'min-w-[7rem]' : ''}`}>
-                                    {editable ? <span className="inline-flex items-center gap-1"><input className={`${inputCls} !px-2 !py-1.5 !w-20 min-w-[5rem] text-right font-semibold tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none ${drafts[l.id] && Number(drafts[l.id].gst_pct) !== l.gst_pct ? 'border-indigo-400' : ''}`} type="number" min="0" max="40" step="0.01" value={draftOf(l).gst_pct} aria-label={`GST % of line ${l.line_no}`} onChange={e => setDraft(l, { gst_pct: e.target.value })} />%</span> : `${l.gst_pct}%`}
+                                    {editable ? <span className="inline-flex items-center gap-1"><GstSelect className={`${inputCls} !px-1 !py-1.5 !w-24 min-w-[5.5rem] font-semibold tabular-nums ${drafts[l.id] && Number(drafts[l.id].gst_pct) !== l.gst_pct ? 'border-indigo-400' : ''}`} value={draftOf(l).gst_pct} aria-label={`GST % of line ${l.line_no}`} onChange={v => setDraft(l, { gst_pct: String(v) })} /></span> : `${l.gst_pct}%`}
                                     <span className="block text-[11px] text-slate-500">{intra ? `${inr(l.cgst)} + ${inr(l.sgst)}` : inr(l.igst)}</span></td>
                                 <td className="px-3 py-2.5 font-bold whitespace-nowrap">{inr(l.total)}</td></>}
                                 {editable && (
@@ -397,7 +398,7 @@ export default function PurchaseOrderPage() {
                         <div className="grid grid-cols-3 gap-3">
                             <Field label={`Quantity (${lineEdit.line.purchase_uom})`} hint={lineEdit.line.dtm && lineEdit.line.covered > 0 ? `Requisitions need ${needUnits(lineEdit.line)}; less is fine if stock covers the rest` : `At least ${lineEdit.line.min_qty}`}><input className={inputCls} type="number" min={lineEdit.line.min_qty} step="any" value={lineEdit.qty} onChange={e => setLineEdit({ ...lineEdit, qty: e.target.value })} autoFocus /></Field>
                             <Field label={`Rate ₹ / ${lineEdit.line.purchase_uom}`} hint="Before GST"><input className={inputCls} type="number" min="0" step="any" value={lineEdit.rate} onChange={e => setLineEdit({ ...lineEdit, rate: e.target.value })} /></Field>
-                            <Field label="GST %"><input className={inputCls} type="number" min="0" max="40" step="0.01" value={lineEdit.gst_pct} onChange={e => setLineEdit({ ...lineEdit, gst_pct: e.target.value })} /></Field>
+                            <Field label="GST %"><GstSelect className={inputCls} value={lineEdit.gst_pct} onChange={v => setLineEdit({ ...lineEdit, gst_pct: String(v) })} /></Field>
                         </div>
                         <p className="text-xs text-slate-500">= {fmt(Number(lineEdit.qty || 0) * lineEdit.line.factor, lineEdit.line.uom)} {lineEdit.line.uom} · taxable ₹{inr(Number(lineEdit.qty || 0) * Number(lineEdit.rate || 0))} · requisitions need {fmt(lineEdit.line.covered, lineEdit.line.uom)} {lineEdit.line.uom}{lineEdit.line.covered > 0 ? ` (${needUnits(lineEdit.line)} ${lineEdit.line.purchase_uom})` : ''}</p>
                         {Number(lineEdit.qty || 0) > needUnits(lineEdit.line) && (
