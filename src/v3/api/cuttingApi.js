@@ -14,6 +14,7 @@ export const cuttingApi = {
     // Every roll of the batch in the new order; reason when a cut roll's number / place changes (24 Oct 2026).
     reorderRolls: (id, rollIds, reason) => api.put(`/v3/cutting/batches/${id}/roll-order`, { roll_ids: rollIds, reason }),
     cutRoll: (id, rollRowId, data) => api.post(`/v3/cutting/batches/${id}/rolls/${rollRowId}/cut`, data),
+    undoCut: (id, rollRowId, reason) => api.post(`/v3/cutting/batches/${id}/rolls/${rollRowId}/undo-cut`, { reason }),   // a cut entered by mistake
     finalize: (id, data) => api.post(`/v3/cutting/batches/${id}/finalize`, data || {}),
     unfinalizePreview: (id) => api.get(`/v3/cutting/batches/${id}/unfinalize`),
     unfinalize: (id, reason) => api.post(`/v3/cutting/batches/${id}/unfinalize`, { reason }),

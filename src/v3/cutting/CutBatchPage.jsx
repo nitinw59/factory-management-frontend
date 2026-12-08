@@ -222,6 +222,7 @@ export default function CutBatchPage() {
     const [prio, setPrio] = useState(null);     // { priority, note }
     const [fin, setFin] = useState(null);       // finalise dialog: { reason, pockets (lines | null while loading), put }
     const [undo, setUndo] = useState(null);     // undo finalise: { plan, reason }
+    const [uncut, setUncut] = useState(null);   // undo a roll's cut entered by mistake: { roll, reason } (8 Dec 2026)
     const [bundleLabels, setBundleLabels] = useState(false);   // bundle barcode labels (24 Oct 2026)
     const [endBitLabels, setEndBitLabels] = useState(false);   // end bit labels (28 Oct 2026)
     const [mode, setMode] = useState(null);     // numbering change while cutting: { numbering_mode, reason }
@@ -387,6 +388,7 @@ export default function CutBatchPage() {
                                 <td className={`px-3 py-2 text-right tabular-nums ${r.unaccounted_m != null && r.unaccounted_m > Math.max(0.05, r.metres * 0.03) ? 'text-rose-700 font-bold' : ''}`}>{r.unaccounted_m != null ? <>{fmt(r.unaccounted_m)}{r.unaccounted_pct ? <span className="block text-[11px]">{r.unaccounted_pct} %</span> : null}</> : '—'}</td>
                                 <td className="px-3 py-2 text-right whitespace-nowrap">
                                     {perms.cut && open && <button type="button" className="text-sm font-semibold text-indigo-700 hover:underline mr-2" onClick={() => { setFormError(''); setCut({ roll: r, lays: r.lays ? String(r.lays) : '', end: r.end_bit_m ? String(r.end_bit_m) : '', short: r.short_m ? String(r.short_m) : '', reason: '', endAuto: !r.end_bit_m }); }}><Scissors size={13} className="inline" /> {r.lays ? 'Re-cut' : 'Cut'}</button>}
+                                    {perms.manage && open && r.lays > 0 && <button type="button" className="text-sm font-semibold text-rose-700 hover:underline mr-1" onClick={() => { setFormError(''); setUncut({ roll: r, reason: '' }); }}><Undo2 size={13} className="inline" /> Undo cut</button>}
                                     {perms.manage && open && !r.lays && <button type="button" className="p-1 text-rose-500" aria-label={`Remove roll ${r.roll_no}`} onClick={() => { if (window.confirm(`Remove roll ${r.roll_no} from the batch?`)) run(() => cuttingApi.removeRoll(id, r.id)); }}><Trash2 size={14} /></button>}
                                 </td>
                             </tr>
@@ -685,6 +687,27 @@ export default function CutBatchPage() {
                     </div>
                 </Modal>
             )}
+            {uncut && (() => {
+                const r = uncut.roll;
+                const made = r.end_bits || [];
+                return (
+                    <Modal title={`Undo cut — roll ${r.floor_roll_no} (tag ${r.roll_no})`} onClose={() => setUncut(null)}>
+                        <div className="space-y-3 w-[min(520px,92vw)]">
+                            <p className="text-sm text-slate-700">For a cut entered by mistake — the fabric was <b>not</b> cut. The roll goes back to <b>not cut</b>; then cut it again or remove it from the batch.</p>
+                            <ul className="text-sm text-slate-700 list-disc pl-5 space-y-0.5">
+                                <li>{r.lays} lay(s) and {fmt(r.pieces || 0)} piece(s) of this roll are deleted{b.numbering_mode === 'MODE_2' ? ' — later rolls are numbered again to close the gap' : ''}</li>
+                                {made.length > 0 && <li>End bit {made.map(e => `${e.tag} (${fmt(e.metres)} ${r.uom})`).join(', ')} made by this cut is cancelled — throw away its slip if one was written</li>}
+                                {r.end_bit_id && <li>{r.roll_no} is back on the batch, whole: {fmt(r.metres)} {r.uom}</li>}
+                            </ul>
+                            <p className="text-xs text-slate-500">If the fabric really was cut and only the lays or end bit are wrong, use Re-cut instead.</p>
+                            <Field label="Reason *"><textarea className={inputCls} rows={2} value={uncut.reason} onChange={e => setUncut({ ...uncut, reason: e.target.value })} placeholder="e.g. entered on the wrong batch — the piece is still on the shelf" autoFocus /></Field>
+                            <ErrorBox text={formError} />
+                            <div className="flex justify-end gap-2"><SecondaryButton onClick={() => setUncut(null)}>Back</SecondaryButton>
+                                <PrimaryButton onClick={() => run(() => cuttingApi.undoCut(id, r.id, uncut.reason.trim()), () => setUncut(null))} busy={busy} disabled={busy || !uncut.reason.trim()}><Undo2 size={14} /> Undo cut</PrimaryButton></div>
+                        </div>
+                    </Modal>
+                );
+            })()}
             {cancel !== null && (
                 <Modal title={`Cancel ${b.batch_code}`} onClose={() => setCancel(null)}>
                     <div className="space-y-3 w-[min(420px,85vw)]">

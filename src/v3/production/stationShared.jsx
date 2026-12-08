@@ -32,6 +32,8 @@ const COLS = [['checked', 'Checked', 'font-black text-slate-800'], ['approved', 
 const istTime = (t) => new Date(t).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const dayLabel = (day) => new Date(`${day}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
 const hourLabel = (h) => `${h}:00 – ${String(Number(h) + 1).padStart(2, '0')}:00`;
+const batchLabel = (x) => (x.floor_no != null ? `#${x.floor_no}` : x.batch_code);   // floor number like 2.0 (#503); the code only for batches without one
+const styleColour = (x, c) => [x.style, c].filter(Boolean).join(' – ') || '—';   // style and colour, not the stage (owner, 8 Dec 2026)
 const rollLabel = (r) => (r.roll_no != null ? `Roll #${r.roll_no}` : 'No roll');
 const groupLabel = (g) => [g.part_name, g.size && `Size ${g.size}`].filter(Boolean).join(' · ') || '—';
 const sumOf = (list) => Object.fromEntries(COLS.map(([k]) => [k, list.reduce((t, r) => t + (r[k] || 0), 0)]));
@@ -67,7 +69,7 @@ function ItemRows({ items, span, truncated }) {
                         <tr key={i.id} className="border-t border-slate-100 first:border-t-0">
                             <td className="px-2 py-1 tabular-nums text-slate-500 w-24">{istTime(i.at)}</td>
                             <td className="px-2 py-1 font-mono font-bold text-slate-800">{i.label}</td>
-                            <td className="px-2 py-1 text-slate-500">{i.batch_code} · {i.stage}{i.roll_no != null ? ` · Roll #${i.roll_no}` : ''}{i.part_name ? ` · ${i.part_name}` : ''}{i.size ? ` · ${i.size}` : ''}</td>
+                            <td className="px-2 py-1 text-slate-500">Batch {batchLabel(i)} · {styleColour(i, i.colour)}{i.roll_no != null ? ` · Roll #${i.roll_no}` : ''}{i.part_name ? ` · ${i.part_name}` : ''}{i.size ? ` · ${i.size}` : ''}</td>
                             <td className={`px-2 py-1 font-bold ${RESULT[i.result]?.[1] || ''}`}>{RESULT[i.result]?.[0] || i.result}{i.rework_found && i.result !== 'NEEDS_REWORK' ? <span className="ml-1 font-normal text-indigo-600">(after rework)</span> : null}</td>
                             <td className="px-2 py-1 font-mono text-slate-600">{i.defect_code || ''}</td>
                         </tr>
@@ -99,11 +101,11 @@ function WorkLog({ onClose }) {
     const excel = () => {
         const nums = (r) => Object.fromEntries(COLS.map(([k, l]) => [l, r[k] || 0]));
         const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(d.rows.map(r => ({ Date: r.day, Batch: r.batch_code, Order: r.order_no, Stage: r.stage, Unit: r.unit, ...nums(r), Undone: r.undone, 'Undos by me': r.reverted, First: istTime(r.first_at), Last: istTime(r.last_at) }))), 'By batch');
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(d.rows.map(r => ({ Date: r.day, Batch: batchLabel(r), Order: r.order_no, Style: r.style || '', Colour: r.colours || '', Unit: r.unit, ...nums(r), Undone: r.undone, 'Undos by me': r.reverted, First: istTime(r.first_at), Last: istTime(r.last_at) }))), 'By batch');
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(d.hours.map(h => ({ Date: h.day, Hour: hourLabel(h.hour), ...nums(h) }))), 'Hourly');
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(d.rolls.flatMap(r => r.groups.map(g => ({ Batch: r.batch_code, Stage: r.stage, Roll: r.roll_no ?? '', Part: g.part_name || '', Size: g.size || '', ...nums(g) })))), 'By roll');
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(d.rolls.flatMap(r => r.groups.map(g => ({ Batch: batchLabel(r), Style: r.style || '', Colour: r.colours || '', Roll: r.roll_no ?? '', Part: g.part_name || '', Size: g.size || '', ...nums(g) })))), 'By roll');
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(d.defects.map(x => ({ Defect: x.code, Description: x.description, Items: x.count }))), 'Defects');
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(d.items.map(i => ({ Date: i.day, Time: istTime(i.at), Item: i.label, Batch: i.batch_code, Stage: i.stage, Roll: i.roll_no ?? '', Part: i.part_name || '', Size: i.size || '', Result: RESULT[i.result]?.[0] || i.result, 'After rework': i.rework_found && i.result !== 'NEEDS_REWORK' ? 'Yes' : '', Defect: i.defect_code || '' }))), 'Checks');
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(d.items.map(i => ({ Date: i.day, Time: istTime(i.at), Item: i.label, Batch: batchLabel(i), Style: i.style || '', Colour: i.colour || '', Roll: i.roll_no ?? '', Part: i.part_name || '', Size: i.size || '', Result: RESULT[i.result]?.[0] || i.result, 'After rework': i.rework_found && i.result !== 'NEEDS_REWORK' ? 'Yes' : '', Defect: i.defect_code || '' }))), 'Checks');
         XLSX.writeFile(wb, `My-work-${d.from}${multiDay ? `-to-${d.to}` : ''}.xlsx`);
     };
     const days = d ? [...new Set(d.rows.map(r => r.day))] : [];
@@ -166,7 +168,7 @@ function WorkLog({ onClose }) {
                                         const k = `r|${r.key}`;
                                         return [
                                             <tr key={k} className="border-t border-slate-200 bg-white hover:bg-slate-50">
-                                                <td className={td}><Toggle open={open.has(k)} onClick={() => toggle(k)}><b className="text-slate-800">{rollLabel(r)}</b><span className="text-xs text-slate-500">{r.batch_code} · {r.stage}</span></Toggle></td><Nums t={r} />
+                                                <td className={td}><Toggle open={open.has(k)} onClick={() => toggle(k)}><b className="text-slate-800">{rollLabel(r)}</b><span className="text-xs text-slate-500">Batch {batchLabel(r)} · {styleColour(r, r.colours)}</span></Toggle></td><Nums t={r} />
                                             </tr>,
                                             ...(open.has(k) ? r.groups.flatMap(g => {
                                                 const gk = `${k}|${g.part_name || ''}|${g.size || ''}`;
@@ -182,12 +184,12 @@ function WorkLog({ onClose }) {
                             )}
                             {mode === 'batch' && (
                                 <table className="w-full text-sm min-w-[820px]">
-                                    <Head first={['Batch', 'Stage']} extra={['Undone', 'Time']} />
+                                    <Head first={['Batch', 'Style – colour']} extra={['Undone', 'Time']} />
                                     <tbody>{days.map(day => [
                                         <tr key={day} className="bg-slate-100/70"><td colSpan={10} className="px-3 py-1 text-xs font-black text-slate-600">{dayLabel(day)}</td></tr>,
                                         ...d.rows.filter(r => r.day === day).map(r => (
                                             <tr key={`${day}-${r.batch_id}-${r.stage}`} className="border-t border-slate-100">
-                                                <td className={td}><b>{r.batch_code}</b></td><td className={td}>{r.stage}{r.unit === 'garments' ? ' (garments)' : ''}</td><Nums t={r} />
+                                                <td className={td}><b>{batchLabel(r)}</b></td><td className={td}><b className="text-slate-700">{r.style || '—'}</b>{r.colours ? <span className="block text-xs text-slate-500">{r.colours}</span> : null}</td><Nums t={r} />
                                                 <td className={`${td} text-right tabular-nums text-slate-500`}>{r.undone || ''}{r.reverted ? <span className="text-xs"> {r.undone ? '· ' : ''}{r.reverted} by me</span> : ''}</td>
                                                 <td className={`${td} text-right tabular-nums text-xs text-slate-500 whitespace-nowrap`}>{istTime(r.first_at).slice(0, 5)}–{istTime(r.last_at).slice(0, 5)}</td>
                                             </tr>
