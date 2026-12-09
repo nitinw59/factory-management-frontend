@@ -70,7 +70,7 @@ export default function RaiseDialog({ order, items, onClose, onRaised }) {
                                 <td className="py-1 pl-3 text-xs text-slate-500">{it0.needed_by ? <>needed by {fmtDate(it0.needed_by)}{it0.needed_by < today() && <b className="text-rose-700"> — passed</b>}</> : ''}</td></tr>
                             {(it0.allocated || 0) + (it0.issued || 0) > 0 && <tr><td className="py-1 text-slate-500">Allocated / issued</td><td className="py-1 text-right tabular-nums">{fmt((it0.allocated || 0) + (it0.issued || 0), it0.uom)} {it0.uom}</td><td /></tr>}
                             {onPr(it0) > 0 && <tr><td className="py-1 text-slate-500">Already on requisitions</td><td className="py-1 text-right tabular-nums">{fmt(onPr(it0), it0.uom)} {it0.uom}</td>
-                                <td className="py-1 pl-3 text-xs text-slate-500">{(it0.incoming_pos || []).map(p => p.po_no).join(', ')}</td></tr>}
+                                <td className="py-1 pl-3 text-xs text-slate-500">{(it0.incoming_pos || []).filter(p => p.qty > 0).map(p => p.po_no).join(', ')}</td></tr>}
                             <tr className="border-t border-slate-200"><td className="py-1.5 font-bold text-slate-800">To raise</td><td className="py-1.5 text-right tabular-nums font-black text-rose-700">{fmt(it0.to_raise, it0.uom)} {it0.uom}</td>
                                 <td className="py-1.5 pl-3 text-xs text-slate-500">{packs(it0) && `${packs(it0)} (purchasing rounds up)`}</td></tr>
                         </tbody>

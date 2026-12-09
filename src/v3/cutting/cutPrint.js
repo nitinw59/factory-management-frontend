@@ -264,10 +264,27 @@ export function exportCutSheet(b, company = null, assets = {}) {
     // columns the rolls in cutting order, so a row reads on 1–18, 19–36, 37–54 …; parts numbered alike share a row.
     const nums = b.roll_numbers || [];
     const rollOf = (seq) => b.rolls.find(r => r.roll_sequence === seq);
+    // Bundles (9 Dec 2026, owner: "build bundle split on cut sheet"): a roll × size stack is printed as its bundles, one per
+    // line — the batch's own bundles once finalised, else the split the ceiling (b.bundle_max, Settings) will make at finalise:
+    // the fewest bundles, as even as possible, bigger first (backend bundleSplit.evenSizes): 26 → 1–13 / 14–26.
+    const evenSizes = (n, max) => {
+        if (!(max > 0) || !(n > max)) return [n];
+        const k = Math.ceil(n / max); const base = Math.floor(n / k); const extra = n % k;
+        return Array.from({ length: k }, (_, i) => base + (i < extra ? 1 : 0));
+    };
+    const bundleText = (x, seq) => {
+        if (!x) return '';
+        const made = (b.bundle_ranges || []).filter(z => z.roll_sequence === seq && z.part_name === x.part_name && z.size === x.size);
+        if (made.length) return made.map(z => `${z.first_no}–${z.last_no}`).join('\n');
+        if (x.pieces !== x.last_no - x.first_no + 1) return `${x.first_no}–${x.last_no}`;   // not one unbroken run: as it is
+        let at = x.first_no;
+        return evenSizes(x.pieces, b.bundle_max).map(n => { const t = `${at}–${at + n - 1}`; at += n; return t; }).join('\n');
+    };
+    const bundleNote = (b.bundle_ranges || []).length ? ' · one line per bundle' : b.bundle_max ? ` · one line per bundle (max ${b.bundle_max})` : '';
     if (nums.length && b.numbering_mode === 'MODE_2') {
         const seqs = [...new Set(nums.map(n => n.roll_sequence))].sort((a, c) => a - c);
         const sizeList = [...sizes.filter(s => nums.some(n => n.size === s)), ...new Set(nums.map(n => n.size).filter(s => !sizes.includes(s)))];
-        const range = (part, size, seq) => { const x = nums.find(z => z.part_name === part && z.size === size && z.roll_sequence === seq); return x ? `${x.first_no}–${x.last_no}` : ''; };
+        const range = (part, size, seq) => bundleText(nums.find(z => z.part_name === part && z.size === size && z.roll_sequence === seq), seq);
         const rows = [];   // { size, parts, cells (per roll sequence) }
         for (const size of sizeList) {
             const groups = new Map();
@@ -288,7 +305,7 @@ export function exportCutSheet(b, company = null, assets = {}) {
             if (y > H - 40) { doc.addPage(); y = 14; }
             autoTable(doc, {
                 ...GRID, startY: y, margin: { left: M, right: M },
-                head: [[`Piece numbers — per size across rolls (mode 2)${seqs.length > PER ? ` · rolls ${i + 1}–${i + chunk.length} of ${seqs.length}` : ''}`,
+                head: [[`Piece numbers — per size across rolls (mode 2)${bundleNote}${seqs.length > PER ? ` · rolls ${i + 1}–${i + chunk.length} of ${seqs.length}` : ''}`,
                     ...chunk.map(q => { const rl = rollOf(q); return `#${rl?.floor_roll_no ?? q}\n${rl?.roll_no || ''}`; })]],
                 body: rows.filter(r => chunk.some(q => r.cells[seqs.indexOf(q)])).map(r => [`${r.size} · ${r.parts.join(', ')}`, ...chunk.map(q => r.cells[seqs.indexOf(q)])]),
                 styles: { ...GRID.styles, fontSize: 7, cellPadding: 1.1, halign: 'center' }, tableWidth: 55 + rollW * chunk.length,
@@ -303,11 +320,11 @@ export function exportCutSheet(b, company = null, assets = {}) {
         const list = [...new Map(keyRows.map(n => [n.roll_sequence, n])).values()];
         autoTable(doc, {
             ...GRID, startY: y, margin: { left: M, right: M },
-            head: [['Piece numbers per roll (all parts)', ...sizes]],
+            head: [[`Piece numbers per roll (all parts)${bundleNote}`, ...sizes]],
             body: list.map(n => {
                 const rl = rollOf(n.roll_sequence);
                 return [`Roll ${rl?.floor_roll_no ?? n.roll_sequence} (tag ${rl?.roll_no || ''}) · ${rl?.colour || ''}`,
-                    ...sizes.map(s => { const x = nums.find(z => z.roll_sequence === n.roll_sequence && z.size === s && z.part_name === n.part_name); return x ? `${x.first_no}–${x.last_no}` : ''; })];
+                    ...sizes.map(s => bundleText(nums.find(z => z.roll_sequence === n.roll_sequence && z.size === s && z.part_name === n.part_name), n.roll_sequence))];
             }),
             styles: { ...GRID.styles, fontSize: 7, cellPadding: 1.1, halign: 'center' }, columnStyles: { 0: { halign: 'left', cellWidth: 70 } },
         });

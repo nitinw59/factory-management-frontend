@@ -35,6 +35,10 @@ export const planningApi = {
     position: (params) => api.get('/v3/planning/position', { params }),
     positionItem: (kind, itemId) => api.get(`/v3/planning/position/${kind}/${itemId}`),
     allocate: (data) => api.post('/v3/planning/allocations', data),
+    // "This order first on this PO" (9 Dec 2026, migration 117): preview (order_id '' = clearing), set, clear
+    poPriorityPreview: (params) => api.get('/v3/planning/po-priority/preview', { params }),
+    setPoPriority: (body) => api.post('/v3/planning/po-priority', body),
+    clearPoPriority: (body) => api.post('/v3/planning/po-priority/clear', body),
     allocateFree: (orderId, kind) => api.post(`/v3/planning/orders/${orderId}/allocate-free`, { kind }),   // every item of a kind from free stock
     release: (data) => api.post('/v3/planning/allocations/release', data),
 

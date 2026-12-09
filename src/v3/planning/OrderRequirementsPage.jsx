@@ -289,7 +289,7 @@ export default function OrderRequirementsPage() {
             {(tab === 'FABRIC' || tab === 'TRIM') && (
                 <>
                 {tab === 'TRIM' && approved && <DtmLinksPanel orderId={orderId} tick={linksTick} onChanged={load} onLinks={(ls, can) => { setCanLink(can); setDtmWaiting(new Map(ls.filter(l => l.status === 'PENDING').map(l => [String(l.dtm_item_id), l]))); }} />}
-                <MaterialRequirements key={tab} onLink={setLinking} dtmWaiting={dtmWaiting} canLink={canLink} data={data} kind={tab} approved={approved} showActions={(myKinds.length > 0 || allocKinds.length > 0 || (tab === 'TRIM' && canLink)) && approved} canRaise={canRaise} canAlloc={canAlloc} busy={busy}
+                <MaterialRequirements key={tab} order={order} priorityKinds={perms?.plan_kinds || []} onChanged={load} onLink={setLinking} dtmWaiting={dtmWaiting} canLink={canLink} data={data} kind={tab} approved={approved} showActions={(myKinds.length > 0 || allocKinds.length > 0 || (tab === 'TRIM' && canLink)) && approved} canRaise={canRaise} canAlloc={canAlloc} busy={busy}
                     filter={fabFilter} view={fabView}
                     onCell={(item, colour) => setCell({ item, colour })}
                     onAllocateFree={allocateFree}

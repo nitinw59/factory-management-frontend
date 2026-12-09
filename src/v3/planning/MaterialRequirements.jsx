@@ -4,14 +4,17 @@
 // by fabric line + article, or by trim type; a List (item · garment colours · required · one status · actions) or the
 // item × colour matrix ("By colour"). Both scroll in their own box with the heading and the item column frozen.
 // Under each status: the purchase orders reserved for this order as chips (PO · qty · due) — red when due after the
-// item's needed-by date, dashed while not issued; tap for the details (25 Oct 2026). Fabric spelled two ways on one order (two fabric records) is flagged.
-import { useEffect, useRef, useState } from 'react';
+// item's needed-by date, dashed and tagged DRAFT while not issued, "4,571 of 6,800" when the PO is shared (9 Dec 2026); tap for the details (25 Oct 2026).
+// The line under the bar adds the shortfall up in the bar's colours (9 Dec 2026). Fabric spelled two ways on one order (two fabric records) is flagged.
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, FileDown, ChevronDown } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { loadLetterhead, drawPdfLetterhead } from '../components/letterhead';
 import PoLink from '../components/PoLink';
+import PoPriorityDialog from './PoPriorityDialog';
 
 const fmt = (n, uom) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: uom === 'pcs' ? 0 : 2 });
 const dmy = (iso) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '');
@@ -39,48 +42,120 @@ const fmtS = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigi
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const isDraftPo = (p) => p.status === 'DRAFT' || p.status === 'PENDING_APPROVAL';
 
-function statusOf(it) {
-    const u = it.uom;
-    if (it.shortfall <= 0) return { text: it.issued > 0 ? `Covered · ${fmtS(it.issued)} issued` : 'Covered', cls: 'text-emerald-700' };
-    // still short and the needed-by date has passed → red, whatever the stage
-    const overdue = it.needed_by && it.needed_by < todayIso();
-    if (it.from_stock > 0) return { text: `${fmtS(it.from_stock)} ${u} in free stock — allocate`, cls: overdue ? 'text-rose-700' : 'text-blue-900' };
-    if (it.to_raise > 0) return { text: `${fmtS(it.to_raise)} ${u} to raise`, cls: 'text-rose-700' };
-    if (it.incoming_pos?.length) return { text: `${fmtS(it.shortfall)} ${u} short · on PO`, cls: overdue ? 'text-rose-700' : 'text-sky-700' };
-    // light blue, the bar's requisition colour (17 Oct 2026; was amber)
-    if (onPr(it) > 0) return { text: `${fmtS(it.shortfall)} ${u} short · on requisition`, cls: overdue ? 'text-rose-700' : 'text-sky-500' };
-    return { text: `${fmtS(it.shortfall)} ${u} short`, cls: 'text-rose-700' };
+// The bar's segments, in its order (9 Dec 2026). The status line under the bar is drawn from the same figures, so the words
+// add up to what the bar shows. A requisition's figure already holds what went onto a PO: only the rest is "on requisition"
+// (the bar used to count PO quantity twice, painting what was still to raise light blue).
+function partsOf(it) {
+    const req = Math.max(it.required_display || 0, 0);
+    const issued = Math.min(it.issued || 0, req);
+    const alloc = Math.min(it.allocated || 0, req - issued);
+    const poAll = (it.incoming_pos || []).reduce((n, p) => n + (p.qty || 0), 0);
+    let rest = Math.max(req - issued - alloc, 0);
+    const po = Math.min(poAll, rest); rest -= po;
+    const pr = Math.min(Math.max(onPr(it) - poAll, 0), rest); rest -= pr;
+    // free stock that can be allocated (16 Oct 2026: dark navy, not counted as "to raise")
+    const free = Math.min(it.from_stock || 0, rest); rest -= free;
+    return { req, issued, alloc, po, pr, free, raise: Math.max(rest, 0) };
 }
 
+// Status line (9 Dec 2026, owner: "6,303 short · on PO" over a chip of 4,571 was "very confusing"): the shortfall and, in the
+// bar's colours, every part of it — "6,303 pcs short: 4,571 on PO · 1,732 to raise"; one part alone reads "all on PO 0073".
+function StatusLine({ it }) {
+    const u = it.uom;
+    if (it.shortfall <= 0) return <p className="mt-1 text-xs font-bold text-emerald-700">{it.issued > 0 ? `Covered · ${fmtS(it.issued)} issued` : 'Covered'}</p>;
+    const p = partsOf(it);
+    const pos = (it.incoming_pos || []).filter(x => x.qty > 0);   // the POs that give this order something
+    const onePo = pos.length === 1 ? ` ${String(pos[0].po_no).split('/').pop()}` : '';
+    const parts = [[p.po, `on PO${onePo}`, 'text-sky-700'], [p.pr, 'on requisition', 'text-sky-500'], [p.free, 'in free stock — allocate', 'text-blue-900'], [it.to_raise > 0.0005 ? p.raise : 0, 'to raise', 'text-rose-700']]
+        .filter(([q]) => q > 0.0005);   // "to raise" only when planning says so: a closed order's gap is not bought (9 Dec 2026)
+    // rounded as shown (fmtS), the last part takes up the rounding so the words add up to the headline (531 + 488 ≠ 1,018)
+    const shown = (n) => (Math.abs(n) < 10 ? Math.round(n * 10) / 10 : Math.round(n));
+    if (parts.length > 1) {
+        const last = shown(it.shortfall) - parts.slice(0, -1).reduce((t, [q]) => t + shown(q), 0);
+        if (last > 0) parts[parts.length - 1][0] = last;
+    }
+    // still short and the needed-by date has passed, or something still to raise → the headline is red
+    const overdue = it.needed_by && it.needed_by < todayIso();
+    const head = overdue || p.raise > 0.0005 || !parts.length ? 'text-rose-700' : parts[0][2];
+    return (
+        <p className="mt-1 text-xs">
+            <b className={head}>{fmtS(it.shortfall)} {u} short{parts.length ? ':' : ''}</b>
+            {parts.length === 1
+                ? <b className={parts[0][2]}> all {parts[0][1]}</b>
+                : parts.map(([q, label, cls], i) => <span key={label}>{i ? <span className="text-slate-400"> · </span> : ' '}<b className={cls}>{fmtS(q)} {label}</b></span>)}
+        </p>
+    );
+}
+
+// "This order first on this PO" (9 Dec 2026, migration 117): { order, can(kind), open(p, it, mode) } from MaterialRequirements.
+const PoPriority = createContext(null);
+
 // One purchase order as a small chip: short no. · qty · due. Red = due after the needed-by date; dashed = not issued
-// (draft / waiting approval). Tap (or hover) for the full sentence and the link to the PO.
+// (draft / waiting approval); ★ = an order goes first on it. Grey "for other orders" when this order gets nothing from it.
+// Tap (or hover) for the full sentence, the link to the PO and (planners) "put this order first".
 function PoChip({ p, it }) {
-    const [open, setOpen] = useState(false);
-    const box = useRef(null);
+    const pri = useContext(PoPriority);
+    const [pos, setPos] = useState(null);   // where the details box sits (fixed, on top of everything), null = closed
+    const btn = useRef(null);
+    const pop = useRef(null);
+    const open = Boolean(pos);
+    // (9 Dec 2026, owner: "bring small detailed box on top") drawn in a portal so the table's scroll box can't clip it;
+    // under the chip, or above it when there isn't room below. Closes on a click outside, scroll or resize.
+    const toggle = () => {
+        if (open) return setPos(null);
+        const r = btn.current.getBoundingClientRect();
+        const W = 272, H = 150;
+        const below = window.innerHeight - r.bottom > H + 12;
+        setPos({ left: Math.max(8, Math.min(r.left, window.innerWidth - W - 8)), ...(below ? { top: r.bottom + 4 } : { bottom: window.innerHeight - r.top + 4 }) });
+    };
     useEffect(() => {
         if (!open) return undefined;
-        const close = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
+        const close = (e) => { if (!btn.current?.contains(e.target) && !pop.current?.contains(e.target)) setPos(null); };
+        const gone = () => setPos(null);
         document.addEventListener('mousedown', close);
-        return () => document.removeEventListener('mousedown', close);
+        window.addEventListener('scroll', gone, true);
+        window.addEventListener('resize', gone);
+        return () => { document.removeEventListener('mousedown', close); window.removeEventListener('scroll', gone, true); window.removeEventListener('resize', gone); };
     }, [open]);
     const u = it.uom;
     const draft = isDraftPo(p);
-    const full = `${p.po_no} · ${fmt(p.qty, u)} ${u} · due ${p.due ? dmy(p.due) : '—'}${it.needed_by ? ` · needed by ${dmy(it.needed_by)}` : ''}${p.late ? ' — arrives late' : ''}${draft ? ' · draft — not sent to the supplier' : ''}`;
+    const mine = p.qty > 0.0005;
+    const meFirst = p.first && pri && String(p.first.order_id) === String(pri.order.id);
+    const act = (mode) => { setPos(null); pri.open(p, it, mode); };
+    // (9 Dec 2026) qty is this order's share of the PO line; the line's still-to-come quantity beside it when the PO is bigger
+    const shared = p.line_open > p.qty + 0.0005;
+    const share = shared ? `${fmtS(p.qty)} of ${fmtS(p.line_open)} ${u}` : `${fmtS(p.qty)} ${u}`;
+    const full = `${p.po_no} · ${fmt(p.qty, u)} ${u} for this order${shared ? ` (of ${fmt(p.line_open, u)} ${u} still to come on the PO)` : ''} · due ${p.due ? dmy(p.due) : '—'}${it.needed_by ? ` · needed by ${dmy(it.needed_by)}` : ''}${p.late ? ' — arrives late' : ''}${draft ? ' · draft — not sent to the supplier' : ''}`;
     return (
-        <span ref={box} className="relative inline-block">
-            <button type="button" onClick={() => setOpen(o => !o)} title={full}
-                className={`inline-flex items-center gap-1 rounded px-1.5 py-px text-[11px] font-bold whitespace-nowrap border ${draft ? 'border-dashed' : ''} ${p.late ? 'bg-rose-50 text-rose-700 border-rose-300' : 'bg-sky-50 text-sky-800 border-sky-200'}`}>
-                {String(p.po_no).split('/').pop()} · {fmtS(p.qty)} {u} · {p.due ? dmy(p.due) : '—'}{p.late && <AlertTriangle size={10} />}
+        <>
+            <button ref={btn} type="button" onClick={toggle} title={open ? undefined : full}
+                className={`inline-flex items-center gap-1 rounded px-1.5 py-px text-[11px] font-bold whitespace-nowrap border ${draft ? 'border-dashed' : ''} ${!mine ? 'bg-slate-50 text-slate-500 border-slate-200' : p.late ? 'bg-rose-50 text-rose-700 border-rose-300' : 'bg-sky-50 text-sky-800 border-sky-200'}`}>
+                {p.first && <span className={meFirst ? 'text-amber-500' : 'text-slate-400'} title={`${p.first.order_no} goes first on this PO`}>★</span>}
+                PO {String(p.po_no).split('/').pop()} · {mine ? share : `${fmtS(p.line_open)} ${u} · for other orders`} · {p.due ? dmy(p.due) : '—'}{p.late && <AlertTriangle size={10} />}
+                {draft && <span className="rounded bg-amber-100 px-1 text-[9px] font-extrabold uppercase tracking-wide text-amber-800">{p.status === 'PENDING_APPROVAL' ? 'Awaiting approval' : 'Draft'}</span>}
             </button>
-            {open && (
-                <span className="absolute left-0 top-full z-30 mt-1 w-64 rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-700 shadow-lg whitespace-normal">
+            {open && createPortal(
+                <div ref={pop} style={{ position: 'fixed', ...pos, width: 272 }}
+                    className="z-[1000] rounded-lg border border-slate-200 bg-white p-2.5 text-xs text-slate-700 shadow-xl space-y-0.5">
                     <PoLink id={p.po_id} className="font-bold text-indigo-700 hover:underline">{p.po_no}</PoLink>
-                    <span className="block">{fmt(p.qty, u)} {u} for this order · due {p.due ? dmy(p.due) : '—'}</span>
+                    <span className="block">{mine ? `${fmt(p.qty, u)} ${u} for this order` : 'Nothing for this order: other orders need it earlier'} · due {p.due ? dmy(p.due) : '—'}</span>
+                    {shared && <span className="block text-slate-500">The PO line has {fmt(p.line_open, u)} {u} still to come{p.line_ordered > p.line_open + 0.0005 ? ` (${fmt(p.line_ordered, u)} ordered)` : ''}; the rest is for other orders or spare.</span>}
                     {it.needed_by && <span className={`block ${p.late ? 'font-bold text-rose-700' : ''}`}>needed by {dmy(it.needed_by)}{p.late ? ' — the PO arrives after it' : ''}</span>}
                     {draft && <span className="block font-semibold text-amber-800">Draft — not sent to the supplier yet</span>}
-                </span>
-            )}
-        </span>
+                    {p.first && (
+                        <span className="block mt-1 rounded bg-amber-50 border border-amber-200 px-1.5 py-1 text-amber-900">
+                            <b>★ {p.first.order_no}</b> goes first on this PO{p.first.by ? ` — ${p.first.by}` : ''}{p.first.at ? `, ${new Date(p.first.at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}` : ''}{p.first.reason ? `: ${p.first.reason}` : ''}
+                        </span>
+                    )}
+                    {pri?.can(it.kind) && (
+                        <span className="flex flex-wrap gap-x-3 pt-1.5 mt-1 border-t border-slate-100">
+                            {!meFirst && <button type="button" className="font-bold text-indigo-700 hover:underline" onClick={() => act('set')}>
+                                {p.first ? `Put ${pri.order.order_no} first instead` : `Put ${pri.order.order_no} first on this PO`}</button>}
+                            {meFirst && <button type="button" className="font-bold text-rose-700 hover:underline" onClick={() => act('clear')}>Remove priority</button>}
+                        </span>
+                    )}
+                </div>, document.body)}
+        </>
     );
 }
 
@@ -99,34 +174,38 @@ function SamplesLine({ s, u }) {
     );
 }
 
+// The PO chips under the bar: this order's POs first; while the item is still short, also the open POs that go to other
+// orders (9 Dec 2026) — that is where a planner puts this order first. Three shown, "+N" opens the rest.
+function PoChips({ it }) {
+    const [all, setAll] = useState(false);
+    const list = (it.incoming_pos || []).filter(p => p.qty > 0.0005 || it.shortfall > 0.0005);
+    if (!list.length) return null;
+    const shown = all ? list : list.slice(0, 3);
+    return (
+        <div className="mt-1 flex flex-wrap items-center gap-1">
+            {shown.map(p => <PoChip key={p.po_id} p={p} it={it} />)}
+            {!all && list.length > 3 && <button type="button" className="text-[11px] font-bold text-slate-500 hover:underline" onClick={() => setAll(true)}
+                title={list.slice(3).map(p => `${p.po_no} · ${p.qty > 0 ? `${fmt(p.qty, it.uom)} ${it.uom}` : 'for other orders'} · due ${p.due ? dmy(p.due) : '—'}`).join('\n')}>+{list.length - 3}</button>}
+        </div>
+    );
+}
+
 function StatusBar({ it }) {
+    const { issued, alloc, po, pr, free, raise } = partsOf(it);
     const req = Math.max(it.required_display || 0, 0.0001);
-    const issued = Math.min(it.issued || 0, req);
-    const alloc = Math.min(it.allocated || 0, req - issued);
-    const po = Math.min((it.incoming_pos || []).reduce((n, p) => n + p.qty, 0), Math.max(req - issued - alloc, 0));
-    const pr = Math.min(onPr(it), Math.max(req - issued - alloc - po, 0));
-    // free stock that can be allocated (16 Oct 2026: dark navy, not counted as "to raise")
-    const free = Math.min(it.from_stock || 0, Math.max(req - issued - alloc - po - pr, 0));
-    const raise = Math.max(req - issued - alloc - po - pr - free, 0);
     const seg = (v, cls) => (v > 0 ? <span className={cls} style={{ width: `${(v / req) * 100}%` }} /> : null);
     const u = it.uom;
     const tip = [`Required ${fmt(it.required_display, u)} ${u}`, `Issued ${fmt(it.issued, u)}`, `Allocated ${fmt(it.allocated, u)}`, `On PO for this order ${fmt(po, u)}`,
-        `On requisition ${fmt(onPr(it), u)}`, `Short ${fmt(it.shortfall, u)}`, `Still to raise ${fmt(it.to_raise, u)}`, it.from_stock > 0 ? `In free stock ${fmt(it.from_stock, u)}` : '',
+        `On requisition, not yet on a PO ${fmt(pr, u)}`, `Short ${fmt(it.shortfall, u)}`, `Still to raise ${fmt(it.to_raise, u)}`, it.from_stock > 0 ? `In free stock ${fmt(it.from_stock, u)}` : '',
         it.needed_by ? `Needed by ${dmy(it.needed_by)}` : '', 'Bar: issued (indigo) · allocated (green) · on PO (blue) · on requisition (light blue) · free stock to allocate (dark navy) · to raise (red)'].filter(Boolean).join('\n');
-    const s = statusOf(it);
     return (
         <div title={tip} className="min-w-[190px]">
             <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-100">
                 {seg(issued, 'bg-indigo-500')}{seg(alloc, 'bg-emerald-500')}{seg(po, 'bg-sky-600')}{seg(pr, 'bg-sky-300')}{seg(free, 'bg-blue-900')}{seg(raise, 'bg-rose-400')}
             </div>
-            <p className={`mt-1 text-xs font-bold ${s.cls}`}>{s.text}</p>
+            <StatusLine it={it} />
             <SamplesLine s={it.samples} u={u} />
-            {it.incoming_pos?.length > 0 && (
-                <div className="mt-1 flex flex-wrap items-center gap-1">
-                    {it.incoming_pos.slice(0, 2).map(p => <PoChip key={p.po_id} p={p} it={it} />)}
-                    {it.incoming_pos.length > 2 && <span className="text-[11px] font-bold text-slate-500" title={it.incoming_pos.slice(2).map(p => `${p.po_no} · ${fmt(p.qty, u)} ${u} · due ${p.due ? dmy(p.due) : '—'}`).join('\n')}>+{it.incoming_pos.length - 2}</span>}
-                </div>
-            )}
+            <PoChips it={it} />
         </div>
     );
 }
@@ -314,8 +393,12 @@ function DownloadMenu({ options }) {
     );
 }
 
-export default function MaterialRequirements({ data, kind, approved, showActions, canRaise, canAlloc, filter, view, onCell, onAllocate, onRelease, onRolls, onAllocateFree, onRaise, onLink, dtmWaiting, canLink, busy }) {
+export default function MaterialRequirements({ data, kind, approved, showActions, canRaise, canAlloc, filter, view, onCell, onAllocate, onRelease, onRolls, onAllocateFree, onRaise, onLink, dtmWaiting, canLink, busy, order, priorityKinds, onChanged }) {
     const items = data.items.filter(i => i.kind === kind);
+    // "This order first on this PO" (9 Dec 2026): the chip's box opens the dialog; saved → the page reloads.
+    const [priority, setPriority] = useState(null);   // { p, it, mode }
+    // whoever plans the kind ("store manager only plan for trims"): merchandiser / factory admin both, each store its own
+    const priorityCtx = order ? { order, can: (k) => Boolean(approved && (priorityKinds || []).includes(k)), open: (p, it, mode) => setPriority({ p, it, mode }) } : null;
     const colours = data.colours;
     // Filters (16 Oct 2026): the tab bar's All / Short / Covered, plus a clicked count chip (covered / part / none),
     // a group (trim type, or fabric line + article) and a search on name, code and description.
@@ -372,6 +455,7 @@ export default function MaterialRequirements({ data, kind, approved, showActions
     );
 
     return (
+        <PoPriority.Provider value={priorityCtx}>
         <div className="space-y-2">
             {/* One-line summary + bulk actions */}
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
@@ -483,6 +567,9 @@ export default function MaterialRequirements({ data, kind, approved, showActions
                 </div>
             )}
             {!approved && <p className="text-xs text-amber-700">Estimate — the order is not approved yet.</p>}
+            {priority && <PoPriorityDialog order={order} p={priority.p} item={priority.it} mode={priority.mode} onClose={() => setPriority(null)}
+                onDone={() => { setPriority(null); onChanged?.(); }} />}
         </div>
+        </PoPriority.Provider>
     );
 }
