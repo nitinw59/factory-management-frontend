@@ -6,11 +6,14 @@
 // works closed; a scanned roll opens its fabric; expand / collapse all and a total over the fabrics.
 // Pocketing / lining by metres (23 Nov 2026): "Fill to allocated" fills the rolls in order up to what is allocated; the
 // metres can't go above it (the server refuses it too); when the free rolls can't cover it, the line says who holds the rest.
+// Shade band (11 Dec 2026, migration 122; owner: "fabric store must mandatorily enter shade bands before issue"): every whole roll
+// gets one here; it is saved with the draft, and the slip goes to cutting only when every roll on it has one.
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import OrderTabs from '../orders/OrderTabs';
 import { Save, ChevronDown, ChevronRight } from 'lucide-react';
 import { materialIssueApi } from '../api/materialIssueApi';
+import { rollChecksApi } from '../api/rollChecksApi';
 import { apiError } from '../api/mastersApi';
 import { PageHeader, Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading } from '../components/ui';
 import { fmtDate, todayLocal } from '../salesOrders/SalesOrderStatusBadge';
@@ -39,6 +42,7 @@ export default function IssueForOrderPage() {
     const [perm, setPerm] = useState(null);
     const [form, setForm] = useState({ cut_batch_id: '', issue_date: todayLocal(), backdate_reason: '', notes: '' });
     const [rolls, setRolls] = useState({});    // roll id → true, or metres when by metres
+    const [shades, setShades] = useState({});  // roll id → shade band typed (whole rolls)
     const [draftId, setDraftId] = useState(null);
     const [scanMsg, setScanMsg] = useState(null);
     const [open, setOpen] = useState(() => new Set());   // fabrics shown open (collapsed by default)
@@ -65,6 +69,7 @@ export default function IssueForOrderPage() {
     const load = useCallback(() => materialIssueApi.order(orderId).then(res => {
         const data = res.data;
         setD(data);
+        setShades(Object.fromEntries(data.items.flatMap(i => i.rolls).map(r => [r.id, r.shade_group || ''])));
         const dr = data.draft;
         setDraftId(dr ? dr.id : null);
         if (dr) {
@@ -99,8 +104,16 @@ export default function IssueForOrderPage() {
     const past = form.issue_date && form.issue_date < todayLocal();
     const gate = d.cutting_gate;
     const blockers = gate.blockers || [];
+    // shade bands typed that differ from the roll's
+    const shadeChanges = shown.filter(i => !i.by_metres).flatMap(i => i.rolls).filter(r => (shades[r.id] || '').trim() && (shades[r.id] || '').trim().toUpperCase() !== (r.shade_group || ''))
+        .map(r => ({ fabric_roll_id: r.id, shade_group: shades[r.id].trim() }));
+    const pickedNoBand = shown.filter(i => !i.by_metres).flatMap(i => i.rolls).filter(r => rolls[r.id] && !(shades[r.id] || '').trim());
     const save = async () => {
         setBusy(true); setError('');
+        if (shadeChanges.length) {
+            try { await rollChecksApi.saveRolls(shadeChanges, orderId); }
+            catch (err) { setError(apiError(err, 'Failed to save the shade bands.')); setBusy(false); return; }
+        }
         const body = { order_id: orderId, cut_batch_id: form.cut_batch_id || null, issue_date: past ? form.issue_date : null, backdate_reason: past ? form.backdate_reason : null, notes: form.notes, lines };
         try {
             const res = draftId ? await materialIssueApi.update(draftId, body) : await materialIssueApi.create(body);
@@ -171,6 +184,7 @@ export default function IssueForOrderPage() {
                                             {i.in_transit > 0 && <Chip label="On its way" value={fmtN(i.in_transit)} cls="text-sky-700" />}
                                             {i.still_to_cover > 0 ? <Chip label="Not covered" value={fmtN(i.still_to_cover)} cls="text-rose-700" /> : <span className="font-semibold text-emerald-700">covered</span>}
                                             <Chip label="Rolls" value={`${nPicked} of ${i.rolls.length} picked`} />
+                                            {!i.by_metres && i.rolls.some(r => !(shades[r.id] || '').trim()) && <span className="font-semibold text-amber-700">{i.rolls.filter(r => !(shades[r.id] || '').trim()).length} without shade band</span>}
                                             {i.rolls.length > 0 && <span className={lots.length > 1 ? 'font-semibold text-amber-700' : 'text-slate-500'}>{lots.length ? `${lots.length} dye lot${lots.length === 1 ? '' : 's'}` : ''}{noLot ? `${lots.length ? ' · ' : ''}${noLot} without dye lot` : ''}</span>}
                                         </span>
                                         <span className="ml-auto flex items-center gap-3">
@@ -196,18 +210,24 @@ export default function IssueForOrderPage() {
                                 );
                             })()}
                             {open.has(i.item_id) && <div className="px-4 pb-4">
+                            {!i.by_metres && <datalist id={`bands-${i.item_id}`}>{(i.shade_bands || []).map(b => <option key={b.band} value={b.band}>{`${b.rolls} roll${b.rolls === 1 ? '' : 's'}`}</option>)}</datalist>}
                             {i.rolls.length === 0 ? <p className="text-xs text-slate-500">{i.by_metres ? 'No roll of this fabric is free in stock.' : i.in_transit > 0 ? 'All of its rolls are on their way to cutting.' : 'No rolls assigned to this order yet: assign them on the Order BOM (Fabric → Assign).'}</p> : (
                                 <table className="w-full text-sm">
-                                    <thead className="text-xs text-slate-500 text-left"><tr>{!i.by_metres && <th className="py-1 w-10" />}<th>Roll</th><th>Dye lot</th><th className="text-right">In roll</th>{i.by_metres && <th className="text-right w-32">Take ({i.uom})</th>}<th className="pl-3">Width</th><th>Location</th></tr></thead>
+                                    <thead className="text-xs text-slate-500 text-left"><tr>{!i.by_metres && <th className="py-1 w-10" />}<th>Roll</th><th>Dye lot</th><th className="text-right">In roll</th>{i.by_metres && <th className="text-right w-32">Take ({i.uom})</th>}<th className="pl-3">Width</th>{!i.by_metres && <th className="w-28" title="Compare with the fabric's shade blanket; keep to the bands already used">Shade band *</th>}<th>Location</th></tr></thead>
                                     <tbody>{i.rolls.map(r => (
                                         <tr key={r.id} className={`border-t border-slate-100 ${!i.by_metres && rolls[r.id] ? 'bg-indigo-50/50' : ''}`}>
                                             {!i.by_metres && <td className="py-1"><input type="checkbox" className="w-4 h-4" checked={Boolean(rolls[r.id])} onChange={e => setRolls({ ...rolls, [r.id]: e.target.checked })} aria-label={`Issue roll ${r.roll_no}`} /></td>}
                                             <td className="py-1 font-semibold">{r.roll_no}</td><td>{r.dye_lot || <span className="text-amber-700">not recorded</span>}</td><td className="text-right tabular-nums">{fmtN(r.qty)}</td>
                                             {i.by_metres && <td className="text-right"><input type="number" min="0" max={r.qty} step="any" className="w-24 px-2 py-1 text-right border border-slate-300 rounded" value={rolls[r.id] || ''} onChange={e => setMetres(i, r, e.target.value)} aria-label={`Take from roll ${r.roll_no}`} /></td>}
-                                            <td className="pl-3">{r.width ? `${r.width} ${r.width_unit}` : '—'}</td><td>{r.location || '—'}</td>
+                                            <td className="pl-3">{r.width ? `${r.width} ${r.width_unit}` : '—'}</td>
+                                            {!i.by_metres && <td className="py-0.5">{perm?.issue ? (
+                                                <input className={`w-20 px-2 py-0.5 border rounded uppercase ${!(shades[r.id] || '').trim() ? 'border-amber-400 bg-amber-50' : 'border-slate-300'}`} maxLength={10} list={`bands-${i.item_id}`}
+                                                    value={shades[r.id] || ''} onChange={e => setShades(prev => ({ ...prev, [r.id]: e.target.value.toUpperCase() }))} aria-label={`Shade band of roll ${r.roll_no}`} />
+                                            ) : (r.shade_group || <span className="text-amber-700">—</span>)}</td>}
+                                            <td>{r.location || '—'}</td>
                                         </tr>
                                     ))}</tbody>
-                                    <tfoot><tr className="border-t-2 border-slate-200 font-bold"><td className="py-1" colSpan={i.by_metres ? 2 : 3}>Total · {i.rolls.length} roll{i.rolls.length === 1 ? '' : 's'}</td><td className="text-right tabular-nums">{fmtN(i.rolls.reduce((s, r) => s + r.qty, 0))}</td>{i.by_metres && <td className="text-right tabular-nums">{fmtN(picked)}</td>}<td colSpan={2} /></tr></tfoot>
+                                    <tfoot><tr className="border-t-2 border-slate-200 font-bold"><td className="py-1" colSpan={i.by_metres ? 2 : 3}>Total · {i.rolls.length} roll{i.rolls.length === 1 ? '' : 's'}</td><td className="text-right tabular-nums">{fmtN(i.rolls.reduce((s, r) => s + r.qty, 0))}</td>{i.by_metres && <td className="text-right tabular-nums">{fmtN(picked)}</td>}<td colSpan={i.by_metres ? 2 : 3} className="text-xs font-normal text-slate-500">{!i.by_metres && `${i.rolls.filter(r => (shades[r.id] || '').trim()).length} of ${i.rolls.length} with a shade band`}</td></tr></tfoot>
                                 </table>
                             )}
                             </div>}
@@ -220,7 +240,8 @@ export default function IssueForOrderPage() {
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                     <PrimaryButton onClick={save} busy={busy} disabled={busy || !lines.length || (past && !form.backdate_reason.trim())}><Save size={15} /> {draftId ? 'Save draft' : 'Save as draft'} · {lines.reduce((a, l) => a + l.rolls.length, 0)} roll(s)</PrimaryButton>
                     {draftId && <SecondaryButton onClick={() => navigate(`/v3/material-issue/issues/${draftId}`)}>Back to the slip</SecondaryButton>}
-                    <span className="text-xs text-slate-500">Nothing leaves the store until the cutting manager receives the slip.</span>
+                    <span className="text-xs text-slate-500">Nothing leaves the store until the cutting manager receives the slip.{shadeChanges.length ? ` ${shadeChanges.length} shade band${shadeChanges.length === 1 ? '' : 's'} saved with it.` : ''}</span>
+                    {pickedNoBand.length > 0 && <span className="text-xs font-semibold text-amber-700">{pickedNoBand.length} picked roll{pickedNoBand.length === 1 ? '' : 's'} without a shade band — the slip can't go to cutting until each has one.</span>}
                 </div>
             )}
         </div>

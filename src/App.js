@@ -273,7 +273,10 @@ const V3CutBatchPage = lazyPage(() => import('./v3/cutting/CutBatchPage'));
 const V3EndBitsPage = lazyPage(() => import('./v3/cutting/EndBitsPage'));
 const V3OverCutsPage = lazyPage(() => import('./v3/cutting/OverCutsPage'));
 const V3PocketingPage = lazyPage(() => import('./v3/cutting/PocketingPage'));   // pocketing / lining (20 Oct 2026)
-const V3CutPlanPage = lazyPage(() => import('./v3/cutting/CutPlanPage'));   // cut order plan (8 Nov 2026)
+const V3PlannerBoardPage = lazyPage(() => import('./v3/cutting/planner/PlannerBoardPage'));   // cutting planner (11 Dec 2026; the old cut plan page is gone)
+const V3PlannerLinePage = lazyPage(() => import('./v3/cutting/planner/PlannerLinePage'));
+const V3RollChecksPage = lazyPage(() => import('./v3/rollChecks/RollChecksPage'));   // roll check requests (11 Dec 2026, migration 122)
+const V3RollCheckPage = lazyPage(() => import('./v3/rollChecks/RollCheckPage'));
 const V3RollGroupsPage = lazyPage(() => import('./v3/cutting/RollGroupsPage'));   // roll grouping by shade / width (8 Nov 2026)
 const V3FloorLayoutPage = lazyPage(() => import('./v3/production/FloorLayoutPage'));   // floor layout board (20 Oct 2026)
 const V3FloorPage = lazyPage(() => import('./v3/floor/FloorPage'));                   // floor in-charge portal (19 Oct 2026, phase 4)
@@ -438,7 +441,11 @@ const appRoutes = (
           <Route path="material-issue/issues/:id" element={<V3MaterialIssueSlipPage />} />
           <Route path="cutting" element={<V3CuttingHomePage />} />
           <Route path="cutting/lines/:lineId/new" element={<V3NewCutBatchPage />} />
-          <Route path="cutting/lines/:lineId/plan" element={<V3CutPlanPage />} />
+          <Route path="cutting/lines/:lineId/plan" element={<Navigate to="/v3/cutting/planner" replace />} />
+          <Route path="cutting/planner" element={<V3PlannerBoardPage />} />
+          <Route path="cutting/planner/lines/:lineId" element={<V3PlannerLinePage />} />
+          <Route path="roll-checks" element={<V3RollChecksPage />} />
+          <Route path="roll-checks/:id" element={<V3RollCheckPage />} />
           <Route path="cutting/orders/:orderId/roll-groups" element={<V3RollGroupsPage />} />
           <Route path="cutting/batches/:id" element={<V3CutBatchPage />} />
           <Route path="cutting/end-bits" element={<V3EndBitsPage />} />

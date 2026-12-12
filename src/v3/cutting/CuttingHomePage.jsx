@@ -54,7 +54,7 @@ export default function CuttingHomePage() {
                                     <td className="px-3 py-2.5 text-right whitespace-nowrap space-x-3">
                                         {/* Cut order plan and roll grouping (8 Nov 2026) */}
                                         <Link to={`/v3/cutting/orders/${l.order_id}/roll-groups`} className="text-sm font-semibold text-slate-600 hover:underline">Rolls</Link>
-                                        <Link to={`/v3/cutting/lines/${l.line_id}/plan`} className="text-sm font-semibold text-indigo-700 hover:underline">Cut plan →</Link>
+                                        <Link to={`/v3/cutting/planner/lines/${l.line_id}`} className="text-sm font-semibold text-indigo-700 hover:underline">Cut plan →</Link>
                                         {perms.manage && <Link to={`/v3/cutting/lines/${l.line_id}/new`} className="text-sm font-semibold text-slate-500 hover:underline">New batch</Link>}
                                     </td>
                                 </tr>

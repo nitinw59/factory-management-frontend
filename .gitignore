@@ -21,3 +21,6 @@
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+# HiGHS solver file, copied from node_modules before start / build (scripts/copy-solver.js)
+/public/solver/

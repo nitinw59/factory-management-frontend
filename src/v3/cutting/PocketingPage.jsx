@@ -19,7 +19,7 @@ import { cuttingApi } from '../api/cuttingApi';
 import { materialReturnsApi } from '../api/materialReturnsApi';
 import { apiError } from '../api/mastersApi';
 import { PageHeader, Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading } from '../components/ui';
-import { fmt, useCuttingPermissions } from './cutShared';
+import { fmt, useCuttingPermissions, LengthField, layerLabel } from './cutShared';
 
 const IN_TO = { m: 0.0254, yd: 1 / 36 };
 const r3 = (n) => Math.round(n * 1000) / 1000;
@@ -57,7 +57,7 @@ async function printPlan({ order, layNo, layer, notes, sizes, garments, parts, r
     let y = drawPdfLetterhead(doc, lh, { title: 'POCKETING CUT PLAN', note: 'To cut, then record the cut' });
     if (y < 10) { doc.setFont(undefined, 'bold'); doc.setFontSize(16); doc.text('POCKETING CUT PLAN', W / 2, 14, { align: 'center' }); y = 20; }
     doc.setFontSize(10); doc.setFont(undefined, 'bold'); doc.text(`${order.order_no} · lay ${layNo}`, 8, y + 2); doc.setFont(undefined, 'normal');
-    doc.setFontSize(9); doc.text(`${order.customer_name} · layer length ${layer} in${notes ? ` · ${notes}` : ''}`, 8, y + 7);
+    doc.setFontSize(9); doc.text(`${order.customer_name} · layer length ${fmt(Number(layer) * 0.0254)} m (${layer} in)${notes ? ` · ${notes}` : ''}`, 8, y + 7);
     const used = sizes.filter(sz => Number(garments[sz.id]) > 0);
     const T = { theme: 'grid', styles: { fontSize: 9, cellPadding: 1.5 }, headStyles: { fillColor: [226, 232, 240], textColor: 20 }, footStyles: { fillColor: [241, 245, 249], textColor: 20, fontStyle: 'bold' }, margin: { left: 8, right: 8 } };
     autoTable(doc, { ...T, startY: y + 11, head: [['Marker: garments per ply', ...used.map(sz => sz.name), 'Total']],
@@ -287,7 +287,7 @@ function LayDialog({ order, fabrics, startId, sizes, suggest, edit, onClose, onS
                     </label>
                 ))}</div>
                 <div className="grid sm:grid-cols-3 gap-3">
-                    <Field label="Layer length (in) *"><input className={inputCls} type="number" min="0" step="0.01" value={f.layer} onChange={e => change({ ...f, layer: e.target.value })} autoFocus /></Field>
+                    <LengthField required value={f.layer} onChange={(v) => change({ ...f, layer: v })} autoFocus />
                     <div className="sm:col-span-2"><Field label="Notes"><input className={inputCls} value={f.notes} onChange={e => setF({ ...f, notes: e.target.value })} placeholder="e.g. marker no." /></Field></div>
                 </div>
                 {parts.length > 0 && (
@@ -469,7 +469,7 @@ function OrderView({ orderId }) {
                                             <td className="px-2 py-1.5 font-bold whitespace-nowrap">Lay {l.lay_no}{l.stacked_with && <span className="block text-[11px] font-semibold text-indigo-700">+ {l.stacked_with}</span>}</td>
                                             <td className="px-2 py-1.5"><span className={`text-[11px] font-black px-1.5 py-0.5 rounded border ${LAY_STATUS[l.status]?.cls || ''}`}>{LAY_STATUS[l.status]?.label || l.status}</span>{l.cancel_reason && <span className="block text-[11px] mt-0.5">{l.cancel_reason}</span>}</td>
                                             <td className="px-2 py-1.5 text-right tabular-nums">{l.plies}{l.status === 'CUT' && l.planned_plies && l.planned_plies !== l.plies ? <span className="block text-[11px] text-slate-500">planned {l.planned_plies}</span> : ''}</td>
-                                            <td className="px-2 py-1.5 text-right tabular-nums">{fmt(l.layer_length_in)} in</td>
+                                            <td className="px-2 py-1.5 text-right tabular-nums whitespace-nowrap" title={layerLabel(l.layer_length_in)}>{fmt(l.layer_length_in * 0.0254)} m<span className="block text-[10px] text-slate-500">{fmt(l.layer_length_in, 2)} in</span></td>
                                             <td className="px-2 py-1.5 text-right tabular-nums whitespace-nowrap">{fmt(l.laid)} {f.uom}{l.waste ? <span className="block text-[11px] text-slate-500">+ {fmt(l.waste)} waste</span> : ''}</td>
                                             <td className="px-2 py-1.5 text-right tabular-nums"><Why why={layBySize(l, sizes)} className="font-semibold">{nI(piecesOf(l))}</Why></td>
                                             <td className="px-2 py-1.5 text-xs text-slate-500">{l.planned_by_name ? `planned by ${l.planned_by_name}` : l.created_by_name}{l.cut_by_name ? ` · cut by ${l.cut_by_name}` : ''}<span className="block">{new Date(l.cut_at || l.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}{l.notes ? ` · ${l.notes}` : ''}</span></td>

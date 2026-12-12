@@ -19,7 +19,7 @@ const dmy = (v) => (v ? new Date(v).toLocaleDateString('en-GB', { day: '2-digit'
 const unitOf = (b) => b.totals?.uom || b.rolls[0]?.uom || 'm';
 const layerLine = (b) => {
     const inches = Number(b.layer_length_in || 0);
-    return `${num(inches)} in  (${num(inches * LEN_PER_IN.m)} m = ${num(inches * LEN_PER_IN.yd)} yd)`;
+    return `${num(inches * LEN_PER_IN.m, 3)} m  (${num(inches)} in = ${num(inches * LEN_PER_IN.yd, 3)} yd)`;   // metres first (12 Dec 2026)
 };
 const ratioLine = (b, sep = ' / ') => b.ratios.map(r => `${r.size}-${r.ratio}`).join(sep);
 const companyName = (c) => (c?.trade_name || c?.legal_name || '').toUpperCase();

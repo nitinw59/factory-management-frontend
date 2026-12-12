@@ -23,7 +23,9 @@ import { useAuth } from '../../context/AuthContext';
 import { readDraft, writeDraft, dropDraft, draftPoIds } from './grnShared';
 
 const fmt = (v) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 });
-const blankRoll = () => ({ roll_no: '', dye_lot: '', qty: '', width: '', location: '' });
+// a roll's width is required (owner, 11 Dec 2026: rolls are grouped by width for cutting — "build phase 2"); a new roll
+// starts with the fabric's width so the store only changes the rolls that differ
+const blankRoll = (l) => ({ roll_no: '', dye_lot: '', qty: '', width: l && l.width ? String(l.width) : '', location: '' });
 const blankHeader = () => ({ challan_no: '', challan_date: '', vehicle_no: '', received_date: todayLocal(), notes: '' });
 // Summary figures (20 Oct 2026): accepted quantity (purchase unit; fabric = its rolls), rolls, metres, value at the PO rate.
 const money = (v) => `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -101,14 +103,14 @@ function QtyChips({ l }) {
 function LineForm({ l, value, onChange }) {
     const v = value;
     const set = (patch) => onChange({ ...v, ...patch });
-    const rolls = v.rolls || [blankRoll()];
+    const rolls = v.rolls || [blankRoll(l)];
     const setRoll = (i, patch) => set({ rolls: rolls.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
     const paste = (e) => {
         const t = e.clipboardData.getData('text');
         if (!/[\t\n]/.test(t.trim())) return;
         e.preventDefault();
         const parsed = t.replace(/\r/g, '').split('\n').map(x => x.split('\t')).filter(c => c[0]?.trim())
-            .map(c => ({ roll_no: c[0].trim(), dye_lot: (c[1] || '').trim(), qty: (c[2] || '').replace(/[^\d.]/g, ''), width: (c[3] || '').replace(/[^\d.]/g, ''), location: (c[4] || '').trim() }));
+            .map(c => ({ roll_no: c[0].trim(), dye_lot: (c[1] || '').trim(), qty: (c[2] || '').replace(/[^\d.]/g, ''), width: (c[3] || '').replace(/[^\d.]/g, '') || (l.width ? String(l.width) : ''), location: (c[4] || '').trim() }));
         set({ rolls: [...rolls.filter(r => r.roll_no || r.qty), ...parsed] });
     };
     const rollTotal = rolls.reduce((s, r) => s + (Number(r.qty) || 0), 0);
@@ -144,14 +146,14 @@ function LineForm({ l, value, onChange }) {
                             <div>
                                 <p className="text-xs font-bold text-slate-600 mb-1">Accepted rolls — {rolls.filter(r => Number(r.qty) > 0).length} roll(s), {fmt(rollTotal)} {l.uom} <span className="font-normal text-slate-500">(paste from Excel: roll no. ⇥ dye lot ⇥ qty ⇥ width ⇥ location)</span></p>
                                 <table className="w-full text-sm">
-                                    <thead className="text-left text-xs text-slate-500"><tr><th className="py-1">Roll no. *</th><th>Dye lot</th><th>Qty ({l.uom}) *</th><th>Width ({l.width_unit || 'in'})</th><th>Location</th><th /></tr></thead>
+                                    <thead className="text-left text-xs text-slate-500"><tr><th className="py-1">Roll no. *</th><th>Dye lot</th><th>Qty ({l.uom}) *</th><th title={l.width ? `The fabric's width is ${l.width} ${l.width_unit || 'in'} — change it where the roll measures different` : 'The usable width measured on the roll'}>Width ({l.width_unit || 'in'}) *</th><th>Location</th><th /></tr></thead>
                                     <tbody>
                                         {rolls.map((r, i) => (
                                             <tr key={i}>
                                                 <td className="pr-1 py-0.5"><input className={inputCls} value={r.roll_no} onPaste={paste} onChange={e => setRoll(i, { roll_no: e.target.value })} aria-label={`Roll ${i + 1} number`} /></td>
                                                 <td className="pr-1"><input className={inputCls} value={r.dye_lot} onChange={e => setRoll(i, { dye_lot: e.target.value })} aria-label={`Roll ${i + 1} dye lot`} /></td>
                                                 <td className="pr-1"><input className={`${inputCls} text-right`} type="number" min="0" step="any" value={r.qty} onChange={e => setRoll(i, { qty: e.target.value })} aria-label={`Roll ${i + 1} quantity`} /></td>
-                                                <td className="pr-1"><input className={`${inputCls} text-right`} type="number" min="0" step="any" value={r.width} onChange={e => setRoll(i, { width: e.target.value })} aria-label={`Roll ${i + 1} width`} /></td>
+                                                <td className="pr-1"><input className={`${inputCls} text-right ${(r.roll_no || r.qty) && !(Number(r.width) > 0) ? 'border-rose-400 bg-rose-50' : ''}`} type="number" min="0" step="any" value={r.width} onChange={e => setRoll(i, { width: e.target.value })} aria-label={`Roll ${i + 1} width`} /></td>
                                                 <td className="pr-1"><input className={inputCls} value={r.location} list="v3-store-locations" onChange={e => setRoll(i, { location: e.target.value })} aria-label={`Roll ${i + 1} location`} /></td>
                                                 <td><button type="button" className="p-1 text-rose-500" onClick={() => set({ rolls: rolls.filter((_, j) => j !== i) })} aria-label={`Remove roll ${i + 1}`}><Trash2 size={14} /></button></td>
                                             </tr>
@@ -165,7 +167,7 @@ function LineForm({ l, value, onChange }) {
                                         </tr>
                                     </tfoot>
                                 </table>
-                                <SecondaryButton onClick={() => set({ rolls: [...rolls, blankRoll()] })}><Plus size={13} /> Add roll</SecondaryButton>
+                                <SecondaryButton onClick={() => set({ rolls: [...rolls, blankRoll(l)] })}><Plus size={13} /> Add roll</SecondaryButton>
                             </div>
                         </>
                     )}
@@ -308,7 +310,7 @@ export default function ReceiveGoodsPage() {
             const base = { po_line_id: l.id, rejected_qty: v.rejected_qty || 0, rejection_reason: v.rejection_reason };
             return l.kind !== 'FABRIC'
                 ? { ...base, label_code: v.label_code, accepted_qty: v.accepted_qty || 0 }
-                : { ...base, label_article: v.label_article, label_shade: v.label_shade, rolls: (v.rolls || []).filter(r => r.roll_no || r.qty).map(r => ({ ...r, qty: Number(r.qty), width: r.width ? Number(r.width) : null })) };
+                : { ...base, label_article: v.label_article, label_shade: v.label_shade, rolls: (v.rolls || []).filter(r => r.roll_no || r.qty).map(r => ({ ...r, qty: Number(r.qty), width: r.width ? Number(r.width) : null, width_unit: l.width_unit || 'in' })) };
         });
         try {
             const res = await purchasingApi.createGrn({ po_id: po.id, ...header, lines, ...(confirmed ? { same_delivery: true, copy_documents_from: copyFrom || null } : {}) });

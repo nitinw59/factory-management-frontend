@@ -60,6 +60,7 @@ export const NAV = [
     // The trim store's stock page (the Trim items & stock master) — in its place for them, not twice in the menu.
     { to: '/v3/masters/trim-items?stock=1', label: 'Trim stock', icon: Package, key: 'store.trimStock', replaces: 'masters.trimItems', text: 'Trim items with stock on hand and each item\'s ledger' },
     { to: '/v3/material-issue', label: 'Issue fabric', icon: Forklift, key: 'issue.materialIssue', text: 'Fabric to cutting: what to send, slips, what cutting has received' },
+    { to: '/v3/roll-checks', label: 'Roll checks', icon: Ruler, key: 'issue.rollChecks', text: 'Width and shade band per roll — the cutting planner asks; the fabric store measures rolls in stock, the cutting manager rolls at cutting' },
     { to: '/v3/trim-orders', label: 'Trim orders & kits', icon: Package, key: 'store.trimKits', text: 'A trim order per cut batch; the store prepares it in kits, the line loader counts and signs each kit' },
     { to: '/v3/material-returns', label: 'Material returns', icon: Undo2, key: 'store.materialReturns', text: 'Fabric back from the cutting room, trims back from the lines — count and receive (partial allowed)' },
     { to: '/v3/replacement-fabric', label: 'Fabric for replacements', icon: PackageMinus, key: 'store.replacementFabric', text: 'Issue a whole roll when the cutting room has nothing for a replacement panel' },
@@ -90,6 +91,7 @@ export const NAV = [
     { to: '/v3/reconciliations/order', label: 'Sales order reconciliation', icon: Scale, key: 'production.orderTrims', text: 'Fabric and trims of an order on one page — material cost a garment, investigation, the rows and working behind every figure (trims by sales order)' },
     { to: '/v3/supervisor', label: 'Override password', icon: KeyRound, key: 'production.supervisor', text: 'Your supervisor password for checkers\' screens' },
     { to: '/v3/cutting', label: 'Cutting', icon: Scissors, key: 'production.cutting', text: 'Cut batches, lays and pieces' },
+    { to: '/v3/cutting/planner', label: 'Cut planner', icon: Layers, key: 'production.cutPlanner', text: 'Lay plans and markers per order line; the cutting manager approves' },
     { to: '/v3/material-issue?tab=receive', label: 'Fabric to receive', icon: PackageCheck, key: 'production.fabricReceive', text: 'Fabric slips from the store: check each roll, receive or refuse' },
     { to: '/v3/cutting/end-bits', label: 'End bits', icon: Scissors, key: 'production.endBits', text: 'Reserve and lay pieces left at the end of rolls, per order' },
     { to: '/v3/material-returns?status=DRAFT', label: 'Return slips', icon: Undo2, key: 'production.materialReturns', text: 'Left-out fabric back to the fabric store — draft, submit, the store receives' },

@@ -24,7 +24,7 @@ import Modal from '../../shared/Modal';
 import { cuttingApi } from '../api/cuttingApi';
 import { apiError } from '../api/mastersApi';
 import { Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading } from '../components/ui';
-import { CUT_STATUS, OrderGrid, perLay, layerText, fmt, useCuttingPermissions, PriorityBadge, PRIORITY, Section, TONE } from './cutShared';
+import { CUT_STATUS, OrderGrid, perLay, layerLabel, LengthField, fmt, useCuttingPermissions, PriorityBadge, PRIORITY, Section, TONE } from './cutShared';
 import { exportCutSheet, exportLaySheet, endBitText } from './cutPrint';
 import { loadLetterhead } from '../components/letterhead';
 import { OverCutPanel, OverCutCells } from './overCutShared';
@@ -226,6 +226,7 @@ export default function CutBatchPage() {
     const [bundleLabels, setBundleLabels] = useState(false);   // bundle barcode labels (24 Oct 2026)
     const [endBitLabels, setEndBitLabels] = useState(false);   // end bit labels (28 Oct 2026)
     const [mode, setMode] = useState(null);     // numbering change while cutting: { numbering_mode, reason }
+    const [fixLen, setFixLen] = useState(null); // layer length corrected while cutting: { inches, reason } (12 Dec 2026)
     const [drag, setDrag] = useState(null);     // roll being dragged: { ids (order on screen), id }
     const dragRef = useRef(null);               // the live drag the window listeners read (state would be stale there)
     useEffect(() => () => dragRef.current?.stop?.(), []);   // leaving the page mid-drag
@@ -313,7 +314,7 @@ export default function CutBatchPage() {
                 {perms.priority && b.status !== 'CANCELLED' && <button type="button" className="text-xs font-semibold text-indigo-700 hover:underline" onClick={() => { setFormError(''); setPrio({ priority: String(b.priority), note: b.priority_note || '' }); }}>Set priority</button>}
                 {b.priority_note && <span className="text-xs text-slate-500">— {b.priority_note}</span>}
             </div>
-            <p className="text-sm text-slate-500 mb-1">{b.line.customer_name} · {b.line.style_code} {b.line.style_name} · {b.numbering_mode === 'MODE_2' ? 'numbering continuous across rolls (mode 2)' : 'numbering per roll, running on through the sizes (mode 1)'} · layer {b.layer_length_in} in ({layerText(b.layer_length_in)}) · ratio {b.ratios.map(r => `${r.size}:${r.ratio}`).join('  ')} ({b.ratio_sum}/lay)</p>
+            <p className="text-sm text-slate-500 mb-1">{b.line.customer_name} · {b.line.style_code} {b.line.style_name} · {b.numbering_mode === 'MODE_2' ? 'numbering continuous across rolls (mode 2)' : 'numbering per roll, running on through the sizes (mode 1)'} · layer {layerLabel(b.layer_length_in)} · ratio {b.ratios.map(r => `${r.size}:${r.ratio}`).join('  ')} ({b.ratio_sum}/lay)</p>
             {b.gate_override && <p className="text-sm text-rose-700 mb-1">Created under a release for cutting (order not fully allocated).</p>}
             {b.fabric_warnings?.length > 0 && (
                 <div className="my-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -324,6 +325,7 @@ export default function CutBatchPage() {
             {b.status === 'CANCELLED' && <p className="text-sm text-slate-600 mb-1"><b>Cancelled:</b> {b.cancelled_reason}</p>}
             <div className="flex flex-wrap gap-2 my-3">
                 {perms.manage && b.status === 'DRAFT' && <SecondaryButton onClick={() => { setFormError(''); setEdit({ layer_length_in: String(b.layer_length_in), numbering_mode: b.numbering_mode, ratio: Object.fromEntries(b.ratios.map(r => [r.size_id, String(r.ratio)])) }); }}><Pencil size={14} /> Ratio / length</SecondaryButton>}
+                {perms.manage && b.status === 'CUTTING' && <SecondaryButton onClick={() => { setFormError(''); setFixLen({ inches: String(b.layer_length_in), reason: '' }); }}><Pencil size={14} /> Layer length</SecondaryButton>}
                 {perms.manage && b.status === 'CUTTING' && <SecondaryButton onClick={() => { setFormError(''); setMode({ numbering_mode: b.numbering_mode === 'MODE_2' ? 'MODE_1' : 'MODE_2', reason: '' }); }}><ListOrdered size={14} /> Numbering</SecondaryButton>}
                 {perms.manage && open && <SecondaryButton onClick={openAdd}><Plus size={14} /> Add rolls</SecondaryButton>}
                 {perms.manage && b.status === 'CUTTING' && <PrimaryButton onClick={async () => {
@@ -499,7 +501,7 @@ export default function CutBatchPage() {
                 <Modal title="Ratio, layer length, numbering" onClose={() => setEdit(null)}>
                     <div className="space-y-3 w-[min(480px,88vw)]">
                         <div className="grid grid-cols-2 gap-3">
-                            <Field label="Layer length (in)"><input className={inputCls} type="number" min="1" step="0.01" value={edit.layer_length_in} onChange={e => setEdit({ ...edit, layer_length_in: e.target.value })} /></Field>
+                            <LengthField value={edit.layer_length_in} onChange={(v) => setEdit({ ...edit, layer_length_in: v })} />
                             <Field label="Numbering"><select className={inputCls} value={edit.numbering_mode} onChange={e => setEdit({ ...edit, numbering_mode: e.target.value })}><option value="MODE_1">Mode 1 — per roll, through the sizes</option><option value="MODE_2">Mode 2 — per size, across rolls</option></select></Field>
                         </div>
                         <div className="flex flex-wrap gap-2">{b.grid.sizes.map(s => <label key={s.id} className="text-center text-sm"><span className="block text-xs font-bold">{s.name}</span><input className={`${inputCls} !w-16 text-center`} type="number" min="0" value={edit.ratio[s.id] || ''} onChange={e => setEdit({ ...edit, ratio: { ...edit.ratio, [s.id]: e.target.value } })} aria-label={`Ratio ${s.name}`} /></label>)}</div>
@@ -509,6 +511,29 @@ export default function CutBatchPage() {
                     </div>
                 </Modal>
             )}
+            {fixLen && (() => {
+                // Correct the layer length while cutting (12 Dec 2026): pieces and numbers stay; the fabric figures follow.
+                const cutRolls = b.rolls.filter(r => r.lays > 0);
+                const same = Number(fixLen.inches) === Number(b.layer_length_in);
+                return (
+                    <Modal title="Correct the layer length" onClose={() => setFixLen(null)}>
+                        <div className="space-y-3 w-[min(480px,88vw)]">
+                            <p className="text-sm text-slate-600">Now <b>{layerLabel(b.layer_length_in)}</b>. {cutRolls.length} roll{cutRolls.length === 1 ? '' : 's'} already cut.</p>
+                            <LengthField label="Correct layer length" required value={fixLen.inches} onChange={(v) => setFixLen({ ...fixLen, inches: v })} autoFocus />
+                            <ul className="text-xs text-slate-600 list-disc pl-5 space-y-0.5">
+                                <li>The pieces, their numbers and the size ratio don't change.</li>
+                                <li>Each roll already cut is checked again: its lays must still fit at the new length.</li>
+                                <li>Used and unaccounted fabric on this batch are worked out again; the order's fabric reconciliation will need refreshing.</li>
+                            </ul>
+                            <Field label="Reason *"><input className={inputCls} value={fixLen.reason} onChange={e => setFixLen({ ...fixLen, reason: e.target.value })} placeholder="e.g. marker is 4.61 m, 227.5 in was typed by mistake" /></Field>
+                            <ErrorBox text={formError} />
+                            <div className="flex justify-end gap-2"><SecondaryButton onClick={() => setFixLen(null)}>Back</SecondaryButton>
+                                <PrimaryButton onClick={() => run(() => cuttingApi.update(id, { layer_length_in: Number(fixLen.inches), reason: fixLen.reason }), () => setFixLen(null))}
+                                    busy={busy} disabled={busy || same || !(Number(fixLen.inches) > 0) || !fixLen.reason.trim()}>Save</PrimaryButton></div>
+                        </div>
+                    </Modal>
+                );
+            })()}
             {mode && (
                 <Modal title="Change numbering while cutting" onClose={() => setMode(null)}>
                     <div className="space-y-3 w-[min(480px,88vw)]">

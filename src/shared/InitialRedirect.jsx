@@ -119,6 +119,10 @@ const InitialRedirect = () => {
             // 3.0-only role (28 Nov 2026): Operation Bulletins per style.
             return <Navigate to="/v3" replace />;
 
+        case 'cutting_planner':
+            // 3.0-only role (11 Dec 2026, migration 118): the cutting planner's board.
+            return <Navigate to="/v3/cutting/planner" replace />;
+
         case 'section_tablet':
             // 3.0-only floor role (28 Nov 2026): the scan station (3.0 sends floor users to their screen).
             return <Navigate to="/v3" replace />;

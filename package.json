@@ -10,6 +10,7 @@
     "axios": "^1.11.0",
     "browser-image-compression": "^2.0.2",
     "exceljs": "^4.4.0",
+    "highs": "^1.16.0",
     "html2canvas": "^1.4.1",
     "html5-qrcode": "^2.3.8",
     "jsbarcode": "3.12.3",
@@ -30,7 +31,9 @@
     "xlsx": "^0.18.5"
   },
   "scripts": {
+    "prestart": "node scripts/copy-solver.js",
     "start": "react-scripts start",
+    "prebuild": "node scripts/copy-solver.js",
     "build": "CI=false react-scripts build",
     "test": "CI=false react-scripts test",
     "eject": "react-scripts eject"

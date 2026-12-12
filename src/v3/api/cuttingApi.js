@@ -52,14 +52,18 @@ export const cuttingApi = {
     batchPockets: (batchId) => api.get(`/v3/cutting/batches/${batchId}/pockets`),
     handPockets: (batchId) => api.post(`/v3/cutting/batches/${batchId}/pockets`),
     replacePocket: (batchId, data) => api.post(`/v3/cutting/batches/${batchId}/pockets/replace`, data),
-    // cut plan (rebuilt 8 Nov 2026): the planner's markers (size ratio; length worked out) and rolls, lay → batch; roll grouping
-    plan: (lineId) => api.get(`/v3/cutting/plans/${lineId}`),
-    savePlan: (lineId, data) => api.put(`/v3/cutting/plans/${lineId}`, data),   // { allowance_pct?, notes? }
-    addPlanLay: (lineId, data) => api.post(`/v3/cutting/plans/${lineId}/lays`, data),   // { ratios: [{ size_id, ratio }], rolls: [{ key, garment_colour_id, planned_plies? }], notes }
-    resetPlan: (lineId) => api.post(`/v3/cutting/plans/${lineId}/reset`),   // lays not yet batches removed, allowance back to the order's
-    updatePlanLay: (layId, data) => api.put(`/v3/cutting/plan-lays/${layId}`, data),
-    removePlanLay: (layId) => api.delete(`/v3/cutting/plan-lays/${layId}`),
-    batchFromLay: (layId, data) => api.post(`/v3/cutting/plan-lays/${layId}/batch`, data),   // { numbering_mode }
+    // the cutting planner's portal (11 Dec 2026, migration 118): versions per order line, band, suggest, send → approve
+    plannerPermissions: () => api.get('/v3/cutting/planner/permissions'),
+    plannerBoard: () => api.get('/v3/cutting/planner/board'),
+    plannerSettings: () => api.get('/v3/cutting/planner/settings'),
+    savePlannerSettings: (data) => api.put('/v3/cutting/planner/settings', data),   // { end_loss_cm, max_plies, min_plies, max_garments, max_marker_in }
+    plannerLine: (lineId) => api.get(`/v3/cutting/planner/lines/${lineId}`),
+    approvedLays: (lineId) => api.get(`/v3/cutting/planner/lines/${lineId}/approved-lays`),
+    newVersion: (lineId, data) => api.post(`/v3/cutting/planner/lines/${lineId}/versions`, data),   // { copy_from?, name? }
+    saveVersion: (id, data) => api.put(`/v3/cutting/planner/versions/${id}`, data),   // { name, under_pct, over_pct, colour_bands, notes, lays, base_updated_at }
+    suggestLays: (id, data) => api.post(`/v3/cutting/planner/versions/${id}/suggest`, data),
+    fitLays: (id, data) => api.post(`/v3/cutting/planner/versions/${id}/fit`, data),
+    versionAction: (id, action, data) => api.post(`/v3/cutting/planner/versions/${id}/${action}`, data || {}),   // submit / withdraw / discard / approve / return / acknowledge
     planSettings: () => api.get('/v3/cutting/plan-settings'),   // { rules: { width_tol_cm } } for Group rolls
     rollGroups: (orderId) => api.get(`/v3/cutting/roll-groups/${orderId}`),
     saveRollGroups: (orderId, rolls) => api.put(`/v3/cutting/roll-groups/${orderId}`, { rolls }),

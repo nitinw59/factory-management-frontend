@@ -10,6 +10,11 @@
 // the line grid and Materials show a summary first — one row per colour / per material kind — and the detail
 // (sizes / items) opens on tap; stage columns appear only once a batch reaches that stage.
 // 27 Oct 2026: the cut batches card is now Batches × stages (BatchStages.jsx) — like 2.0's production workflow.
+// 12 Dec 2026 (tracker review, owner: "build both phases"): a status band on top (ship date, dispatched, cut, furthest
+// stage, the one thing to do first); next steps grouped by who does them, the floor steps one row per stage, five rows
+// then "Show all"; late milestones only in Milestones; phase cards status + one line (7 columns); material issue one
+// row per batch; cut short red / over amber; plain chip words; PO items grouped by quality; hand-planned milestones
+// the ship date has overtaken flagged (re-plan on the Milestones tab). Batches × stages is not touched (owner, 11 Dec).
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import OrderTabs from '../orders/OrderTabs';
@@ -21,7 +26,7 @@ import { Section, TONE, Caret } from '../components/Section';
 import { fmtDate } from '../salesOrders/SalesOrderStatusBadge';
 import { READY_STATUS, daysText } from '../planning/readinessShared';
 import { useV3Access } from '../V3Access';
-import { PHASES, RagChip } from './trackerShared';
+import { PHASES, RagChip, RAG_LABEL } from './trackerShared';
 import BatchStages from './BatchStages';
 
 const lower = (s) => String(s || '').toLowerCase().replace(/_/g, ' ');
@@ -30,15 +35,172 @@ const MS_CLS = { DONE: 'text-emerald-700', DONE_LATE: 'text-amber-700', LATE: 't
 const TH = 'px-3 py-2 text-[11px] font-bold uppercase tracking-wider';
 const isPast = (d) => d && new Date(d) < new Date(new Date().toDateString());
 
-function StepLink({ s, compact }) {
+// A step as a link; a long item list shows two names + "+N more", every name in the tooltip.
+function StepLink({ s }) {
+    const items = s.items || [];
+    const detail = items.length > 3 ? `${items.slice(0, 2).join(', ')} +${items.length - 2} more` : s.detail;
     return (
-        <Link to={s.to} title={`${s.who}${s.detail ? ` — ${s.detail}` : ''}`}
-            className={`flex items-start gap-1 text-indigo-700 hover:text-indigo-900 font-semibold ${compact ? 'mt-1.5 text-[11px]' : 'text-sm'}`}>
-            <ArrowRight size={compact ? 12 : 14} className="shrink-0 mt-0.5" />
-            <span>{s.label}{!compact && s.detail ? <span className="font-normal text-slate-500"> · {s.detail}</span> : null}</span>
+        <Link to={s.to} title={`${s.who}${items.length ? `\n${items.join('\n')}` : s.detail ? ` — ${s.detail}` : ''}`}
+            className="flex items-start gap-1 text-indigo-700 hover:text-indigo-900 font-semibold text-sm">
+            <ArrowRight size={14} className="shrink-0 mt-0.5" />
+            <span>{s.label}{detail ? <span className="font-normal text-slate-500"> · {detail}</span> : null}</span>
         </Link>
     );
 }
+
+const PHASE_IX = Object.fromEntries(PHASES.map((p, i) => [p.key, i]));
+const STAGE_STEP = { CHECK: (st) => `${st} check`, LOAD: (st) => `Load onto a ${st} line` };
+const ROWS_SHOWN = 5;
+
+// The floor steps of one stage (checks or loads), one row: tap for the batches.
+function StageRow({ row }) {
+    const [open, setOpen] = useState(false);
+    return (
+        <div>
+            <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="inline-flex items-center gap-1 text-sm font-semibold text-indigo-700 hover:text-indigo-900">
+                <Caret open={open} />{row.label}<span className="font-normal text-slate-500">· {row.steps.length} batches</span>
+            </button>
+            {open && <div className="pl-5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs">{row.steps.map((s, i) => (
+                <Link key={i} to={s.to} title={s.detail || s.label} className="font-semibold text-indigo-700 hover:underline">{s.batch || s.label}</Link>
+            ))}</div>}
+        </div>
+    );
+}
+
+// Your next steps: grouped by who does them (in phase order), checks / loads one row per stage, five rows then the rest.
+// Late milestones are not steps here — they are in Milestones.
+function NextSteps({ steps }) {
+    const [all, setAll] = useState(false);
+    const list = steps.filter(s => s.code !== 'MILESTONE');
+    if (!list.length) return null;
+    const groups = new Map();
+    for (const s of [...list].sort((a, b) => PHASE_IX[a.phase] - PHASE_IX[b.phase])) {
+        if (!groups.has(s.who)) groups.set(s.who, { who: s.who, rows: [], byKey: new Map() });
+        const g = groups.get(s.who);
+        if (STAGE_STEP[s.code] && s.stage) {
+            const key = `${s.code}:${s.stage}`;
+            if (!g.byKey.has(key)) { const row = { key, label: STAGE_STEP[s.code](s.stage), steps: [] }; g.byKey.set(key, row); g.rows.push(row); }
+            g.byKey.get(key).steps.push(s);
+        } else g.rows.push({ key: `${s.code}:${g.rows.length}`, step: s });
+    }
+    const total = [...groups.values()].reduce((a, g) => a + g.rows.length, 0);
+    let left = all ? Infinity : ROWS_SHOWN;
+    return (
+        <Section tone="indigo" title="Your next steps" subtitle="grouped by who does them" right={`${list.length} step${list.length === 1 ? '' : 's'}`} className="mb-4">
+            <div className="px-4 py-2.5 space-y-2.5">
+                {[...groups.values()].map(g => {
+                    if (left <= 0) return null;
+                    const rows = g.rows.slice(0, left); left -= rows.length;
+                    return (
+                        <div key={g.who}>
+                            <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{g.who}</p>
+                            <div className="flex flex-col gap-1 mt-0.5">{rows.map(r => (r.step ? <StepLink key={r.key} s={r.step} /> : r.steps.length === 1 ? <StepLink key={r.key} s={r.steps[0]} /> : <StageRow key={r.key} row={r} />))}</div>
+                        </div>
+                    );
+                })}
+                {total > ROWS_SHOWN && <button type="button" onClick={() => setAll(!all)} className="text-xs font-bold text-indigo-700 hover:underline">{all ? 'Show fewer' : `Show the other ${total - ROWS_SHOWN}`}</button>}
+            </div>
+        </Section>
+    );
+}
+
+// Furthest route stage any garment has cleared (all lines), and the stage after it.
+function furthest(lines) {
+    const names = []; const done = new Map();
+    for (const l of lines) for (const st of l.route) {
+        const name = st.name === 'Cutting' ? 'Numbering' : st.name;
+        if (!names.includes(name)) names.push(name);
+        done.set(name, (done.get(name) || 0) + (l.total.stages[st.stage_type_id]?.done || 0));
+    }
+    let i = -1;
+    names.forEach((nm, j) => { if (done.get(nm) > 0) i = j; });
+    return i < 0 ? null : { name: names[i], done: done.get(names[i]), next: names[i + 1] || null, nextDone: names[i + 1] ? done.get(names[i + 1]) : 0 };
+}
+
+// The band on top: where the order stands in one row, and the one thing to do first.
+function StatusBand({ d, can }) {
+    const fully = d.ordered > 0 && d.dispatched >= d.ordered;
+    const late = d.status === 'APPROVED' && d.days_to_ship != null && d.days_to_ship < 0 && !fully;
+    const f = furthest(d.lines);
+    const steps = d.next_steps.filter(s => s.code !== 'MILESTONE');
+    const first = PHASES.map(p => (d.phases[p.key].rag !== 'GREEN' ? steps.find(s => s.phase === p.key) : null)).find(Boolean) || steps[0] || null;
+    const Fact = ({ label, cls = 'text-slate-800', children }) => (
+        <div><p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{label}</p><p className={`text-sm font-bold tabular-nums whitespace-nowrap ${cls}`}>{children}</p></div>
+    );
+    const gap = d.cut - d.ordered;
+    return (
+        <div className={`bg-white border rounded-xl px-4 py-3 mb-4 shadow-sm ${late ? 'border-rose-300' : 'border-slate-200'}`}>
+            <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
+                <div><RagChip rag={d.rag}>{RAG_LABEL[d.rag]}</RagChip>{d.status !== 'APPROVED' && <span className="ml-2 text-xs font-bold text-slate-500">{lower(d.status)}</span>}</div>
+                <Fact label="Ship" cls={late ? 'text-rose-700' : 'text-slate-800'}>{fmtDate(d.ship_date)}{d.days_to_ship != null ? ` · ${daysText(d.days_to_ship)}` : ''}</Fact>
+                <Fact label="Dispatched" cls={fully ? 'text-emerald-700' : late ? 'text-rose-700' : 'text-slate-800'}>{fmtQty(d.dispatched)} of {fmtQty(d.ordered)}</Fact>
+                <Fact label="Cut" cls={!d.cut ? 'text-slate-400' : gap === 0 ? 'text-emerald-700' : gap < 0 ? 'text-rose-700' : 'text-amber-700'}>
+                    {fmtQty(d.cut)} of {fmtQty(d.ordered)}{d.cut > 0 && gap !== 0 ? <span className="ml-1 text-xs">({gap < 0 ? '−' : '+'}{fmtQty(Math.abs(gap))})</span> : null}
+                </Fact>
+                <Fact label="Furthest stage">{f ? <>{f.name} {fmtQty(f.done)}{f.next ? <span className="font-semibold text-slate-500"> · {f.next} {fmtQty(f.nextDone)}</span> : null}</> : <span className="text-slate-400">not started</span>}</Fact>
+                <div className="ml-auto max-w-md">
+                    {late && can('production.closeOrders') ? (
+                        <><p className="text-[10px] font-black uppercase tracking-widest text-rose-600">Do this first</p>
+                            <Link to={`/v3/orders/${d.order_id}/close`} className="flex items-start gap-1 text-sm font-bold text-rose-700 hover:text-rose-900"><ArrowRight size={14} className="shrink-0 mt-0.5" />
+                                {d.dispatched ? `${fmtQty(d.ordered - d.dispatched)} not dispatched` : 'Nothing dispatched'} and the ship date has passed — dispatch, or ship & close</Link></>
+                    ) : first ? (
+                        <><p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Do this first</p><StepLink s={first} /></>
+                    ) : null}
+                </div>
+            </div>
+            <p className="mt-2 pt-2 border-t border-slate-100 text-xs text-slate-500 flex flex-wrap gap-x-3">
+                <span>{d.styles} · ordered {fmtDate(d.order_date)}</span>
+                <span className="ml-auto space-x-3">{can('sales.orders') && <Link to={`/v3/sales-orders/${d.order_id}`} className="text-indigo-700 underline">Sales order</Link>}{can('planning.requirements') && <Link to={`/v3/planning/orders/${d.order_id}`} className="text-indigo-700 underline">Order BOM</Link>}{can('production.insightsCost') && <Link to={`/v3/insights/cost/${d.order_id}`} className="text-indigo-700 underline">Material cost</Link>}</span>
+            </p>
+        </div>
+    );
+}
+
+// Material issue: one row per batch (slips not tied to a batch: "order level"), tap for its slips.
+function IssueSummary({ issues, L }) {
+    const [open, setOpen] = useState(null);
+    const byKey = new Map();
+    for (const s of issues) { const k = s.batch_code || ''; if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(s); }
+    const groups = [...byKey.entries()].sort(([a], [b]) => (a === '') - (b === '') || a.localeCompare(b, undefined, { numeric: true }));
+    const lines = (list) => list.reduce((a, s) => a + (Number(s.lines) || 0), 0);
+    const span = (list) => { const ds = list.map(s => s.issue_date).filter(Boolean).sort(); return !ds.length ? '—' : ds[0] === ds[ds.length - 1] ? fmtDate(ds[0]) : `${fmtDate(ds[0])} – ${fmtDate(ds[ds.length - 1])}`; };
+    return (
+        <table className="w-full text-sm">
+            <thead className={`${TONE.sky.head} text-left`}><tr><th className={TH}>Batch</th><th className={`${TH} text-right`}>Slips</th><th className={`${TH} text-right`}>Lines</th><th className={`${TH} text-right`}>Dates</th></tr></thead>
+            <tbody>{groups.map(([k, list]) => {
+                const isOpen = open === k;
+                return [
+                    <tr key={k || '-'} className={`border-t border-slate-100 cursor-pointer hover:bg-slate-50 ${isOpen ? 'bg-slate-50' : ''}`} onClick={() => setOpen(isOpen ? null : k)}>
+                        <td className="px-3 py-1.5 font-semibold"><button type="button" className="inline-flex items-center gap-1" aria-expanded={isOpen}><Caret open={isOpen} />{k ? `Batch ${k}` : 'Order level'}</button></td>
+                        <td className="px-3 py-1.5 text-right tabular-nums">{list.length}</td>
+                        <td className="px-3 py-1.5 text-right tabular-nums">{lines(list)}</td>
+                        <td className="px-3 py-1.5 text-right text-xs whitespace-nowrap">{span(list)}</td>
+                    </tr>,
+                    ...(isOpen ? list.map(s => (
+                        <tr key={s.id} className="bg-slate-50 text-xs border-t border-slate-100/70">
+                            <td className="pl-8 pr-3 py-1"><L to={s.is_trim ? `/v3/trim-orders/slips/${s.id}` : `/v3/material-issue/issues/${s.id}`} k={s.is_trim ? 'store.trimKits' : 'issue.materialIssue'}>{s.issue_no}</L><span className="text-slate-500"> · to {s.stage || '—'}</span></td>
+                            <td className="px-3 py-1" /><td className="px-3 py-1 text-right tabular-nums">{s.lines}</td><td className="px-3 py-1 text-right">{fmtDate(s.issue_date)}</td>
+                        </tr>
+                    )) : []),
+                ];
+            })}</tbody>
+            <tfoot className={`${TONE.sky.foot} border-t-2 font-bold text-xs`}><tr>
+                <td className="px-3 py-2">Total · {groups.filter(([k]) => k).length} batch{groups.filter(([k]) => k).length === 1 ? '' : 'es'}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{issues.length}</td><td className="px-3 py-2 text-right tabular-nums">{lines(issues)}</td><td className="px-3 py-2 text-right whitespace-nowrap">{span(issues)}</td>
+            </tr></tfoot>
+        </table>
+    );
+}
+
+// PO items: the codes under their quality — "MKM · BRB: 810, 819, 822".
+const itemsText = (p) => {
+    if (!p.item_list?.length) return p.items;
+    const g = new Map();
+    for (const it of p.item_list) { if (!it.q && !it.c) continue; const q = it.q || '—'; if (!g.has(q)) g.set(q, []); if (it.c) g.get(q).push(String(it.c)); }
+    return [...g.entries()].map(([q, cs]) => (cs.length ? `${q}: ${cs.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).join(', ')}` : q)).join(' · ');
+};
+// A milestone planned by hand whose date no longer matches what the ship date gives (and not done yet).
+const replan = (m) => m.planned_overridden && m.derived_planned && m.planned !== m.derived_planned && !['DONE', 'DONE_LATE', 'NA'].includes(m.status);
 
 const ZERO = { done: 0, rework: 0, rejected: 0 };
 const StageCell = ({ c, of }) => (
@@ -93,7 +255,9 @@ function LineGrid({ line }) {
         );
     }
 
-    const cutCls = (cut, ordered) => (cut >= ordered && ordered ? 'text-emerald-700 font-bold' : '');
+    // Cut against ordered (12 Dec 2026): as ordered green, short red, over amber — with the difference.
+    const cutCls = (cut, ordered) => (!cut || !ordered ? '' : cut === ordered ? 'text-emerald-700 font-bold' : cut < ordered ? 'text-rose-700 font-bold' : 'text-amber-700 font-bold');
+    const diff = (cut, ordered) => (cut && ordered && cut !== ordered ? <span className="block text-[10px] font-semibold leading-none">{cut < ordered ? '−' : '+'}{fmtQty(Math.abs(cut - ordered))}</span> : null);
     return (
         <div className="overflow-x-auto">
             <table className="w-full text-sm min-w-[560px]">
@@ -108,14 +272,14 @@ function LineGrid({ line }) {
                             <tr key={cid} className={`border-t border-slate-100 cursor-pointer hover:bg-slate-50 ${isOpen ? 'bg-slate-50' : ''}`} onClick={() => setOpen(isOpen ? null : cid)}>
                                 <td className="px-3 py-1.5 font-semibold whitespace-nowrap"><button type="button" className="inline-flex items-center gap-1" aria-expanded={isOpen} aria-label={`${isOpen ? 'Hide' : 'Show'} ${c} sizes`}><Caret open={isOpen} />{c}</button><span className="ml-1.5 text-[11px] font-normal text-slate-400">{rows.length} sizes</span></td>
                                 <td className="px-2 py-1.5 text-right tabular-nums">{fmtQty(t.ordered)}</td>
-                                <td className={`px-2 py-1.5 text-right tabular-nums ${cutCls(t.cut, t.ordered)}`}>{t.cut ? fmtQty(t.cut) : ''}</td>
+                                <td className={`px-2 py-1.5 text-right tabular-nums ${cutCls(t.cut, t.ordered)}`}>{t.cut ? fmtQty(t.cut) : ''}{diff(t.cut, t.ordered)}</td>
                                 {stages.map(s => <StageCell key={s.stage_type_id} c={t.stages[s.stage_type_id]} of={t.ordered} />)}
                             </tr>,
                             ...(isOpen ? rows.map(r => (
                                 <tr key={`${cid}-${r.size_id}`} className="bg-slate-50 text-xs">
                                     <td className="pl-8 pr-3 py-1 text-slate-600 font-semibold">Size {r.size}</td>
                                     <td className="px-2 py-1 text-right tabular-nums">{fmtQty(r.ordered)}</td>
-                                    <td className={`px-2 py-1 text-right tabular-nums ${cutCls(r.cut, r.ordered)}`}>{r.cut ? fmtQty(r.cut) : ''}</td>
+                                    <td className={`px-2 py-1 text-right tabular-nums ${cutCls(r.cut, r.ordered)}`}>{r.cut ? fmtQty(r.cut) : ''}{diff(r.cut, r.ordered)}</td>
                                     {stages.map(s => <StageCell key={s.stage_type_id} c={r.stages[s.stage_type_id] || ZERO} of={r.ordered} />)}
                                 </tr>
                             )) : []),
@@ -125,7 +289,7 @@ function LineGrid({ line }) {
                 <tfoot className={`${t0.foot} border-t-2 font-bold`}><tr>
                     <td className="px-3 py-2">Total</td>
                     <td className="px-2 py-2 text-right tabular-nums">{fmtQty(line.total.ordered)}</td>
-                    <td className={`px-2 py-2 text-right tabular-nums ${cutCls(line.total.cut, line.total.ordered)}`}>{fmtQty(line.total.cut)}</td>
+                    <td className={`px-2 py-2 text-right tabular-nums ${cutCls(line.total.cut, line.total.ordered)}`}>{fmtQty(line.total.cut)}{diff(line.total.cut, line.total.ordered)}</td>
                     {stages.map(s => <StageCell key={s.stage_type_id} c={line.total.stages[s.stage_type_id] || ZERO} of={line.total.ordered} />)}
                 </tr></tfoot>
             </table>
@@ -137,7 +301,8 @@ function LineGrid({ line }) {
 // Materials not ready: one row per kind (fabric / trims) — items short, part allocated, on order, to raise,
 // needed by — with a Total row; tap a kind for its items (to raise first).
 const KIND_LABEL = { FABRIC: 'Fabric', TRIM: 'Trims' };
-function MaterialsTable({ blockers, L }) {
+// doneKinds (12 Dec 2026): fabric once cutting is done — shown as "not needed", left out of the totals.
+function MaterialsTable({ blockers, L, doneKinds = [] }) {
     const [open, setOpen] = useState(null);
     const t0 = TONE.amber;
     const kinds = [...new Set(blockers.map(b => b.kind))];
@@ -148,7 +313,7 @@ function MaterialsTable({ blockers, L }) {
         raise: list.filter(b => b.to_raise > 0).length,
         dates: [...new Set(list.map(b => b.needed_by).filter(Boolean))].sort(),
     });
-    const all = stat(blockers);
+    const all = stat(blockers.filter(b => !doneKinds.includes(b.kind)));
     const needCell = (dates) => (!dates.length ? '—' : <span className={isPast(dates[0]) ? 'text-rose-700 font-semibold' : ''}>{fmtDate(dates[0])}{dates.length > 1 ? ` – ${fmtDate(dates[dates.length - 1])}` : ''}{isPast(dates[0]) ? ' · late' : ''}</span>);
     const num = (v, cls = '') => <td className={`px-3 py-1.5 text-right tabular-nums ${v ? cls : 'text-slate-300'}`}>{v || '—'}</td>;
     return (
@@ -163,8 +328,10 @@ function MaterialsTable({ blockers, L }) {
                         return [
                             <tr key={k} className={`border-t border-slate-100 cursor-pointer hover:bg-slate-50 ${isOpen ? 'bg-slate-50' : ''}`} onClick={() => setOpen(isOpen ? null : k)}>
                                 <td className="px-3 py-1.5 font-semibold"><button type="button" className="inline-flex items-center gap-1" aria-expanded={isOpen} aria-label={`${isOpen ? 'Hide' : 'Show'} ${KIND_LABEL[k] || lower(k)} items`}><Caret open={isOpen} />{KIND_LABEL[k] || lower(k)}</button></td>
-                                {num(s.items, 'font-bold')}{num(s.part)}{num(s.onOrder)}{num(s.raise, 'text-rose-700 font-bold')}
-                                <td className="px-3 py-1.5 text-right text-xs whitespace-nowrap">{needCell(s.dates)}</td>
+                                {doneKinds.includes(k)
+                                    ? <td colSpan={5} className="px-3 py-1.5 text-right text-xs text-slate-500">cutting done — not needed · {s.items} item{s.items === 1 ? '' : 's'} left unallocated</td>
+                                    : <>{num(s.items, 'font-bold')}{num(s.part)}{num(s.onOrder)}{num(s.raise, 'text-rose-700 font-bold')}
+                                        <td className="px-3 py-1.5 text-right text-xs whitespace-nowrap">{needCell(s.dates)}</td></>}
                             </tr>,
                             ...(isOpen ? [
                                 <tr key={`${k}-head`} className="bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-500">
@@ -209,45 +376,39 @@ export default function OrderTrackPage() {
     return (
         <div>
             <OrderTabs orderId={id} active="overview" />
-            <div className="flex flex-wrap items-end gap-3 mb-4">
-                <div>
-                    <h1 className="text-2xl font-black text-slate-900 flex items-center gap-2">{d.order_no} <RagChip rag={d.rag}>{lower(d.rag)}</RagChip></h1>
-                    <p className="text-sm text-slate-500">{d.customer_name}{d.buyer_po_no ? ` · buyer PO ${d.buyer_po_no}` : ''} · {d.styles} · ordered {fmtDate(d.order_date)}</p>
-                </div>
-                <div className="ml-auto text-right">
-                    <p className={`text-sm font-bold ${d.days_to_ship != null && d.days_to_ship < 0 ? 'text-rose-700' : 'text-slate-800'}`}>Ship {fmtDate(d.ship_date)} · {daysText(d.days_to_ship)}</p>
-                    <p className="text-xs text-slate-500">{d.ordered} ordered · {d.cut} cut</p>
-                    <span className="text-xs space-x-2">{can('sales.orders') && <Link to={`/v3/sales-orders/${d.order_id}`} className="text-indigo-700 underline">Sales order</Link>}{can('planning.requirements') && <Link to={`/v3/planning/orders/${d.order_id}`} className="text-indigo-700 underline">Requirements</Link>}{can('production.insightsCost') && <Link to={`/v3/insights/cost/${d.order_id}`} className="text-indigo-700 underline">Material cost</Link>}</span>
-                </div>
-            </div>
-
-            {d.next_steps.length > 0 && (
-                <Section tone="indigo" title="Your next steps" right={`${d.next_steps.length}`} className="mb-4">
-                    <div className="px-4 py-2 flex flex-col gap-1">{d.next_steps.map((s, j) => <StepLink key={j} s={s} />)}</div>
-                </Section>
-            )}
-            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2 mb-6">
-                {PHASES.map((p, i) => (
-                    <div key={p.key} className="bg-white border border-slate-200 rounded-xl p-3">
-                        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">{i + 1}. {p.label}</p>
-                        <RagChip rag={d.phases[p.key].rag}>{p.key === 'materials' && d.materials ? READY_STATUS[d.materials.status]?.label || d.materials.status : lower(d.phases[p.key].rag === 'GREY' ? 'not started' : d.phases[p.key].rag)}</RagChip>
-                        <p className="text-xs text-slate-600 mt-1">{d.phases[p.key].text}</p>
-                        {d.next_steps.filter(s => s.phase === p.key).map((s, j) => <StepLink key={j} s={s} compact />)}
-                    </div>
-                ))}
+            <StatusBand d={d} can={can} />
+            <NextSteps steps={d.next_steps} />
+            <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-2 mb-6">
+                {PHASES.map((p, i) => {
+                    const ph = d.phases[p.key];
+                    const n = d.next_steps.filter(s => s.phase === p.key && s.code !== 'MILESTONE').length;
+                    const chip = p.key === 'materials' && ph.reconcile ? 'Reconcile' : p.key === 'materials' && d.materials ? READY_STATUS[d.materials.status]?.label || RAG_LABEL[ph.rag] : RAG_LABEL[ph.rag];
+                    return (
+                        <div key={p.key} className="bg-white border border-slate-200 rounded-xl p-3">
+                            <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">{i + 1}. {p.label}</p>
+                            <RagChip rag={ph.rag}>{chip}</RagChip>
+                            <p className="text-xs text-slate-600 mt-1 line-clamp-2" title={ph.text}>{ph.text}</p>
+                            {n > 0 && <p className="text-[11px] font-semibold text-indigo-700 mt-1">{n} step{n === 1 ? '' : 's'} for you</p>}
+                        </div>
+                    );
+                })}
             </div>
 
             {d.lines.map(l => (
                 <Section key={l.line_id} tone="emerald" title={`Line ${l.line_no} · ${l.style_code} — ${l.style_name}`}
                     subtitle={l.total.cut || l.total.stages && Object.keys(l.total.stages).length ? 'tap a colour for its sizes' : null}
-                    right={<span>ship {fmtDate(l.ship_date)} · BOM v{l.bom_version}{l.bom_outdated ? <span className="text-amber-700"> (v{l.current_bom_version} approved)</span> : ''}</span>}>
+                    right={<span>ship {fmtDate(l.ship_date)} · BOM v{l.bom_version}{!l.bom_outdated ? '' : l.total.cut > 0
+                        ? <span className="text-slate-500"> · kept by cutting (v{l.current_bom_version} approved)</span>
+                        : <span className="text-amber-700"> (v{l.current_bom_version} approved — not moved yet)</span>}</span>}>
                     <LineGrid line={l} />
-                    <p className="px-3 py-1.5 text-[11px] text-slate-500 border-t border-slate-100">Garments cleared at each stage (piece stages: all its parts cleared there). ↻ in rework, ✗ rejected. Green = the ordered quantity reached.</p>
+                    <p className="px-3 py-1.5 text-[11px] text-slate-500 border-t border-slate-100">Garments cleared at each stage (piece stages: all its parts cleared there). ↻ in rework, ✗ rejected. Cut: green = as ordered, red = short, amber = over. Stages: green = the ordered quantity reached.</p>
                 </Section>
             ))}
 
-            <Section tone="amber" title="Materials" right={d.materials ? `${d.materials.items_allocated}/${d.materials.items_total} allocated${d.materials.needed_by ? ` · needed by ${fmtDate(d.materials.needed_by)}` : ''}` : ''}>
-                {!d.materials || !d.materials.blockers.length ? <p className="px-4 py-3 text-sm text-slate-500">{d.materials ? 'All materials allocated or issued.' : 'No requirements.'}</p> : <MaterialsTable blockers={d.materials.blockers} L={L} />}
+            {/* In production (12 Dec 2026): what is still short is to reconcile with what was used, not to buy blindly. */}
+            <Section tone="amber" title={d.production_started && d.materials?.blockers.length ? 'Materials — reconcile' : 'Materials'} right={d.materials ? `${d.materials.items_allocated}/${d.materials.items_total} allocated${d.materials.needed_by && !d.production_started ? ` · needed by ${fmtDate(d.materials.needed_by)}` : ''}` : ''}>
+                {!d.materials || !d.materials.blockers.length ? <p className="px-4 py-3 text-sm text-slate-500">{d.materials ? 'All materials allocated or issued.' : 'No requirements.'}</p> : <MaterialsTable blockers={d.materials.blockers} L={L} doneKinds={d.cutting_done ? ['FABRIC'] : []} />}
+                {d.production_started && d.materials?.blockers.length > 0 && <p className="px-3 py-1.5 text-xs text-slate-600 border-t border-slate-100">Production has started: check each item still short against what the floor actually used before raising or allocating more.</p>}
                 {d.materials?.override && <p className="px-3 py-1.5 text-xs text-amber-800 border-t border-slate-100">Cutting released by override: {d.materials.override.reason}</p>}
             </Section>
 
@@ -255,10 +416,10 @@ export default function OrderTrackPage() {
                 <Section tone="violet" title="Purchasing" right={`${d.purchase_orders.length} PO · ${d.grns.length} GRN`}>
                     {!d.purchase_orders.length ? <p className="px-4 py-3 text-sm text-slate-500">No purchase orders for this order (from stock).</p> : (
                         <table className="w-full text-sm">
-                            <thead className={`${TONE.violet.head} text-left`}><tr><th className={TH}>Purchase order · supplier</th><th className={`${TH} text-right`}>Status · due</th></tr></thead>
+                            <thead className={`${TONE.violet.head} text-left`}><tr><th className={TH}>Purchase order · supplier</th><th className={`${TH} text-right`}>Status</th></tr></thead>
                             <tbody>{d.purchase_orders.map(p => (
                                 <tr key={p.id} className="border-t border-slate-100">
-                                    <td className="px-3 py-1.5"><L to={`/v3/purchasing/orders/${p.id}`} k="purchasing.orders">{p.po_no}</L><span className="block text-[11px] text-slate-500">{p.supplier} · {p.items}</span></td>
+                                    <td className="px-3 py-1.5"><L to={`/v3/purchasing/orders/${p.id}`} k="purchasing.orders">{p.po_no}</L><span className="block text-[11px] text-slate-500" title={p.items}>{p.supplier} · {itemsText(p)}</span></td>
                                     <td className="px-3 py-1.5 text-xs text-right whitespace-nowrap">{lower(p.status)}{p.delivery_date ? <span className={`block ${isPast(p.delivery_date) && !/received|closed/i.test(p.status) ? 'text-rose-700 font-semibold' : 'text-slate-500'}`}>due {fmtDate(p.delivery_date)}</span> : null}</td>
                                 </tr>
                             ))}</tbody>
@@ -268,12 +429,18 @@ export default function OrderTrackPage() {
                     {d.grns.length > 0 && <p className="px-3 py-1.5 text-xs border-t border-slate-100">GRNs: {d.grns.map((g, i) => <span key={g.id}>{i ? ', ' : ''}<L to={`/v3/purchasing/grns/${g.id}`} k="purchasing.grns">{g.grn_no}</L> ({lower(g.status)}, {fmtDate(g.received_date)})</span>)}</p>}
                 </Section>
                 <Section tone="slate" title="Milestones" right={(() => { const late = d.milestones.filter(m => m.status === 'LATE').length; return late ? <span className="text-rose-700">{late} late</span> : null; })()}>
+                    {d.milestones.some(replan) && (
+                        <p className="px-3 py-1.5 text-xs text-amber-800 bg-amber-50 border-b border-amber-200">
+                            {d.milestones.filter(replan).length} milestone{d.milestones.filter(replan).length === 1 ? ' was' : 's were'} planned by hand and no longer match{d.milestones.filter(replan).length === 1 ? 'es' : ''} the ship date ({fmtDate(d.ship_date)}).{' '}
+                            <L to={`/v3/planning/orders/${d.order_id}?tab=MILESTONES`} k="planning.milestones">Re-plan on the Milestones tab →</L>
+                        </p>
+                    )}
                     <table className="w-full text-sm">
                         <thead className={`${TONE.slate.head} text-left`}><tr><th className={TH}>Milestone</th><th className={`${TH} text-right`}>Plan · done</th><th className={`${TH} text-right`}>Status</th></tr></thead>
                         <tbody>{d.milestones.map(m => (
                             <tr key={m.code} className="border-t border-slate-100">
                                 <td className="px-3 py-1.5">{m.name}</td>
-                                <td className="px-3 py-1.5 text-xs text-right whitespace-nowrap">plan {fmtDate(m.planned)}{m.actual ? ` · done ${fmtDate(m.actual)}` : ''}</td>
+                                <td className="px-3 py-1.5 text-xs text-right whitespace-nowrap">plan {fmtDate(m.planned)}{m.actual ? ` · done ${fmtDate(m.actual)}` : ''}{replan(m) && <span className="block text-[11px] text-amber-700">set by hand · ship date gives {fmtDate(m.derived_planned)}</span>}</td>
                                 <td className={`px-3 py-1.5 text-xs text-right ${MS_CLS[m.status] || ''}`}>{lower(m.status)}{m.days_late ? ` (${m.days_late}d)` : ''}</td>
                             </tr>
                         ))}</tbody>
@@ -285,19 +452,8 @@ export default function OrderTrackPage() {
                 </Section>
                 {/* hidden while material issue is switched off (16 Oct 2026) */}
                 {!(me.hidden || []).includes('issue.materialIssue') && (
-                <Section tone="sky" title="Material issue" right={`${d.issues.length} slip(s)`}>
-                    {!d.issues.length ? <p className="px-4 py-3 text-sm text-slate-500">Nothing issued yet.</p> : (
-                        <table className="w-full text-sm">
-                            <thead className={`${TONE.sky.head} text-left`}><tr><th className={TH}>Issue slip · to</th><th className={`${TH} text-right`}>Date</th></tr></thead>
-                            <tbody>{d.issues.map(s => (
-                                <tr key={s.id} className="border-t border-slate-100">
-                                    <td className="px-3 py-1.5"><L to={s.is_trim ? `/v3/trim-orders/slips/${s.id}` : `/v3/material-issue/issues/${s.id}`} k={s.is_trim ? 'store.trimKits' : 'issue.materialIssue'}>{s.issue_no}</L><span className="block text-[11px] text-slate-500">to {s.stage || '—'}{s.batch_code ? ` · batch ${s.batch_code}` : ''} · {s.lines} line(s)</span></td>
-                                    <td className="px-3 py-1.5 text-xs text-right">{fmtDate(s.issue_date)}</td>
-                                </tr>
-                            ))}</tbody>
-                            <tfoot className={`${TONE.sky.foot} border-t-2 font-bold text-xs`}><tr><td className="px-3 py-2">Total · {d.issues.length} slip{d.issues.length === 1 ? '' : 's'}</td><td className="px-3 py-2 text-right">{d.issues.reduce((a, s) => a + (Number(s.lines) || 0), 0)} line(s)</td></tr></tfoot>
-                        </table>
-                    )}
+                <Section tone="sky" title="Material issue" right={`${d.issues.length} slip${d.issues.length === 1 ? '' : 's'}`} subtitle={d.issues.length ? 'tap a batch for its slips' : null}>
+                    {!d.issues.length ? <p className="px-4 py-3 text-sm text-slate-500">Nothing issued yet.</p> : <IssueSummary issues={d.issues} L={L} />}
                 </Section>
                 )}
             </div>

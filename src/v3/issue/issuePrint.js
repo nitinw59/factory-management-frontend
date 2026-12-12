@@ -31,7 +31,7 @@ export const tookText = (from, to) => {
 
 // A slip's rolls: what is planned until cutting decides, then what it decided; older and trim slips from their lines.
 export const slipRows = (s) => {
-    if (s.planned?.length) return s.planned.map(p => ({ item_id: p.item_id, label: p.label, roll_no: p.roll_no, code: p.code, dye_lot: p.dye_lot, width: p.width, width_unit: p.width_unit, location: p.location, qty: p.qty, uom: p.uom, status: p.status, reason: p.reason }));
+    if (s.planned?.length) return s.planned.map(p => ({ item_id: p.item_id, label: p.label, roll_no: p.roll_no, code: p.code, dye_lot: p.dye_lot, width: p.width, width_unit: p.width_unit, location: p.location, qty: p.qty, uom: p.uom, status: p.status, reason: p.reason, shade_group: p.shade_group, shade_needed: p.shade_needed }));
     return (s.lines || []).flatMap(l => (l.rolls?.length
         ? l.rolls.map(r => ({ item_id: l.item_id, label: l.label, roll_no: r.roll_no, code: `R${r.roll_id}`, dye_lot: r.dye_lot, qty: r.qty, uom: l.uom, returned_qty: r.returned_qty, status: 'RECEIVED' }))
         : [{ item_id: l.item_id, label: l.label, type_name: l.type_name, line_no: l.line_no, qty: l.qty, uom: l.uom, returned_qty: l.returned_qty, status: 'RECEIVED' }]));

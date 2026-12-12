@@ -16,7 +16,9 @@ import { fmtDate, todayLocal } from '../salesOrders/SalesOrderStatusBadge';
 import { Dot } from '../tracker/trackerShared';
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const ALLOC_RAISE = new Set(['ALLOCATE', 'RAISE_PR']);
+// CHECK_TRIMS (12 Dec 2026): the tracker's "check trims" step on orders already in production — the same items the
+// Allocate / Requisition columns count, so it is not listed again under Other steps.
+const ALLOC_RAISE = new Set(['ALLOCATE', 'RAISE_PR', 'CHECK_TRIMS']);
 const unitsText = (byUom) => Object.entries(byUom || {}).filter(([, q]) => q > 0).map(([u, q]) => `${fmtQty(q)} ${u}`).join(' · ');
 
 function Chip({ to, onClick, count, title, hint, bad, changed }) {

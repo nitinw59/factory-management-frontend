@@ -8,6 +8,8 @@
 // "select all shown" box — picks survive filtering; a colour filter pre-chooses that colour on multi-colour rolls.
 // 28 Oct 2026: search boxes on the end bits (lay pieces) table — end bit / source batch, fabric, colour → parts, length;
 // ticks survive filtering; a Total row (shown and selected, per unit).
+// 11 Dec 2026 (cutting planner, migration 118): "From approved plan" — a lay of the line's approved cut plan fills the ratio
+// and the layer length (the marker) and the batch keeps the lay it came from; changing either by hand drops the link.
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { SampleGateBanner } from '../samples/samplePlanShared';
@@ -16,7 +18,7 @@ import { cuttingApi } from '../api/cuttingApi';
 import { apiError } from '../api/mastersApi';
 import { PageHeader, Field, inputCls, PrimaryButton, ErrorBox, Loading, SearchInput } from '../components/ui';
 import { fmtDate } from '../salesOrders/SalesOrderStatusBadge';
-import { OrderGrid, perLay, layerText, fmt } from './cutShared';
+import { OrderGrid, perLay, fmt, LengthField } from './cutShared';
 
 export default function NewCutBatchPage() {
     const { lineId } = useParams();
@@ -32,7 +34,16 @@ export default function NewCutBatchPage() {
     const [filter, setFilter] = useState({ q: '', fabric: '', colour: '', lot: '', width: '', show: '' });
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
+    const [plan, setPlan] = useState(null);       // the approved cut plan's lays (cutting planner)
+    const [layId, setLayId] = useState(null);     // the plan lay this batch is made from
     useEffect(() => { cuttingApi.orderLine(lineId).then(res => setD(res.data)).catch(err => setError(apiError(err, 'Failed to load the order line.'))); }, [lineId]);
+    useEffect(() => { cuttingApi.approvedLays(lineId).then(res => setPlan(res.data)).catch(() => setPlan(null)); }, [lineId]);
+    const fromLay = (l) => {
+        setLayId(l.id);
+        setRatio(Object.fromEntries(Object.entries(l.ratio).map(([k, v]) => [k, String(v)])));
+        setLength(l.marker_length_in ? String(l.marker_length_in) : '');   // blank until CAD's marker length is on the plan
+        setFilter(f => ({ ...f, colour: String(l.garment_colour_id) }));
+    };
 
     const ratioSum = Object.values(ratio).reduce((s, v) => s + (Number(v) || 0), 0);
     const hasLength = Number(length) > 0;
@@ -97,7 +108,7 @@ export default function NewCutBatchPage() {
     const save = async () => {
         setBusy(true); setError('');
         try {
-            const res = await cuttingApi.create({ order_line_id: lineId, numbering_mode: mode, layer_length_in: Number(length), notes,
+            const res = await cuttingApi.create({ order_line_id: lineId, numbering_mode: mode, layer_length_in: Number(length), notes, planner_lay_id: layId || undefined,
                 ratios: Object.entries(ratio).filter(([, v]) => Number(v) > 0).map(([size_id, v]) => ({ size_id, ratio: Number(v) })),
                 rolls: [...Object.entries(picks).map(([fabric_roll_id, p]) => ({ fabric_roll_id, garment_colour_id: p.colour || undefined })), ...ebPicks.map(end_bit_id => ({ end_bit_id }))] });   // whole rolls + lay pieces (19 Oct 2026)
             navigate(`/v3/cutting/batches/${res.data.id}`);
@@ -107,7 +118,7 @@ export default function NewCutBatchPage() {
         <div>
             <Link to="/v3/cutting" className="inline-flex items-center gap-1 text-sm font-semibold text-slate-500 hover:text-indigo-600 mb-3"><ArrowLeft size={15} /> Cutting</Link>
             <PageHeader title={`New cut batch — ${d.line.order_no} line ${d.line.line_no}`} subtitle={`${d.line.customer_name} · ${d.line.style_code} ${d.line.style_name} · ships ${fmtDate(d.line.ship_date)}`} />
-            <p className="mb-3 text-sm rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-900 px-3 py-2">A batch typed here skips the cut plan. <Link to={`/v3/cutting/lines/${lineId}/plan`} className="font-semibold underline">Open the cut plan</Link> to have the ratio, marker and rolls suggested.</p>
+            <FromPlan plan={plan} lineId={lineId} layId={layId} sizes={d.grid.sizes} onPick={fromLay} onClear={() => setLayId(null)} />
             <div className={`mb-3 text-sm rounded-lg px-3 py-2 border ${d.cutting_gate.allowed ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900'}`}><b>Cutting gate:</b> {d.cutting_gate.allowed ? (d.cutting_gate.ready ? 'open — all materials covered.' : `open by override — ${d.cutting_gate.reason}`) : `closed — ${d.cutting_gate.reason}`}</div>
             <SampleGateBanner gate={d.sample_gate} orderId={d.line.order_id} />
             <div className="mb-4"><OrderGrid grid={d.grid} extra={preview} /></div>
@@ -116,14 +127,14 @@ export default function NewCutBatchPage() {
                     <Field label="Piece numbering">
                         <select className={inputCls} value={mode} onChange={e => setMode(e.target.value)}><option value="MODE_1">Mode 1 — per roll, running on through the sizes</option><option value="MODE_2">Mode 2 — per size, continuous across rolls</option></select>
                     </Field>
-                    <Field label="Layer length (inches) *" hint={hasLength ? `= ${layerText(Number(length))} per lay` : ' '}><input className={inputCls} type="number" min="1" step="0.01" value={length} onChange={e => setLength(e.target.value)} /></Field>
+                    <LengthField required value={length} onChange={(v) => { setLength(v); setLayId(null); }} />
                     <Field label="Notes"><input className={inputCls} value={notes} onChange={e => setNotes(e.target.value)} /></Field>
                 </div>
                 <div>
                     <p className="text-xs font-bold text-slate-600 mb-1">Size ratio * <span className="font-normal text-slate-500">({ratioSum} garments per lay)</span></p>
                     <div className="flex flex-wrap gap-2">{d.grid.sizes.map(s => (
                         <label key={s.id} className="text-sm text-center"><span className="block text-xs font-bold text-slate-600">{s.name}</span>
-                            <input className={`${inputCls} !w-16 text-center`} type="number" min="0" step="1" value={ratio[s.id] || ''} onChange={e => setRatio({ ...ratio, [s.id]: e.target.value })} aria-label={`Ratio ${s.name}`} /></label>
+                            <input className={`${inputCls} !w-16 text-center`} type="number" min="0" step="1" value={ratio[s.id] || ''} onChange={e => { setRatio({ ...ratio, [s.id]: e.target.value }); setLayId(null); }} aria-label={`Ratio ${s.name}`} /></label>
                     ))}</div>
                 </div>
             </div>
@@ -216,6 +227,32 @@ export default function NewCutBatchPage() {
             {over.length > 0 && <p className="mb-3 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 flex items-start gap-1.5"><AlertTriangle size={15} className="mt-0.5" />At full lays these rolls would cut more than planned for {over.length} colour × size cell(s). That's allowed — the cutter enters the lays actually made.</p>}
             <ErrorBox text={error} />
             <PrimaryButton onClick={save} busy={busy} disabled={busy || !d.cutting_gate.allowed || d.sample_gate?.allowed === false || !ratioSum || !(Number(length) > 0) || !(Object.keys(picks).length || ebPicks.length) || Object.entries(picks).some(([rid, p]) => !p.colour && d.rolls.find(r => r.id === rid).colours.length > 1)}><Scissors size={15} /> Create batch</PrimaryButton>
+        </div>
+    );
+}
+
+// The line's approved cut plan: pick a lay to fill the ratio and layer length (11 Dec 2026).
+function FromPlan({ plan, lineId, layId, sizes, onPick, onClear }) {
+    if (!plan || plan.ready === false) return null;
+    const sizeName = Object.fromEntries(sizes.map(s => [String(s.id), s.name]));
+    if (!plan.version) {
+        return <p className="mb-3 text-sm rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-900 px-3 py-2">No approved cut plan for this line — this batch is typed by hand. <Link to={`/v3/cutting/planner/lines/${lineId}`} className="font-semibold underline">Open the cut planner</Link>.</p>;
+    }
+    const open = plan.lays.filter(l => !l.batch);
+    return (
+        <div className="mb-3 rounded-lg bg-indigo-50 border border-indigo-200 px-3 py-2">
+            <div className="text-sm text-indigo-900 mb-1.5"><b>From approved plan</b> v{plan.version.version_no} · {plan.version.name} — pick a lay to fill the ratio (and the layer length once CAD has given it). <Link to={`/v3/cutting/planner/lines/${lineId}`} className="underline">See the plan</Link>
+                {layId && <button type="button" onClick={onClear} className="ml-3 text-xs text-indigo-700 underline">not from the plan</button>}</div>
+            <div className="flex flex-wrap gap-2">
+                {plan.lays.map(l => (
+                    <button key={l.id} type="button" disabled={Boolean(l.batch)} onClick={() => onPick(l)}
+                        className={`text-xs px-2 py-1 rounded border text-left ${layId === l.id ? 'bg-indigo-600 text-white border-indigo-600' : l.batch ? 'bg-slate-50 text-slate-400 border-slate-200' : 'bg-white text-slate-700 border-indigo-200 hover:border-indigo-500'}`}>
+                        <b>{l.colour}</b> lay {l.seq}{l.marker_code ? ` (${l.marker_code})` : ''}: {Object.entries(l.ratio).map(([sid, n]) => `${sizeName[sid] || sid}×${n}`).join(' ')} × {l.plies} · {l.marker_length_in ? `${l.marker_length_in} in` : 'length from CAD'}
+                        {l.batch && <span> · batch #{l.batch.floor_no}</span>}
+                    </button>
+                ))}
+            </div>
+            {!open.length && <div className="text-xs text-indigo-800 mt-1">Every lay of the plan is a batch already.</div>}
         </div>
     );
 }

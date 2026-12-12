@@ -50,7 +50,8 @@ const ProtectedRoute = () => {
                 'floor_incharge',   // 3.0-only role (18 Oct 2026); its portal came with phase 4 (19 Oct 2026)
                 'industrial_engineer',   // 3.0-only role (28 Nov 2026): Operation Bulletins
                 'section_tablet',   // 3.0-only floor role (28 Nov 2026): the scan station
-                'maintenance_store_keeper'   // 3.0-only role (6 Dec 2026): maintenance desk and needle policy
+                'maintenance_store_keeper',   // 3.0-only role (6 Dec 2026): maintenance desk and needle policy
+                'cutting_planner'   // 3.0-only role (11 Dec 2026): the cutting planner's portal
   ];
 
   if (!user.role || !allowedRoles.includes(user.role)) {

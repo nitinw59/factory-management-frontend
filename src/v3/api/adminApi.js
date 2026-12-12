@@ -53,5 +53,6 @@ export const ROLE_LABELS = {
     fabric_store_manager: 'Fabric Store Manager', merchandiser: 'Merchandiser', sales_manager: 'Sales Manager', mechanic: 'Mechanic', maintenance_store_keeper: 'Maintenance Store Keeper',
     floor_incharge: 'Floor In-charge',
     industrial_engineer: 'Industrial Engineer',
+    cutting_planner: 'Cutting Planner',   // 3.0 role (11 Dec 2026): lay plans and markers; the cutting manager approves
     section_tablet: 'Section Tablet',   // 3.0 floor login (28 Nov 2026): the scan station of the line its workstation is on   // 3.0 role (28 Nov 2026): Operation Bulletins per style   // 3.0 role (18 Oct 2026): approves stage completion over rejected pieces
 };

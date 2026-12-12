@@ -34,6 +34,8 @@ export default function MaterialIssueSlipPage() {
     useEffect(() => { load(); if (!trimPath) materialIssueApi.permissions().then(res => setPerm(res.data)).catch(() => {}); }, [load, trimPath]);
     const pending = useMemo(() => (s?.planned || []).filter(p => p.status === 'PENDING'), [s]);
     const canReceive = Boolean(perm.receive) && s?.status === 'SUBMITTED';
+    // whole rolls need a shade band before the slip goes to cutting (11 Dec 2026, migration 122)
+    const noBand = (s?.planned || []).filter(p => p.status === 'PENDING' && p.shade_needed && !p.shade_group);
     useWedgeScanner((code) => {
         const c = String(code).trim().toLowerCase();
         const hits = pending.filter(p => p.code.toLowerCase() === c);
@@ -143,7 +145,7 @@ export default function MaterialIssueSlipPage() {
             {isTrim && <div className="mt-2"><ItemFilter q={fq} setQ={setFq} type={ftype} setType={setFtype} types={[...new Set(allRows.map(r => r.type_name).filter(Boolean))].sort((a, b) => a.localeCompare(b))} shown={rows.length} total={allRows.length} /></div>}
             <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto mb-3 mt-2">
                 <table className="w-full text-sm min-w-[720px]">
-                    <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider"><tr>{isTrim ? <><th className="px-3 py-2 w-10">#</th><th className="px-3 py-2">Trim type</th><th className="px-3 py-2">Item</th></> : <><th className="px-3 py-2">Roll</th><th className="px-3 py-2">Lot</th><th className="px-3 py-2">Location</th></>}<th className="px-3 py-2 text-right">Quantity</th>{showNote && <th className="px-3 py-2">{canReceive ? 'Decision' : 'Note'}</th>}</tr></thead>
+                    <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider"><tr>{isTrim ? <><th className="px-3 py-2 w-10">#</th><th className="px-3 py-2">Trim type</th><th className="px-3 py-2">Item</th></> : <><th className="px-3 py-2">Roll</th><th className="px-3 py-2">Lot · shade band</th><th className="px-3 py-2">Location</th></>}<th className="px-3 py-2 text-right">Quantity</th>{showNote && <th className="px-3 py-2">{canReceive ? 'Decision' : 'Note'}</th>}</tr></thead>
                     {(groups || [{ key: 'all', rows }]).map(g => <tbody key={g.key}>
                         {groups && g.firstOfType && (
                             <tr className="border-t-2 border-slate-300 bg-slate-200/70">
@@ -161,7 +163,7 @@ export default function MaterialIssueSlipPage() {
                             return (
                                 <tr key={r.code || i} className={`border-t border-slate-100 ${dd?.status === 'RECEIVED' ? 'bg-emerald-50/50' : dd?.status === 'REJECTED' ? 'bg-rose-50/50' : ''}`}>
                                     {isTrim ? <><td className="px-3 py-2 text-xs tabular-nums text-slate-500">{r.line_no}</td><td className="px-3 py-2 text-xs whitespace-nowrap">{r.type_name || '—'}</td><td className="px-3 py-2">{r.label}</td></>
-                                        : <><td className="px-3 py-2 font-semibold">{r.roll_no || '—'}</td><td className="px-3 py-2">{r.dye_lot || <span className="text-amber-700">not recorded</span>}</td><td className="px-3 py-2">{r.location || '—'}</td></>}
+                                        : <><td className="px-3 py-2 font-semibold">{r.roll_no || '—'}</td><td className="px-3 py-2">{r.dye_lot || <span className="text-amber-700">not recorded</span>}{r.shade_needed && <span className={`block text-xs ${r.shade_group ? 'text-slate-600' : 'font-semibold text-amber-700'}`}>{r.shade_group ? `band ${r.shade_group}` : 'no shade band'}</span>}</td><td className="px-3 py-2">{r.location || '—'}</td></>}
                                     <td className="px-3 py-2 text-right tabular-nums font-bold whitespace-nowrap">{fmtN(r.qty)} {r.uom}{r.returned_qty > 0 && <span className="block text-[11px] font-normal text-slate-500">{fmtN(r.returned_qty)} returned</span>}</td>
                                     {showNote && <td className="px-3 py-2">
                                         {canReceive && p ? (
@@ -198,7 +200,8 @@ export default function MaterialIssueSlipPage() {
             {mine && (s.status === 'DRAFT' || s.status === 'SUBMITTED') && (
                 <div className="bg-white border border-slate-200 rounded-xl p-4 mb-3">
                     <div className="flex flex-wrap gap-2">
-                        {s.status === 'DRAFT' && <PrimaryButton onClick={() => act(() => materialIssueApi.submit(id, {}))} busy={busy} disabled={busy}><Send size={15} /> Submit to cutting</PrimaryButton>}
+                        {s.status === 'DRAFT' && <PrimaryButton onClick={() => act(() => materialIssueApi.submit(id, {}))} busy={busy} disabled={busy || noBand.length > 0} title={noBand.length ? 'Enter the shade bands first' : ''}><Send size={15} /> Submit to cutting</PrimaryButton>}
+                        {s.status === 'DRAFT' && noBand.length > 0 && <span className="text-sm text-amber-800">{noBand.length} roll{noBand.length === 1 ? '' : 's'} without a shade band ({noBand.slice(0, 8).map(p => p.roll_no).join(', ')}{noBand.length > 8 ? ' …' : ''}) — <Link to={`/v3/material-issue/orders/${s.order_id}`} className="font-semibold underline">enter the bands</Link>; the slip goes to cutting once every roll has one.</span>}
                         {s.status === 'DRAFT' && <Link to={`/v3/material-issue/orders/${s.order_id}`} className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg"><Pencil size={14} /> Change rolls</Link>}
                         {s.status === 'SUBMITTED' && <SecondaryButton onClick={() => act(() => materialIssueApi.recall(id))} disabled={busy}><Undo2 size={14} /> Recall to draft</SecondaryButton>}
                         <SecondaryButton onClick={() => { setReason(''); setAsk('cancel'); }} disabled={busy}><Ban size={14} /> Cancel slip</SecondaryButton>

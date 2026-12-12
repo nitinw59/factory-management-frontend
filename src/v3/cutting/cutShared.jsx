@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { cuttingApi } from '../api/cuttingApi';
 import { TONE } from '../components/Section';
+import { Field, inputCls } from '../components/ui';
 
 export const CUT_STATUS = {
     DRAFT:     { label: 'Draft',     cls: 'bg-slate-50 text-slate-600 border-slate-300' },
@@ -16,6 +17,46 @@ export const IN_TO_M = LEN_PER_IN.m;
 export const perLay = (inches, uom) => (LEN_PER_IN[uom] && Number(inches) > 0 ? Number(inches) * LEN_PER_IN[uom] : null);
 export const layerText = (inches) => `${fmt(inches * LEN_PER_IN.m, 2)} m = ${fmt(inches * LEN_PER_IN.yd, 2)} yd`;
 export const fmt = (v, d = 3) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: d });
+
+// Layer length in the unit the floor works in (12 Dec 2026, owner: "layer length is fixed uom as inches"): typed in m, in
+// or yd, saved in inches as before (2 decimals — 4.61 m is 181.50 in and reads back 4.61 m). Metres by default; the
+// last unit chosen is remembered on this PC.
+export const LEN_UNITS = { m: { perIn: 0.0254, dp: 3 }, in: { perIn: 1, dp: 2 }, yd: { perIn: 1 / 36, dp: 3 } };
+const UNIT_KEY = 'v3.cutting.layerUnit';
+const savedUnit = () => { try { const u = localStorage.getItem(UNIT_KEY); return LEN_UNITS[u] ? u : 'm'; } catch { return 'm'; } };
+export const toInches = (v, unit) => Math.round((Number(v) / LEN_UNITS[unit].perIn) * 100) / 100;
+export const fromInches = (inches, unit) => { const f = 10 ** LEN_UNITS[unit].dp; return Math.round(Number(inches) * LEN_UNITS[unit].perIn * f) / f; };
+// "5.779 m (227.5 in = 6.319 yd)" — metres first, as the floor reads it.
+export const layerLabel = (inches) => `${fmt(fromInches(inches, 'm'))} m (${fmt(inches, 2)} in = ${fmt(fromInches(inches, 'yd'))} yd)`;
+
+// value / onChange: inches as a string ('' when empty), like the inputs it replaces.
+export function LengthField({ label = 'Layer length', required = false, value, onChange, autoFocus = false }) {
+    const [unit, setUnit] = useState(savedUnit);
+    const [text, setText] = useState(() => (value === '' || value == null ? '' : String(fromInches(value, unit))));
+    const asInches = (t, u) => (t === '' ? '' : String(toInches(t, u)));
+    // Filled from outside (a plan lay, the saved batch): show it in the chosen unit.
+    useEffect(() => {
+        if (asInches(text, unit) !== String(value ?? '')) setText(value === '' || value == null ? '' : String(fromInches(value, unit)));
+    }, [value]);   // eslint-disable-line react-hooks/exhaustive-deps
+    const pickUnit = (u) => {
+        try { localStorage.setItem(UNIT_KEY, u); } catch { /* private mode */ }
+        setUnit(u);
+        setText(value === '' || value == null ? '' : String(fromInches(value, u)));
+    };
+    const n = Number(value);
+    const others = Object.keys(LEN_UNITS).filter(u => u !== unit);
+    return (
+        <Field label={`${label}${required ? ' *' : ''}`} hint={value !== '' && n > 0 ? `= ${others.map(u => `${fmt(fromInches(n, u), LEN_UNITS[u].dp)} ${u}`).join(' = ')} per lay` : ' '}>
+            <div className="flex">
+                <input className={`${inputCls} rounded-r-none`} type="number" min="0" step="any" value={text} autoFocus={autoFocus} aria-label={`${label} in ${unit}`}
+                    onChange={e => { setText(e.target.value); onChange(asInches(e.target.value, unit)); }} />
+                <select className="px-2 text-sm font-bold border border-l-0 border-slate-300 rounded-r-lg bg-slate-50 text-slate-700" value={unit} onChange={e => pickUnit(e.target.value)} aria-label="Unit">
+                    {Object.keys(LEN_UNITS).map(u => <option key={u} value={u}>{u}</option>)}
+                </select>
+            </div>
+        </Field>
+    );
+}
 
 export function useCuttingPermissions() {
     const [p, setP] = useState({ manage: false, cut: false, view: false, priority: false });
