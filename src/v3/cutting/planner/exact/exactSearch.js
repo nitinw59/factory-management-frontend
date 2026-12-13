@@ -153,7 +153,7 @@ export function exactSearch(inp, highs, { budgetMs = 3600e3, onProgress = () => 
 
     // marker sets of a world that can reach every size's need and N garments (arithmetic only). Each world and level has its
     // own work limit and keeps at most KEEP sets (a set past either is not checked — said so in why)
-    const NODE_CAP = 1e8; const KEEP = 50000;
+    const NODE_CAP = 1e8; const KEEP = 5000;
     function candidates(w, need, N) {
         const out = []; const why = []; let nodes = 0;
         w.shapes.forEach((sh, si) => {
@@ -335,15 +335,17 @@ export function exactSearch(inp, highs, { budgetMs = 3600e3, onProgress = () => 
             // ---- 3. the least left on the rolls, among every marker set at this level (the other worlds listed now)
             for (const w of live.slice(lists.length)) {
                 if (over()) { open.waste.push('the time ran out'); break; }
+                onProgress({ stage: 'list', text: `Found ${G} garments at ${(t * 100).toFixed(1)} % — listing the marker sets that put narrower markers on wider rolls, for the least waste` });
                 const c = candidates(w, need, N); open.waste.push(...c.why);
                 c.list.sort((a, b) => b.spare - a.spare); lists.push(c.list); stats.sets += c.list.length;
             }
             open.waste.push(...why.filter(x => x !== 'some marker sets were not decided in time'));
-            const all = lists.flat(); let checked = 0;
+            // progress at most twice a second — a set refused at once would otherwise flood the page with messages
+            const all = lists.flat(); let checked = 0; let shown = 0;
             let best = null;
             for (const cd of all) {
                 if (over()) { open.waste.push('the time ran out'); break; }
-                onProgress({ stage: 'waste', checked, sets: all.length, text: `Found ${G} garments at ${(t * 100).toFixed(1)} % — now the least waste: ${checked} of ${all.length} marker set(s) checked` });
+                if (now() - shown > 500) { shown = now(); onProgress({ stage: 'waste', checked, sets: all.length, text: `Found ${G} garments at ${(t * 100).toFixed(1)} % — now the least waste: ${checked} of ${all.length} marker set(s) checked` }); }
                 const r1 = solveFixed(cd, need, G, 'left'); checked += 1;
                 if (r1.undecided) { open.waste.push('some marker sets were not decided in time'); continue; }
                 if (r1.ok && !r1.proven) open.waste.push('some marker sets were not decided in time');

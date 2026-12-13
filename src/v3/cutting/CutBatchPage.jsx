@@ -15,9 +15,12 @@
 // 24 Oct 2026: numbering mode can change while cutting (pieces already cut are renumbered, reason asked); the rolls are
 // put in cutting order by dragging ⋮⋮ (or ↑ ↓) in "Rolls on this batch" until finalise — Roll no. follows the order,
 // and moving a cut roll renumbers its pieces (reason asked).
-import { useCallback, useEffect, useRef, useState } from 'react';
+// 13 Dec 2026 (owner, batch 57: "drag and drop is very bad UX — give me serial number text box … and option to update
+// serial numbers"): drag ⋮⋮ and ↑ ↓ are gone. Each roll has a Serial box (its place in the cutting order, 1…N); type the
+// new serials and press Update serial numbers. Typing one roll's new serial alone moves it there and shifts the rest. The Roll no. preview shows the new numbers first.
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Scissors, CheckCircle2, Ban, Plus, Trash2, FileDown, Pencil, AlertTriangle, Undo2, Barcode, GripVertical, ChevronUp, ChevronDown, ListOrdered } from 'lucide-react';
+import { ArrowLeft, Scissors, CheckCircle2, Ban, Plus, Trash2, FileDown, Pencil, AlertTriangle, Undo2, Barcode, ListOrdered, Save, RotateCcw } from 'lucide-react';
 import BundleLabelsPanel from './BundleLabelsPanel';
 import EndBitLabelsPanel from './EndBitLabelsPanel';
 import Modal from '../../shared/Modal';
@@ -199,14 +202,30 @@ function BatchPieces({ rows, sizeOrder }) {
     );
 }
 
-// The element that scrolls the page around `el` (the app's main pane), or the window.
-const scrollParent = (el) => {
-    for (let n = el?.parentElement; n; n = n.parentElement) {
-        const o = getComputedStyle(n).overflowY;
-        if ((o === 'auto' || o === 'scroll') && n.scrollHeight > n.clientHeight) return n;
-    }
-    return window;
-};
+// New cutting order from the Serial boxes (13 Dec 2026). `serials` maps roll id → the text typed (missing = unchanged).
+// A roll whose serial was changed goes exactly to that place; the unchanged rolls keep their order around it, so typing
+// "1" on the last roll moves it to the top and shifts the others down. Returns { ids } or { error }.
+export function orderFromSerials(rolls, serials) {
+    const n = rolls.length; const bad = []; const taken = new Map();
+    const rows = rolls.map((r, i) => {
+        const raw = serials[r.id];
+        const changed = raw != null && String(raw).trim() !== String(i + 1);
+        const t = raw == null ? String(i + 1) : String(raw).trim();
+        const v = Number(t);
+        if (!/^\d+$/.test(t) || v < 1 || v > n) bad.push(r.roll_no);
+        if (changed && /^\d+$/.test(t)) { if (taken.has(v)) taken.get(v).push(r.roll_no); else taken.set(v, [r.roll_no]); }
+        return { id: r.id, v, changed, i };
+    });
+    if (bad.length) return { error: `Serial must be a whole number from 1 to ${n} — check roll ${bad.join(', ')}.` };
+    const clash = [...taken.entries()].filter(([, l]) => l.length > 1);
+    if (clash.length) return { error: clash.map(([v, l]) => `Serial ${v} is typed on more than one roll (${l.join(', ')})`).join('; ') + ' — give each a different serial.' };
+    // Changed rolls go exactly to their serial; the others fill the free places in their present order.
+    const out = new Array(n).fill(null);
+    rows.filter(x => x.changed).forEach(x => { out[x.v - 1] = x.id; });
+    const rest = rows.filter(x => !x.changed).map(x => x.id);
+    for (let k = 0; k < n; k++) if (out[k] == null) out[k] = rest.shift();
+    return { ids: out };
+}
 
 const ACTION = { PRIORITY: 'Priority', CREATED: 'Created', EDITED: 'Edited', ROLL_ADDED: 'Roll added', ROLL_REMOVED: 'Roll removed', ROLL_CUT: 'Roll cut', ROLL_RECUT: 'Roll re-cut', END_BIT: 'End bit', FINALIZED: 'Finalised', CANCELLED: 'Cancelled', OVER_CUT: 'Over-cut', POCKETS: 'Pockets & lining', UNFINALIZED: 'Back to cutting', CLOSED: 'Closed (ship and close)', REOPENED: 'Reopened' };
 
@@ -227,9 +246,7 @@ export default function CutBatchPage() {
     const [endBitLabels, setEndBitLabels] = useState(false);   // end bit labels (28 Oct 2026)
     const [mode, setMode] = useState(null);     // numbering change while cutting: { numbering_mode, reason }
     const [fixLen, setFixLen] = useState(null); // layer length corrected while cutting: { inches, reason } (12 Dec 2026)
-    const [drag, setDrag] = useState(null);     // roll being dragged: { ids (order on screen), id }
-    const dragRef = useRef(null);               // the live drag the window listeners read (state would be stale there)
-    useEffect(() => () => dragRef.current?.stop?.(), []);   // leaving the page mid-drag
+    const [serials, setSerials] = useState({}); // Serial boxes being edited: roll id → text (13 Dec 2026)
     const [reorder, setReorder] = useState(null);   // new order that renumbers cut rolls: { ids, touched, reason }
     const [formError, setFormError] = useState('');
     const [busy, setBusy] = useState(false);
@@ -253,53 +270,19 @@ export default function CutBatchPage() {
         if (ids.every((rid, i) => rid === b.rolls[i].id)) return;
         const touched = touchedBy(ids);
         if (touched.length) { setFormError(''); setReorder({ ids, touched, reason: '' }); }
-        else run(() => cuttingApi.reorderRolls(id, ids));
+        else run(() => cuttingApi.reorderRolls(id, ids), () => setSerials({}));
     };
-    const moveRoll = (rid, dir) => {
-        const ids = b.rolls.map(r => r.id); const i = ids.indexOf(rid); const j = i + dir;
-        if (j < 0 || j >= ids.length) return;
-        [ids[i], ids[j]] = [ids[j], ids[i]]; commitOrder(ids);
+    // Serial boxes: live preview of the new order while typing; Update serial numbers saves it.
+    const serialEdited = Object.keys(serials).some(rid => { const i = b.rolls.findIndex(r => r.id === rid); return i >= 0 && String(serials[rid]).trim() !== String(i + 1); });
+    const serialPlan = serialEdited ? orderFromSerials(b.rolls, serials) : null;
+    const preview = serialPlan?.ids && !serialPlan.ids.every((rid, i) => rid === b.rolls[i].id) ? serialPlan.ids : null;
+    const placeOf = preview ? new Map(preview.map((rid, i) => [rid, i])) : null;   // new place of each roll
+    const saveSerials = () => {
+        if (!serialPlan?.ids) return;
+        if (!preview) { setSerials({}); return; }
+        commitOrder(serialPlan.ids);
     };
-    // Pointer drag on the ⋮⋮ handle (mouse and touch — the cutting tablets have no HTML5 drag and drop). Listens on the
-    // window, not the handle: the table reorders under the finger, and the handle can lose the pointer when its row
-    // moves. A row swaps only once the pointer passes the middle of the next row — rows differ in height (tags, end-bit
-    // chips) and swapping on entry made a short row and a tall one swap back and forth on every move (the "hang").
-    // Near the top / bottom edge the page scrolls by itself.
-    const startDrag = (e, rid) => {
-        e.preventDefault();
-        if (dragRef.current) return;
-        const scroller = scrollParent(e.currentTarget);
-        let frame = 0;
-        const hover = (x, y) => {
-            const cur = dragRef.current; if (!cur) return;
-            const el = document.elementFromPoint(x, y)?.closest('tr[data-roll-id]');
-            const over = el?.dataset.rollId;
-            if (!over || over === cur.id) return;
-            const from = cur.ids.indexOf(cur.id); const to = cur.ids.indexOf(over);
-            const box = el.getBoundingClientRect(); const mid = box.top + box.height / 2;
-            if ((to > from && y < mid) || (to < from && y > mid)) return;
-            const ids = cur.ids.filter(x2 => x2 !== cur.id); ids.splice(to, 0, cur.id);
-            cur.ids = ids; setDrag({ ids, id: cur.id });
-        };
-        const tick = () => {   // auto-scroll while the pointer rests near an edge
-            const cur = dragRef.current; if (!cur) return;
-            const box = scroller === window ? { top: 0, bottom: window.innerHeight } : scroller.getBoundingClientRect();
-            const dy = cur.y < box.top + 70 ? -14 : cur.y > box.bottom - 70 ? 14 : 0;
-            if (dy) { scroller.scrollBy(0, dy); hover(cur.x, cur.y); }
-            frame = requestAnimationFrame(tick);
-        };
-        const onMove = (ev) => { const cur = dragRef.current; if (!cur) return; cur.x = ev.clientX; cur.y = ev.clientY; hover(ev.clientX, ev.clientY); };
-        const stop = () => {
-            window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onUp);
-            cancelAnimationFrame(frame);
-        };
-        const onUp = () => { const cur = dragRef.current; stop(); dragRef.current = null; setDrag(null); if (cur) commitOrder(cur.ids); };
-        dragRef.current = { ids: b.rolls.map(r => r.id), id: rid, x: e.clientX, y: e.clientY, stop };
-        setDrag({ ids: dragRef.current.ids, id: rid });
-        window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp); window.addEventListener('pointercancel', onUp);
-        frame = requestAnimationFrame(tick);
-    };
-    const rollRows = drag ? drag.ids.map(rid => b.rolls.find(r => r.id === rid)) : b.rolls;
+
     const openAdd = async () => {
         setFormError('');
         try { const res = await cuttingApi.orderLine(b.order_line_id); setAdd({ rolls: res.data.rolls.filter(r => r.available > 0), ends: res.data.end_bits || [], picks: {}, ebPicks: [] }); } catch (err) { setError(apiError(err, 'Failed.')); }
@@ -360,24 +343,24 @@ export default function CutBatchPage() {
             <Section tone="indigo" title="Rolls on this batch" subtitle={`${b.totals.rolls_cut} of ${b.totals.rolls} cut · ${fmt(b.totals.metres)} ${b.totals.uom || ''} taken`}>
             <div className="overflow-x-auto">
                 <table className="w-full text-sm min-w-[980px]">
-                    <thead className={`${TONE.indigo.head} text-left text-xs font-bold uppercase tracking-wider`}><tr><th className="pl-2 pr-0 py-2 w-8" aria-label="Order" /><th className="px-3 py-2">Roll no.</th><th className="px-3 py-2">Store tag</th><th className="px-3 py-2">Colour → parts</th><th className="px-3 py-2 text-right">Taken</th><th className="px-3 py-2 text-right">Lays</th><th className="px-3 py-2 text-right" title="Garments cut from the roll: lays × the size ratio (— for a roll that cuts no main part)">Garments</th><th className="px-3 py-2 text-right">Expected</th><th className="px-3 py-2 text-right">Used</th><th className="px-3 py-2 text-right">End bit</th><th className="px-3 py-2 text-right">Short</th><th className="px-3 py-2 text-right" title="Taken − lays × layer − end bit − short">Unaccounted</th><th className="px-3 py-2" /></tr></thead>
+                    <thead className={`${TONE.indigo.head} text-left text-xs font-bold uppercase tracking-wider`}><tr>{canOrder && <th className="pl-3 pr-0 py-2 w-16" title="Place in the cutting order — type the new serial and press Update serial numbers">Serial</th>}<th className="px-3 py-2">Roll no.</th><th className="px-3 py-2">Store tag</th><th className="px-3 py-2">Colour → parts</th><th className="px-3 py-2 text-right">Taken</th><th className="px-3 py-2 text-right">Lays</th><th className="px-3 py-2 text-right" title="Garments cut from the roll: lays × the size ratio (— for a roll that cuts no main part)">Garments</th><th className="px-3 py-2 text-right">Expected</th><th className="px-3 py-2 text-right">Used</th><th className="px-3 py-2 text-right">End bit</th><th className="px-3 py-2 text-right">Short</th><th className="px-3 py-2 text-right" title="Taken − lays × layer − end bit − short">Unaccounted</th><th className="px-3 py-2" /></tr></thead>
                     <tbody>
-                        {rollRows.map((r, i) => (
-                            <tr key={r.id} data-roll-id={r.id} className={`border-t border-slate-100 ${drag?.id === r.id ? 'bg-indigo-50 shadow-inner' : ''}`}>
-                                <td className="pl-2 pr-0 py-2 align-middle">
-                                    {canOrder && (
-                                        <div className="flex items-center gap-0.5">
-                                            <button type="button" aria-label={`Drag roll ${r.roll_no}`} title="Drag to change the cutting order"
-                                                className="p-1 rounded text-slate-400 hover:text-indigo-700 hover:bg-indigo-50 cursor-grab active:cursor-grabbing touch-none"
-                                                onPointerDown={e => startDrag(e, r.id)}><GripVertical size={18} /></button>
-                                            <span className={`flex flex-col ${drag ? 'invisible' : ''}`}>
-                                                <button type="button" aria-label={`Move roll ${r.roll_no} up`} disabled={busy || i === 0} className="text-slate-400 hover:text-indigo-700 disabled:opacity-20" onClick={() => moveRoll(r.id, -1)}><ChevronUp size={14} /></button>
-                                                <button type="button" aria-label={`Move roll ${r.roll_no} down`} disabled={busy || i === rollRows.length - 1} className="text-slate-400 hover:text-indigo-700 disabled:opacity-20" onClick={() => moveRoll(r.id, 1)}><ChevronDown size={14} /></button>
-                                            </span>
-                                        </div>
-                                    )}
-                                </td>
-                                <td className="px-3 py-2 text-lg font-black" title="Number on the pieces">{drag && nosSorted[i] !== r.floor_roll_no ? <span className="text-indigo-700">{nosSorted[i]}<span className="block text-[10px] font-semibold text-slate-400 line-through">{r.floor_roll_no}</span></span> : r.floor_roll_no}</td>
+                        {b.rolls.map((r, i) => {
+                            const at = placeOf ? placeOf.get(r.id) : i;   // place after the typed serials
+                            const val = serials[r.id] ?? String(i + 1);
+                            const dirty = serials[r.id] != null && String(serials[r.id]).trim() !== String(i + 1);
+                            return (
+                            <tr key={r.id} className={`border-t border-slate-100 ${placeOf && at !== i ? 'bg-indigo-50/60' : ''}`}>
+                                {canOrder && (
+                                    <td className="pl-3 pr-0 py-2 align-middle">
+                                        <input type="text" inputMode="numeric" aria-label={`Serial of roll ${r.roll_no}`} value={val} disabled={busy}
+                                            className={`w-14 rounded-md border px-2 py-1.5 text-center text-base font-black tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-400 ${dirty ? 'border-indigo-400 bg-indigo-50 text-indigo-800' : 'border-slate-300 bg-white text-slate-800'}`}
+                                            onFocus={e => e.target.select()}
+                                            onChange={e => setSerials({ ...serials, [r.id]: e.target.value.replace(/[^0-9]/g, '') })}
+                                            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); saveSerials(); } if (e.key === 'Escape') setSerials({}); }} />
+                                    </td>
+                                )}
+                                <td className="px-3 py-2 text-lg font-black" title="Number on the pieces">{placeOf && nosSorted[at] !== r.floor_roll_no ? <span className="text-indigo-700">{nosSorted[at]}<span className="block text-[10px] font-semibold text-slate-400 line-through">{r.floor_roll_no}</span></span> : r.floor_roll_no}</td>
                                 <td className="px-3 py-2 font-semibold">{r.roll_no}{r.end_bit_id && <span className="ml-1 text-[10px] font-black px-1.5 py-0.5 rounded border bg-amber-50 text-amber-800 border-amber-300">lay piece of roll {r.parent_roll_no}</span>}<span className="block text-xs font-normal text-slate-500">{r.dye_lot ? `lot ${r.dye_lot} · ` : ''}{r.fabric_label}</span></td>
                                 <td className="px-3 py-2 text-xs">{r.colour}<span className="block text-slate-500">{r.parts.map(p => p.part_name).join(', ')}</span></td>
                                 <td className="px-3 py-2 text-right tabular-nums">{fmt(r.metres)} {r.uom}{r.extra_m > 0 && <span className="block text-[11px] font-semibold text-emerald-700" title="Found by re-measuring its end bit — the roll had more than its label">+{fmt(r.extra_m)} extra</span>}</td>
@@ -394,7 +377,8 @@ export default function CutBatchPage() {
                                     {perms.manage && open && !r.lays && <button type="button" className="p-1 text-rose-500" aria-label={`Remove roll ${r.roll_no}`} onClick={() => { if (window.confirm(`Remove roll ${r.roll_no} from the batch?`)) run(() => cuttingApi.removeRoll(id, r.id)); }}><Trash2 size={14} /></button>}
                                 </td>
                             </tr>
-                        ))}
+                            );
+                        })}
                     </tbody>
                     {b.rolls.length > 1 && (() => {   // totals row (20 Oct 2026) — the batch totals; units when the rolls share one
                         const u = b.totals.uom || '';
@@ -402,7 +386,7 @@ export default function CutBatchPage() {
                         return (
                             <tfoot className={`${TONE.indigo.foot} border-t-2 font-bold`}>
                                 <tr>
-                                    <td className="px-3 py-2" colSpan={4}>Total · {b.totals.rolls_cut} of {b.totals.rolls} rolls cut</td>
+                                    <td className="px-3 py-2" colSpan={canOrder ? 4 : 3}>Total · {b.totals.rolls_cut} of {b.totals.rolls} rolls cut</td>
                                     <td className="px-3 py-2 text-right tabular-nums">{fmt(b.totals.metres)} {u}</td>
                                     <td className="px-3 py-2 text-right tabular-nums">{lays || '—'}</td>
                                     <td className="px-3 py-2 text-right tabular-nums">{b.totals.garments || '—'}</td>
@@ -418,7 +402,15 @@ export default function CutBatchPage() {
                     })()}
                 </table>
             </div>
-            {canOrder && <p className="px-3 py-1.5 text-[11px] text-slate-500 border-t border-slate-100">Cutting order: drag ⋮⋮ (or ↑ ↓). Roll no. follows the order, top to bottom. Moving a cut roll renumbers its pieces — you'll be asked for the reason.</p>}
+            {canOrder && (
+                <div className="flex flex-wrap items-center gap-3 px-3 py-2 border-t border-slate-100">
+                    <p className="text-[11px] text-slate-500 flex-1 min-w-[260px]">Cutting order: type each roll's <b>Serial</b> (1 = cut first) and press <b>Update serial numbers</b> (or Enter). Typing one roll's serial alone moves it there and shifts the rest. Roll no. follows the order, top to bottom; moving a cut roll renumbers its pieces — you'll be asked for the reason.</p>
+                    {serialPlan?.error && <p className="text-xs font-semibold text-rose-700">{serialPlan.error}</p>}
+                    {preview && <p className="text-xs font-semibold text-indigo-700">New order: {preview.map((rid, k) => { const r = b.rolls.find(x => x.id === rid); return `${k + 1}. ${r.roll_no}`; }).join(' · ')}</p>}
+                    {serialEdited && <SecondaryButton onClick={() => setSerials({})} disabled={busy}><RotateCcw size={14} /> Reset</SecondaryButton>}
+                    <PrimaryButton onClick={saveSerials} busy={busy} disabled={busy || !serialEdited || !serialPlan?.ids}><Save size={14} /> Update serial numbers</PrimaryButton>
+                </div>
+            )}
             </Section>
             <OverCutPanel oc={b.over_cut} batchId={b.id} canDecide={perms.over_cut} onDecided={() => load()} />
             <PocketsPanel b={b} canManage={perms.manage} onChanged={() => load()} />
@@ -570,7 +562,7 @@ export default function CutBatchPage() {
                         <Field label="Reason *"><input className={inputCls} value={reorder.reason} onChange={e => setReorder({ ...reorder, reason: e.target.value })} placeholder="cut in a different order on the table…" /></Field>
                         <ErrorBox text={formError} />
                         <div className="flex justify-end gap-2"><SecondaryButton onClick={() => setReorder(null)}>Back</SecondaryButton>
-                            <PrimaryButton onClick={() => run(() => cuttingApi.reorderRolls(id, reorder.ids, reorder.reason.trim()), () => setReorder(null))} busy={busy} disabled={busy || !reorder.reason.trim()}>Save order</PrimaryButton></div>
+                            <PrimaryButton onClick={() => run(() => cuttingApi.reorderRolls(id, reorder.ids, reorder.reason.trim()), () => { setReorder(null); setSerials({}); })} busy={busy} disabled={busy || !reorder.reason.trim()}>Save order</PrimaryButton></div>
                     </div>
                 </Modal>
             )}
