@@ -56,3 +56,9 @@ export const efficiencyApi = {
     day: (lineId, date) => api.get('/v3/efficiency/day', { params: { line_id: lineId, date } }),
     month: (month, lineId) => api.get('/v3/efficiency/month', { params: { month, line_id: lineId || undefined } }),
 };
+// Production dashboard over the scan claims (13 Dec 2026, no migration): any date range, drill-down by dimension, the claims.
+export const productionDashboardApi = {
+    permissions: () => api.get('/v3/production-dashboard/permissions'),
+    summary: (params) => api.get('/v3/production-dashboard/summary', { params }),
+    claims: (params) => api.get('/v3/production-dashboard/claims', { params }),
+};

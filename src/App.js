@@ -311,6 +311,7 @@ const V3ScanStationPage = lazyPage(() => import('./v3/production/ScanStationPage
 const V3ClaimsPage = lazyPage(() => import('./v3/production/ClaimsPage'));
 // efficiency (hourly board, operators, month) and lost time (30 Nov 2026, migration 99)
 const V3EfficiencyPage = lazyPage(() => import('./v3/production/EfficiencyPage'));
+const V3ProductionDashboardPage = lazyPage(() => import('./v3/production/ProductionDashboardPage'));   // production dashboard over the scan claims (13 Dec 2026)
 const V3LostTimePage = lazyPage(() => import('./v3/production/LostTimePage'));
 // HR: absentees, new joiners, exits (30 Nov 2026, migration 100)
 const V3AbsenteesPage = lazyPage(() => import('./v3/hr/AbsenteesPage'));
@@ -484,6 +485,8 @@ const appRoutes = (
           <Route path="production/scan" element={<V3ScanStationPage />} />
           <Route path="production/claims" element={<V3ClaimsPage />} />
           <Route path="production/efficiency" element={<V3EfficiencyPage />} />
+          <Route path="production/dashboard" element={<V3ProductionDashboardPage />} />
+          <Route path="hr/production" element={<V3ProductionDashboardPage />} />   {/* the same dashboard from People (HR), 13 Dec 2026 */}
           <Route path="production/lost-time" element={<V3LostTimePage />} />
           <Route path="hr/absentees" element={<V3AbsenteesPage />} />
           <Route path="hr/joiners" element={<V3JoinersPage />} />
