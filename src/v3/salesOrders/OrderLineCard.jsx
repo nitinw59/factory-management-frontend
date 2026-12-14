@@ -11,6 +11,7 @@ import { Trash2, AlertTriangle, XCircle, RefreshCw, ClipboardList, FileDown } fr
 import { inputCls, PrimaryButton, SecondaryButton, ErrorBox } from '../components/ui';
 import { apiError, mastersApi } from '../api/mastersApi';
 import { fmtDate } from './SalesOrderStatusBadge';
+import { useCanOpen } from '../V3Access';
 
 const keyOf = (cid, sid) => `${cid}:${sid}`;
 const toCells = (line) => Object.fromEntries(line.qty.map(x => [keyOf(x.garment_colour_id, x.size_id), String(x.qty)]));
@@ -22,6 +23,9 @@ export default function OrderLineCard({ line: approvedLine, orderId, customerId,
     // What the card edits: the proposed values when this line has a proposed change, else the line as it is.
     const line = useMemo(() => (proposing && approvedLine.proposed ? { ...approvedLine, ...approvedLine.proposed, qty: approvedLine.proposed.qty } : approvedLine), [approvedLine, proposing]);
     const [cells, setCells] = useState(() => toCells(line));
+    // Readers without the style / BOM pages (the cutting planner, 14 Dec 2026) see names, not links that refuse.
+    const canStyles = useCanOpen('styles.styles');
+    const canBoms = useCanOpen('styles.boms');
     const [shipDate, setShipDate] = useState(line.ship_date || '');
     const [notes, setNotes] = useState(line.notes || '');
     const [brand, setBrand] = useState(line.brand || '');   // starts from the style's brand
@@ -117,7 +121,7 @@ export default function OrderLineCard({ line: approvedLine, orderId, customerId,
             <div className="flex flex-wrap items-start gap-3 mb-3">
                 <div className="flex-1 min-w-[220px]">
                     <p className="font-black text-slate-800">
-                        {approvedLine.proposed_new ? 'New line' : `Line ${line.line_no}`} · <Link to={`/v3/styles/${line.style_id}`} className="text-indigo-700 hover:underline">{line.style_code}</Link>
+                        {approvedLine.proposed_new ? 'New line' : `Line ${line.line_no}`} · {canStyles ? <Link to={`/v3/styles/${line.style_id}`} className="text-indigo-700 hover:underline">{line.style_code}</Link> : line.style_code}
                         <span className="font-normal text-slate-500"> {line.style_name}</span>
                     </p>
                     <p className="text-xs text-slate-500">
@@ -136,10 +140,10 @@ export default function OrderLineCard({ line: approvedLine, orderId, customerId,
                                 <AlertTriangle size={12} /> BOM pending{line.open_boms ? ` — Style BOM ${line.open_boms.replace('pending_approval', 'waiting for approval')}` : ' — no Style BOM yet'}
                             </span>
                         ) : <>
-                            Style BOM <Link to={`/v3/boms/${line.bom_id}`} className="font-semibold text-indigo-700 hover:underline">v{line.bom_version}</Link>
-                            <Link to={`/v3/boms/${line.bom_id}/trim-card${orderId ? `?order=${orderId}` : ''}`} className="ml-3 inline-flex items-center gap-1 font-semibold text-indigo-700 hover:underline">
+                            Style BOM {canBoms ? <Link to={`/v3/boms/${line.bom_id}`} className="font-semibold text-indigo-700 hover:underline">v{line.bom_version}</Link> : <span className="font-semibold text-slate-700">v{line.bom_version}</span>}
+                            {canBoms && <Link to={`/v3/boms/${line.bom_id}/trim-card${orderId ? `?order=${orderId}` : ''}`} className="ml-3 inline-flex items-center gap-1 font-semibold text-indigo-700 hover:underline">
                                 <ClipboardList size={12} /> Trim card
-                            </Link>
+                            </Link>}
                         </>}
                         {onPpm && line.status === 'ACTIVE' && <>
                             <span className="ml-3 inline-flex items-center gap-1 font-semibold text-slate-600"><FileDown size={12} /> PPM template:</span>
@@ -192,7 +196,7 @@ export default function OrderLineCard({ line: approvedLine, orderId, customerId,
                     {line.current_bom_id
                         ? <>Style BOM v{line.current_bom_version} is approved but doesn't have every colour on this line{offBom.length ? ` (${offBom.join(', ')})` : ''}. The order can be submitted once a Style BOM version with {offBom.length === 1 ? 'it' : 'them'} is approved — the line links to it by itself — or take {offBom.length === 1 ? 'that colour' : 'those colours'} off. </>
                         : <>Quantities can be entered in any colour. The order can be submitted once this style's Style BOM is approved — the line links to it by itself; colours it doesn't have must come off. </>}
-                    <Link to={`/v3/styles/${line.style_id}`} className="font-semibold text-indigo-700 hover:underline">Open the style →</Link>
+                    {canStyles && <Link to={`/v3/styles/${line.style_id}`} className="font-semibold text-indigo-700 hover:underline">Open the style →</Link>}
                 </p>
             )}
             {line.stray_qty > 0 && (

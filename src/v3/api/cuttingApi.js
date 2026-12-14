@@ -49,6 +49,9 @@ export const cuttingApi = {
     recordCut: (layId, data) => api.post(`/v3/cutting/pocketing/lays/${layId}/record`, data),
     dropPlan: (layId, reason) => api.post(`/v3/cutting/pocketing/lays/${layId}/drop`, { reason }),
     writeOffPocketing: (orderId, data) => api.post(`/v3/cutting/pocketing/${orderId}/write-off`, data),
+    // pieces of other sizes cover a size's still to cut (14 Dec 2026)
+    pocketSizeMove: (orderId, data) => api.post(`/v3/cutting/pocketing/${orderId}/size-moves`, data),
+    undoPocketSizeMove: (id, reason) => api.post(`/v3/cutting/pocketing/size-moves/${id}/undo`, { reason }),
     batchPockets: (batchId) => api.get(`/v3/cutting/batches/${batchId}/pockets`),
     handPockets: (batchId) => api.post(`/v3/cutting/batches/${batchId}/pockets`),
     replacePocket: (batchId, data) => api.post(`/v3/cutting/batches/${batchId}/pockets/replace`, data),

@@ -22,6 +22,7 @@ import { planningApi } from '../api/planningApi';
 import OrderBomExcelButton, { OrderBomPdfButton } from '../boms/OrderBomExcelButton';
 import OrderSamplePlan from '../samples/OrderSamplePlan';
 import { samplesApi } from '../api/samplesApi';
+import { useCanOpen } from '../V3Access';
 
 const ORDER_TYPES = ['FOB', 'CMT', 'CM', 'DOMESTIC'];   // sales order type (13 Oct 2026)
 
@@ -41,6 +42,8 @@ export default function SalesOrderPage() {
     const [customers, setCustomers] = useState([]);
     const [params] = useSearchParams();
     const [tab, setTab] = useState(params.get('tab') || 'lines');
+    // Order BOM downloads need the planning pages; read-only readers without them (the cutting planner) don't get the buttons.
+    const canOrderBom = useCanOpen('planning.requirements');
     const [sampleView, setSampleView] = useState(false);   // the Samples tab (sample plan, 27 Nov 2026)
     const [sampleCount, setSampleCount] = useState(null);
     const [error, setError] = useState('');
@@ -223,7 +226,7 @@ export default function SalesOrderPage() {
                         {canCancel && <SecondaryButton onClick={() => askReason({ title: `Cancel ${order.order_no}`, label: 'Reason *', hint: revising ? 'The order and its number stay on record; its material requirements close and allocated material goes back to stock. Material already issued and cut batches stay on record.' : 'The order and its number stay on record; nothing can be changed afterwards.', confirm: 'Cancel order', danger: true, run: (r) => salesOrdersApi.cancel(id, r) })} disabled={busy}><Ban size={14} /> Cancel order</SecondaryButton>}
                         {canRequestCancel && <SecondaryButton onClick={() => askReason({ title: `Request cancellation of ${order.order_no}`, label: 'Reason *', hint: `Goes to the merchandiser for approval${cr?.changes.length ? ' and replaces the other changes not sent yet' : ''}. The order stays approved until then.`, confirm: 'Propose cancellation', danger: true, run: (r) => salesOrdersApi.cancel(id, r) })} disabled={busy}><Ban size={14} /> Request cancellation</SecondaryButton>}
                     </div>
-                    {order.status !== 'CANCELLED' && activeLines.length > 0 && (
+                    {canOrderBom && order.status !== 'CANCELLED' && activeLines.length > 0 && (
                         <div className="flex flex-wrap justify-end gap-2">
                             <OrderBomPdfButton planningApi={planningApi} orderId={order.id} disabled={busy} label={`Order BOM PDF${revising ? '' : ' (estimate)'}`} onError={err => setError(apiError(err, err.message || 'Failed to make the Order BOM.'))} />
                             <OrderBomExcelButton planningApi={planningApi} orderId={order.id} disabled={busy} label={`Order BOM Excel${revising ? '' : ' (estimate)'}`} onError={err => setError(apiError(err, err.message || 'Failed to make the Order BOM.'))} />

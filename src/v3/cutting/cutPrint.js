@@ -340,3 +340,138 @@ export function exportCutSheet(b, company = null, assets = {}) {
     stampBatch(doc, b, { W, H, M });
     doc.save(`CutSheet-${b.batch_code.replace(/[^\w-]+/g, '-')}.pdf`);
 }
+
+// ── Pocketing lay slip (14 Dec 2026) ─────────────────────────────────
+// Owner: "build the pocketing lay slip" — A5, like the shell lay sheet, for every pocketing / lining lay. Planned: the marker,
+// the planned plies and pieces, with blank boxes for the table (plies cut, laid, waste, remarks). Cut: the same slip filled in
+// (planned vs cut plies, metres laid and waste per fabric, pieces per fabric × part × size, who planned and cut it, when).
+// Cancelled: marked UNDONE (it was cut, then undone) or PLAN DROPPED, with the reason. A lay may stack several fabrics (same
+// lay no., same marker): one slip, one row per fabric.
+//   input: { order: { order_no, customer_name }, fabrics: [{ label, uom, parts: [{ part_id, part_name, per_garment }], lays }],
+//            sizes: [{ id, name }], layNo, status } — the Pocketing page's data
+export function exportPocketLaySlip({ order, fabrics, sizes, layNo, status }, company = null, assets = {}) {
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a5' });
+    const W = doc.internal.pageSize.width; const H = doc.internal.pageSize.height; const M = 8; const CW = W - 2 * M;
+    // The lay's row on each fabric stacked in it (same lay no.; the clicked row's status — a dropped plan keeps its number).
+    const rows = fabrics.flatMap(f => f.lays.filter(l => l.lay_no === layNo && (!status || l.status === status)).map(l => ({ f, l })));
+    if (!rows.length) return;
+    const first = rows[0].l;
+    const cut = first.status === 'CUT';
+    const undone = first.status === 'CANCELLED' && !!first.cut_at;
+    const dropped = first.status === 'CANCELLED' && !first.cut_at;
+    const filled = cut || undone;
+    const blank = !filled && !dropped;   // a planned lay: boxes for the table; a dropped plan shows — (never cut)
+    const none = dropped ? '—' : '';
+    const u = rows[0].f.uom || 'm';
+    const inches = Number(first.layer_length_in || 0);
+    const short = (f) => (f.label || '').split(' · ').slice(1).join(' ') || f.label;
+    // Marker: garments per ply per size, from any fabric's cells (pieces per ply ÷ the part's pieces per garment).
+    const partsOf = new Map(fabrics.flatMap(f => f.parts).map(p => [p.part_id, p]));
+    const garments = {};
+    for (const { l } of rows) for (const c of l.cells) { const p = partsOf.get(c.part_id); if (p && garments[c.size_id] == null) garments[c.size_id] = Math.round(Number(c.per_ply) / (p.per_garment || 1)); }
+    const used = sizes.filter(s => garments[s.id] > 0 || rows.some(({ l }) => l.cells.some(c => c.size_id === s.id)));
+    const parts = [...partsOf.values()].filter(p => rows.some(({ l }) => l.cells.some(c => c.part_id === p.part_id)));
+
+    let y = letterhead(doc, { company, assets, title: 'POCKETING LAY SLIP', x0: M, width: CW });
+    const when = (v) => (v ? new Date(v).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+    const stateText = cut ? 'CUT' : undone ? 'UNDONE' : dropped ? 'PLAN DROPPED' : 'PLANNED — TO CUT';
+    autoTable(doc, {
+        ...GRID, startY: y, margin: { left: M, right: M },
+        body: [
+            ['Order', { content: order.order_no, styles: { fontStyle: 'bold', fontSize: 9, fillColor: [255, 236, 153] } }, 'Lay no.', { content: String(layNo), styles: { fontStyle: 'bold', fontSize: 11 } }],
+            ['Customer', order.customer_name || '', 'Status', { content: stateText, styles: { fontStyle: 'bold', textColor: cut ? [20, 110, 50] : (undone || dropped) ? [170, 30, 30] : [150, 90, 0] } }],
+            ['Layer length', `${num(inches * (LEN_PER_IN[u] || 0.0254), 3)} ${u}  (${num(inches, 2)} in)`, 'Planned', when(first.planned_at || first.created_at)],
+            ['Notes', first.notes || '', 'Cut', filled ? when(first.cut_at) : ''],
+        ],
+        styles: { ...GRID.styles, fontSize: 7, cellPadding: 1.2 },
+        columnStyles: { 0: { fontStyle: 'bold', cellWidth: 20 }, 1: { cellWidth: 58 }, 2: { fontStyle: 'bold', cellWidth: 16 } },
+    });
+    y = doc.lastAutoTable.finalY;
+    if (undone || dropped) {
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(170, 30, 30);
+        const t = doc.splitTextToSize(`${undone ? 'This lay was cut and then undone — its pieces are not in stock.' : 'This plan was dropped — nothing was cut.'}${first.cancel_reason ? ` Reason: ${first.cancel_reason}` : ''}`, CW);
+        doc.text(t, M, y + 4); y += 2 + t.length * 3.6; doc.setTextColor(0);
+    }
+
+    // Marker
+    y += 6;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.text('MARKER — PER PLY', M, y);
+    const gTot = used.reduce((a, s) => a + (garments[s.id] || 0), 0);
+    autoTable(doc, {
+        ...GRID, startY: y + 2, margin: { left: M, right: M },
+        head: [['', ...used.map(s => s.name), 'Total']],
+        body: [
+            ['Garments', ...used.map(s => garments[s.id] || ''), gTot],
+            ...parts.map(p => [`${p.part_name} (${p.per_garment}/garment)`, ...used.map(s => (garments[s.id] ? garments[s.id] * (p.per_garment || 1) : '')), gTot * (p.per_garment || 1)]),
+        ],
+        styles: { ...GRID.styles, fontSize: 7, cellPadding: 1.3, halign: 'center' },
+        columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 38 } },
+    });
+
+    // Fabric: plies and metres
+    y = doc.lastAutoTable.finalY + 6;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.text('FABRIC', M, y);
+    const pcs = (l) => l.cells.reduce((a, c) => a + Number(c.pieces || 0), 0);
+    const planPlies = (l) => (l.planned_plies ?? (l.status === 'PLANNED' ? l.plies : null));
+    const fabBody = rows.map(({ f, l }) => [short(f), planPlies(l) ?? '', filled ? l.plies : none, filled ? num(l.laid) : none, filled ? num(l.waste) : none, filled ? pcs(l) : none]);
+    const tot = rows.reduce((a, { l }) => ({ pp: a.pp + Number(planPlies(l) || 0), p: a.p + Number(l.plies || 0), laid: a.laid + Number(l.laid || 0), w: a.w + Number(l.waste || 0), pcs: a.pcs + pcs(l) }), { pp: 0, p: 0, laid: 0, w: 0, pcs: 0 });
+    if (rows.length > 1) fabBody.push(['TOTAL', tot.pp || '', filled ? tot.p : none, filled ? num(tot.laid) : none, filled ? num(tot.w) : none, filled ? tot.pcs : none]);
+    autoTable(doc, {
+        ...GRID, startY: y + 2, margin: { left: M, right: M },
+        head: [['Fabric', 'Plies planned', 'Plies cut', `Laid (${u})`, `Waste (${u})`, 'Pieces cut']],
+        body: fabBody,
+        styles: { ...GRID.styles, fontSize: 7, cellPadding: 1.4, halign: 'center', valign: 'middle', minCellHeight: blank ? 8 : 6 },
+        headStyles: { ...GRID.headStyles, fontSize: 6.5 },
+        columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 42 }, 2: { fontStyle: 'bold' } },
+        didParseCell: (d) => { if (d.section === 'body' && rows.length > 1 && d.row.index === fabBody.length - 1) d.cell.styles.fontStyle = 'bold'; },
+    });
+    y = doc.lastAutoTable.finalY + 6;
+    if (!filled) {
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(90);
+        const t = doc.splitTextToSize(`Planned: ${rows.map(({ f, l }) => `${short(f)} ${l.plies} plies, ${num(l.laid)} ${u} + ${num(l.waste)} ${u} waste`).join('; ')}.${blank ? ' Fill the boxes at the table.' : ''}`, CW);
+        doc.text(t, M, doc.lastAutoTable.finalY + 3.5);
+        doc.setTextColor(0);
+        y = doc.lastAutoTable.finalY + 3.5 + t.length * 2.8 + 4;
+    }
+
+    // Pieces: one table per fabric (14 Dec 2026, owner: "seperate PIECES CUT table fabric wise") — parts × sizes, totals row.
+    const title = filled ? 'PIECES CUT' : dropped ? 'PIECES PLANNED (not cut)' : 'PIECES TO CUT (planned plies)';
+    rows.forEach(({ f, l }, i) => {
+        y = i === 0 ? y : doc.lastAutoTable.finalY + 5;
+        if (y > H - 45) { doc.addPage(); y = 12; }
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
+        doc.text(rows.length > 1 ? `${title} — ${short(f)}` : title, M, y, { maxWidth: CW });
+        const pieceRows = parts.filter(p => l.cells.some(c => c.part_id === p.part_id)).map(p => {
+            const per = used.map(s2 => l.cells.filter(c => c.part_id === p.part_id && c.size_id === s2.id).reduce((a, c) => a + Number(c.pieces || 0), 0));
+            return [p.part_name, ...per.map(v => v || ''), per.reduce((a, v) => a + v, 0)];
+        });
+        const colTot = used.map((_, k) => pieceRows.reduce((a, r) => a + (Number(r[k + 1]) || 0), 0));
+        autoTable(doc, {
+            ...GRID, startY: y + 2, margin: { left: M, right: M },
+            head: [['Part', ...used.map(s2 => s2.name), 'Total']],
+            body: [...pieceRows, ['TOTAL', ...colTot, colTot.reduce((a, v) => a + v, 0)]],
+            styles: { ...GRID.styles, fontSize: 7, cellPadding: 1.3, halign: 'center' },
+            columnStyles: { 0: { halign: 'left', fontStyle: 'bold', cellWidth: 38 } },
+            didParseCell: (d) => { if (d.section === 'body' && (d.row.index === pieceRows.length || d.column.index === used.length + 1)) d.cell.styles.fontStyle = 'bold'; },
+        });
+    });
+
+    // Remarks (blank at the table) and signatures
+    y = doc.lastAutoTable.finalY + 6;
+    if (blank) {
+        if (y > H - 45) { doc.addPage(); y = 12; }
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.text('Remarks at the table', M, y);
+        doc.setDrawColor(150); doc.setLineWidth(0.2); [8, 15].forEach(dy => doc.line(M, y + dy, M + CW, y + dy)); doc.setDrawColor(0);
+        y += 18;
+    }
+    y = Math.max(y + 10, H - 20);
+    if (y > H - 8) { doc.addPage(); y = 30; }
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setLineWidth(0.2);
+    [['Planned by', first.planned_by_name || first.created_by_name, M], ['Cut by', filled ? first.cut_by_name : '', M + CW / 3], ['Checked by', '', M + (2 * CW) / 3]].forEach(([t, name, x]) => {
+        if (name) { doc.setFont('helvetica', 'bold'); doc.text(String(name), x, y - 1.5); doc.setFont('helvetica', 'normal'); }
+        doc.line(x, y, x + CW / 3 - 6, y); doc.text(t, x, y + 4);
+    });
+    doc.setFontSize(6); doc.setTextColor(120);
+    doc.text(`Printed ${when(new Date())}`, W - M, H - 4, { align: 'right' }); doc.setTextColor(0);
+    doc.save(`PocketLaySlip-${order.order_no.replace(/[^\w-]+/g, '-')}-lay${layNo}${undone ? '-undone' : dropped ? '-dropped' : ''}.pdf`);
+}

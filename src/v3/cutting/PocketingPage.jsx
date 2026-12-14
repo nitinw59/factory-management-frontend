@@ -8,9 +8,13 @@
 // fabric reconciliation. Metres on a slip are reserved (not left to lay / write off).
 // 6 Nov 2026: a lay in two steps — the cut plan (marker as garments per ply per size, parts ticked, plies), printable, then the cut
 // recorded with what changed; the screen sums up what the batches already cut need. Nothing kept for replacements.
+// 14 Dec 2026 (owner: "build the pocketing lay slip"): Lay slip on every lay — A5 like the shell lay sheet; planned: blank boxes
+// for the table; cut: filled in; cancelled: marked UNDONE / PLAN DROPPED (cutPrint.exportPocketLaySlip).
+// 14 Dec 2026 (owner: "on table row 'still to cut' make every cell editable which has quantity still to cut" — cover from any
+// other size): Still to cut boxes for the cutting manager → CoverDialog; Moved between sizes row; Size moves list with Undo.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Plus, Ban, Trash2, Scissors, Undo2, ClipboardList, Pencil, Printer } from 'lucide-react';
+import { ArrowLeft, Plus, Ban, Trash2, Scissors, Undo2, ClipboardList, Pencil, Printer, FileDown } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { drawPdfLetterhead, loadLetterhead } from '../components/letterhead';
@@ -20,6 +24,7 @@ import { materialReturnsApi } from '../api/materialReturnsApi';
 import { apiError } from '../api/mastersApi';
 import { PageHeader, Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading } from '../components/ui';
 import { fmt, useCuttingPermissions, LengthField, layerLabel } from './cutShared';
+import { exportPocketLaySlip } from './cutPrint';
 
 const IN_TO = { m: 0.0254, yd: 1 / 36 };
 const r3 = (n) => Math.round(n * 1000) / 1000;
@@ -48,6 +53,12 @@ function suggestLay({ fabric, suggest, layer, perCells }) {
 // A number with how it was worked out, on mouse hover (6 Nov 2026, owner).
 const Why = ({ why, children, className = '' }) => <span title={why} className={`cursor-help underline decoration-dotted decoration-slate-400 underline-offset-2 ${className}`}>{children}</span>;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+// The A5 lay slip of one lay (every fabric stacked in it), with the company letterhead.
+async function printLaySlip(d, l) {
+    const lh = await loadLetterhead().catch(() => null);
+    exportPocketLaySlip({ order: d.order, fabrics: d.fabrics, sizes: d.sizes, layNo: l.lay_no, status: l.status }, lh?.company || null, { logo: lh?.logo || null });
+}
 
 // The cut plan on paper for the cutting table: order, lay no., layer, marker in garments per size, pieces per part, plies per fabric.
 async function printPlan({ order, layNo, layer, notes, sizes, garments, parts, rows }) {
@@ -138,20 +149,38 @@ function OrderSummary({ d, active, onPick }) {
 
 // Stock per part × size as a grid: sizes across, figures down, a Total column. Parts with the same figures (front and back
 // pockets, as a rule) share one block — "each".
-function StockGrid({ f, sizes }) {
+// 14 Dec 2026 (owner: "on table row 'still to cut' make every cell editable which has quantity still to cut"): for the cutting
+// manager each Still to cut cell with something to cut opens CoverDialog on a click (owner, same day: "why textbox just click on
+// cell must open cover from other sizes module") — which sizes give how many (any size). Moved pieces show in their own row and count toward the order.
+function ToCutCell({ v, onCover }) {
+    return (
+        <button type="button" onClick={() => onCover(v)} title="Click to cover from other sizes"
+            className="min-w-[3.5rem] px-1.5 py-0.5 text-right font-bold text-rose-700 tabular-nums border border-dashed border-rose-300 rounded hover:bg-rose-50 hover:border-rose-500 focus:outline-none focus:ring-2 focus:ring-indigo-400">{nI(v)}</button>
+    );
+}
+
+const signed = (v) => (v > 0 ? `+${nI(v)}` : v < 0 ? `−${nI(-v)}` : '0');
+const overUnder = (vals) => ({ over: vals.filter(v => v > 0).reduce((a, v) => a + v, 0), under: vals.filter(v => v < 0).reduce((a, v) => a + v, 0) });
+const OverUnder = ({ over, under, zero = 'text-emerald-700' }) => (!over && !under ? <span className={zero}>0</span>
+    : <>{over > 0 && <span className="text-amber-700">+{nI(over)}</span>}{over > 0 && under < 0 && <span className="text-slate-400"> / </span>}{under < 0 && <span className="text-rose-700">−{nI(-under)}</span>}</>);
+
+function StockGrid({ f, sizes, onCover }) {
     const partIds = [...new Set(f.cells.map(c => c.part_id))];
-    const sig = (pid) => JSON.stringify(f.cells.filter(c => c.part_id === pid).map(c => [c.size_id, c.need, c.batch_need, c.cut, c.handed, c.replaced, c.left, c.to_cut]));
+    const sig = (pid) => JSON.stringify(f.cells.filter(c => c.part_id === pid).map(c => [c.size_id, c.need, c.batch_need, c.cut, c.moved, c.handed, c.replaced, c.left, c.to_cut]));
     const groups = [];
     for (const pid of partIds) {
         const g = groups.find(x => x.sig === sig(pid));
         const name = f.cells.find(c => c.part_id === pid)?.part_name;
-        if (g) g.names.push(name); else groups.push({ sig: sig(pid), pid, names: [name] });
+        if (g) { g.names.push(name); g.pids.push(pid); } else groups.push({ sig: sig(pid), pid, pids: [pid], names: [name] });
     }
     const sizeList = sizes.filter(s => f.cells.some(c => c.size_id === s.id));
+    // Row order (14 Dec 2026, owner): order need → cut → (moved between sizes) → over / under cut → batches cut need → (handed,
+    // replaced: what takes the stock down) → in stock → still to cut.
     const rows = [
-        ['need', 'Order needs'], ['batch_need', 'Batches cut need'], ['cut', 'Cut'], ['handed', 'Handed with batches'],
+        ['need', 'Order needs'], ['cut', 'Cut'], ...(f.cells.some(c => c.moved) ? [['moved', 'Moved between sizes']] : []), ['diff', 'Over / under cut'], ['batch_need', 'Batches cut need'], ['handed', 'Handed with batches'],
         ...(f.cells.some(c => c.replaced) ? [['replaced', 'Replaced']] : []), ['left', 'In stock'], ['to_cut', 'Still to cut'],
     ];
+    const diffOf = (c) => (c ? (c.cut || 0) + (c.moved || 0) - (c.need || 0) : 0);   // + over the order, − short of it (moved pieces count)
     if (!f.cells.length) return <p className="text-sm text-slate-400">No pocket / lining parts for this fabric on the order.</p>;
     return (
         <div className="overflow-x-auto border border-slate-200 rounded-lg">
@@ -163,14 +192,30 @@ function StockGrid({ f, sizes }) {
                         <tbody key={g.pid}>
                             <tr className="border-t-2 border-slate-200 bg-indigo-50/50"><td className="px-3 py-1.5 font-bold text-slate-800" colSpan={sizeList.length + 2}>{g.names.join(' · ')}{g.names.length > 1 && <span className="ml-1 text-xs font-normal text-slate-500">(each — same figures)</span>}</td></tr>
                             {rows.map(([k, label]) => {
+                                if (k === 'diff' || k === 'moved') {
+                                    const ds = sizeList.map(s => (k === 'diff' ? diffOf(cellOf(s.id)) : cellOf(s.id)?.moved || 0));
+                                    const { over, under } = overUnder(ds);
+                                    return (
+                                        <tr key={k} className="border-t border-slate-100 tabular-nums">
+                                            <td className="px-3 py-1 text-left whitespace-nowrap text-slate-600" title={k === 'diff' ? 'Cut (+ moved) − order needs: + over the order, − short of it' : 'Pieces moved in from (+) or out to (−) other sizes — see Size moves below'}>{label}</td>
+                                            {sizeList.map((s, i) => {
+                                                const c = cellOf(s.id); const v = ds[i];
+                                                const cls = k === 'moved' ? (v > 0 ? 'text-indigo-700' : v < 0 ? 'text-slate-600' : 'text-slate-300') : v > 0 ? 'text-amber-700' : v < 0 ? 'text-rose-700' : 'text-emerald-700';
+                                                return <td key={s.id} className={`px-2 py-1 text-right font-semibold ${!c ? 'text-slate-300' : cls}`}>{!c ? '—' : k === 'moved' && !v ? '·' : signed(v)}</td>;
+                                            })}
+                                            <td className="px-3 py-1 text-right font-bold whitespace-nowrap">{k === 'moved' ? <span className="text-slate-600">{nI(over)} moved</span> : <OverUnder over={over} under={under} />}</td>
+                                        </tr>
+                                    );
+                                }
                                 const total = sizeList.reduce((a, s) => a + (cellOf(s.id)?.[k] || 0), 0);
                                 const strong = k === 'left' || k === 'to_cut';
                                 return (
                                     <tr key={k} className={`border-t border-slate-100 tabular-nums ${k === 'to_cut' ? 'bg-slate-50/60' : ''}`}>
-                                        <td className={`px-3 py-1 text-left whitespace-nowrap ${strong ? 'font-semibold text-slate-800' : 'text-slate-600'}`}>{label}</td>
+                                        <td className={`px-3 py-1 text-left whitespace-nowrap ${strong ? 'font-semibold text-slate-800' : 'text-slate-600'}`}>{label}{k === 'to_cut' && onCover && total > 0 && <span className="block text-[10px] font-normal text-slate-500">click a figure to cover from other sizes</span>}</td>
                                         {sizeList.map(s => {
                                             const c = cellOf(s.id);
                                             const v = c?.[k] || 0;
+                                            if (k === 'to_cut' && v && onCover) return <td key={s.id} className="px-2 py-1 text-right"><ToCutCell v={v} onCover={(qty) => onCover({ group: g, size: s, qty })} /></td>;
                                             if (k === 'to_cut') return <td key={s.id} className={`px-2 py-1 text-right ${v ? 'font-bold text-rose-700' : 'text-emerald-700'}`}>{c ? (v || '✓') : '—'}</td>;
                                             if (k === 'batch_need' && c?.batches?.length) return <td key={s.id} className="px-2 py-1 text-right"><Why why={c.batches.map(b => `#${b.floor_no}: ${b.garments} garments → ${b.need} needed, ${b.handed} handed${b.finalised ? '' : ' (cutting)'}`).join('\n')}>{v}</Why></td>;
                                             return <td key={s.id} className={`px-2 py-1 text-right ${strong ? 'font-semibold' : ''} ${!c ? 'text-slate-300' : ''}`}>{c ? nI(v) : '—'}</td>;
@@ -184,6 +229,142 @@ function StockGrid({ f, sizes }) {
                 })}
             </table>
         </div>
+    );
+}
+
+// Cover a size's still to cut with pieces of other sizes (14 Dec 2026). Any size may give (owner: "not just bigger size"); a
+// size may give only what it has in stock, and the receiving size takes no more than it still has to cut. What each giving size
+// is left with against the order is shown before saving.
+function CoverDialog({ orderId, f, sizes, group, size, qty, onClose, onSaved }) {
+    const sizeList = sizes.filter(s => f.cells.some(c => c.size_id === s.id));
+    const cellOf = (pid, sid) => f.cells.find(c => c.part_id === pid && c.size_id === sid);
+    const target = cellOf(group.pid, size.id);
+    const [parts, setParts] = useState(group.pids);
+    const [cover, setCover] = useState(String(qty));
+    const [give, setGive] = useState({});
+    const [reason, setReason] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const want = Number(cover) || 0;
+    const donors = sizeList.filter(s => s.id !== size.id && cellOf(group.pid, s.id)).map(s => {
+        const c = cellOf(group.pid, s.id);
+        const g = Number(give[s.id]) || 0;
+        const diff = (c.cut || 0) + (c.moved || 0) - (c.need || 0);
+        const owed = Math.max(0, (c.batch_need || 0) - (c.batch_handed || 0));   // batches already cut, not handed yet
+        return { s, c, g, diff, after: diff - g, owed, tooMuch: g > c.left };
+    });
+    const given = donors.reduce((a, d) => a + d.g, 0);
+    const anyMoved = donors.some(d => d.c.moved);
+    const fill = () => {
+        let rest = want; const next = {};
+        for (const d of [...donors].sort((a, b) => b.diff - a.diff)) {
+            if (rest <= 0 || d.diff <= 0) break;
+            const t = Math.min(rest, d.diff, d.c.left);
+            if (t > 0) { next[d.s.id] = String(t); rest -= t; }
+        }
+        setGive(next);
+    };
+    const warnings = donors.filter(d => d.g > 0).flatMap(d => [
+        ...(d.after < 0 ? [`Size ${d.s.name} will then be ${nI(-d.after)} short of the order${d.diff > 0 ? ` (it is ${nI(d.diff)} over now)` : ''}.`] : []),
+        ...(d.owed > 0 && d.c.left - d.g < d.owed ? [`Batches already cut still need ${nI(d.owed)} of size ${d.s.name}, not handed yet — ${nI(d.c.left - d.g)} would be left for them.`] : []),
+    ]);
+    const bad = want <= 0 || want > target.to_cut || given !== want || donors.some(d => d.tooMuch) || !parts.length || !reason.trim();
+    const save = async () => {
+        setBusy(true); setError('');
+        try {
+            const r = await cuttingApi.pocketSizeMove(orderId, { fabric_item_id: f.item_id, part_ids: parts, to_size_id: size.id, from: donors.filter(d => d.g > 0).map(d => ({ size_id: d.s.id, qty: d.g })), reason: reason.trim() });
+            onSaved(r.data, `Size ${size.name}: ${nI(want)} piece${want === 1 ? '' : 's'} covered from ${donors.filter(d => d.g > 0).map(d => `${d.s.name} (${nI(d.g)})`).join(', ')}${parts.length > 1 ? ` — each of ${parts.length} parts` : ''}.`);
+        } catch (err) { setError(apiError(err, 'Failed.')); } finally { setBusy(false); }
+    };
+    const num = 'px-2 py-1 text-right tabular-nums';
+    return (
+        <Modal title={`${group.names.join(' · ')} — size ${size.name}: cover from other sizes`} onClose={onClose}>
+            <div className="space-y-3 w-full">
+                <p className="text-sm text-slate-600">Size {size.name} still has <b>{nI(target.to_cut)}</b> to cut (order needs {nI(target.need)}, cut {nI(target.cut)}{target.moved ? `, moved ${signed(target.moved)}` : ''}). Pieces of any other size can cover it — say which sizes give how many. Nothing is cut; the pieces move from one size to the other in the pocket stock.</p>
+                {group.pids.length > 1 && (
+                    <div className="flex flex-wrap gap-3 text-sm">{group.pids.map((pid, i) => (
+                        <label key={pid} className="inline-flex items-center gap-1.5"><input type="checkbox" checked={parts.includes(pid)} onChange={e => setParts(e.target.checked ? [...parts, pid] : parts.filter(x => x !== pid))} /> {group.names[i]}</label>
+                    ))}<span className="text-xs text-slate-500">— the same move for each part ticked</span></div>
+                )}
+                <Field label={`Pieces to cover for size ${size.name} (at most ${nI(target.to_cut)})`}>
+                    <input className={`${inputCls} !w-32`} inputMode="numeric" value={cover} onChange={e => setCover(e.target.value.replace(/[^\d]/g, ''))} />
+                </Field>
+                <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                    <table className="w-full text-sm">
+                        <thead className="bg-slate-50 text-xs font-bold text-slate-500 uppercase tracking-wider"><tr><th className="px-2 py-1.5 text-left">Size</th><th className="px-2 py-1.5 text-right">Order needs</th><th className="px-2 py-1.5 text-right">Cut</th>{anyMoved && <th className="px-2 py-1.5 text-right">Moved</th>}<th className="px-2 py-1.5 text-right">Over / under</th><th className="px-2 py-1.5 text-right">In stock</th><th className="px-2 py-1.5 text-right">Gives</th><th className="px-2 py-1.5 text-right">Then over / under</th></tr></thead>
+                        <tbody>{donors.map(d => (
+                            <tr key={d.s.id} className="border-t border-slate-100">
+                                <td className="px-2 py-1 font-bold">{d.s.name}</td>
+                                <td className={num}>{nI(d.c.need)}</td><td className={num}>{nI(d.c.cut)}</td>{anyMoved && <td className={`${num} text-slate-600`}>{d.c.moved ? signed(d.c.moved) : '·'}</td>}
+                                <td className={`${num} font-semibold ${d.diff > 0 ? 'text-amber-700' : d.diff < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{signed(d.diff)}</td>
+                                <td className={num}>{nI(d.c.left)}</td>
+                                <td className="px-2 py-1 text-right"><input className={`w-20 px-1.5 py-0.5 text-right tabular-nums border rounded ${d.tooMuch ? 'border-rose-500 bg-rose-50' : 'border-slate-300'}`} inputMode="numeric" disabled={!d.c.left} placeholder={d.c.left ? '0' : 'none'}
+                                    value={give[d.s.id] ?? ''} onChange={e => setGive({ ...give, [d.s.id]: e.target.value.replace(/[^\d]/g, '') })} title={d.c.left ? `At most ${nI(d.c.left)} (in stock)` : 'Nothing in stock'} /></td>
+                                <td className={`${num} font-semibold ${!d.g ? 'text-slate-300' : d.after > 0 ? 'text-amber-700' : d.after < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{d.g ? signed(d.after) : '—'}</td>
+                            </tr>
+                        ))}</tbody>
+                        <tfoot className="bg-slate-50 border-t-2 border-slate-200 text-xs font-bold text-slate-700"><tr>
+                            <td className="px-2 py-1.5 whitespace-nowrap">Total · {donors.length} sizes</td>
+                            <td className={num}>{nI(sumBy(donors.map(d => d.c), 'need'))}</td><td className={num}>{nI(sumBy(donors.map(d => d.c), 'cut'))}</td>{anyMoved && <td className={num}>{signed(sumBy(donors.map(d => d.c), 'moved'))}</td>}
+                            <td className={num}><OverUnder {...overUnder(donors.map(d => d.diff))} /></td><td className={num}>{nI(sumBy(donors.map(d => d.c), 'left'))}</td>
+                            <td className={`${num} ${given === want && want > 0 ? 'text-emerald-700' : 'text-rose-700'}`}>{nI(given)} / {nI(want)}</td>
+                            <td className={num}><OverUnder {...overUnder(donors.filter(d => d.g).map(d => d.after))} zero="text-slate-400" /></td>
+                        </tr></tfoot>
+                    </table>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <button type="button" className="font-bold text-indigo-700 hover:underline" onClick={fill}>Fill from the most over-cut sizes</button>
+                    <button type="button" className="font-bold text-slate-500 hover:underline" onClick={() => setGive({})}>Clear</button>
+                    {want > target.to_cut && <span className="font-semibold text-rose-700">Size {size.name} has only {nI(target.to_cut)} still to cut.</span>}
+                    {want > 0 && given !== want && <span className="font-semibold text-rose-700">The sizes give {nI(given)} — make it {nI(want)}.</span>}
+                </div>
+                {warnings.length > 0 && <div className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 space-y-0.5">{warnings.map(w => <p key={w}>{w}</p>)}</div>}
+                <Field label="Reason (shows on the size moves list)"><input className={inputCls} value={reason} onChange={e => setReason(e.target.value)} placeholder="e.g. size 32 pocket fits size 30 — checked with the sampling master" /></Field>
+                <ErrorBox text={error} />
+                <div className="flex justify-end gap-2"><SecondaryButton onClick={onClose}>Back</SecondaryButton><PrimaryButton onClick={save} busy={busy} disabled={busy || bad}>Move pieces</PrimaryButton></div>
+            </div>
+        </Modal>
+    );
+}
+
+// The fabric's size moves, newest first (14 Dec 2026). Parts moved together (same time, sizes, pieces, reason) share one row.
+function SizeMoves({ f, canUndo, onUndo }) {
+    const rows = [];
+    for (const m of f.size_moves || []) {
+        const key = [m.created_at, m.from_size_id, m.to_size_id, m.qty, m.reason, m.undone_at || ''].join('|');
+        const r = rows.find(x => x.key === key);
+        if (r) { r.ids.push(m.id); r.parts.push(m.part_name); r.can_undo = r.can_undo && m.can_undo; } else rows.push({ key, ...m, ids: [m.id], parts: [m.part_name] });
+    }
+    if (!rows.length) return null;
+    const live = rows.filter(r => !r.undone_at);
+    const partOrder = (name) => (f.parts || []).findIndex(p => p.part_name === name);
+    const when = (t) => new Date(t).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    return (
+        <>
+            <p className="text-xs font-black uppercase tracking-wider text-slate-500 mt-4 mb-1">Size moves</p>
+            <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                <table className="w-full text-sm min-w-[760px]">
+                    <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider"><tr><th className="px-2 py-1.5">When</th><th className="px-2 py-1.5">Part</th><th className="px-2 py-1.5">Size</th><th className="px-2 py-1.5 text-right">Pieces</th><th className="px-2 py-1.5">Reason</th><th className="px-2 py-1.5">By</th><th className="px-2 py-1.5" /></tr></thead>
+                    <tbody>{rows.map(r => (
+                        <tr key={r.key} className={`border-t border-slate-100 align-top ${r.undone_at ? 'text-slate-400' : ''}`}>
+                            <td className="px-2 py-1.5 whitespace-nowrap">{when(r.created_at)}</td>
+                            <td className="px-2 py-1.5">{[...r.parts].sort((a, b) => partOrder(a) - partOrder(b)).join(' · ')}{r.parts.length > 1 && <span className="text-xs text-slate-500"> (each)</span>}</td>
+                            <td className="px-2 py-1.5 whitespace-nowrap font-semibold">{r.from_size} → {r.to_size}</td>
+                            <td className="px-2 py-1.5 text-right tabular-nums font-semibold">{nI(r.qty)}</td>
+                            <td className="px-2 py-1.5">{r.reason}{r.undone_at && <span className="block text-[11px] font-bold text-rose-700">Undone {when(r.undone_at)}{r.undone_by_name ? ` by ${r.undone_by_name}` : ''}: {r.undo_reason}</span>}</td>
+                            <td className="px-2 py-1.5 text-xs text-slate-500">{r.user_name || '—'}</td>
+                            <td className="px-2 py-1.5 text-right">{canUndo && !r.undone_at && (r.can_undo
+                                ? <button type="button" className="text-xs font-bold text-rose-700 hover:underline whitespace-nowrap" onClick={() => onUndo(r)}><Undo2 size={12} className="inline" /> Undo</button>
+                                : <span className="text-xs font-bold text-slate-400 cursor-help whitespace-nowrap" title={`Size ${r.to_size} no longer holds these pieces — some are handed with a batch or replaced`}>Can't undo</span>)}</td>
+                        </tr>
+                    ))}</tbody>
+                    <tfoot className="bg-slate-50 border-t-2 border-slate-200 text-xs font-bold text-slate-700"><tr>
+                        <td className="px-2 py-1.5" colSpan={3}>Total · {plural(live.length, 'move')}{rows.length > live.length ? ` (+ ${rows.length - live.length} undone)` : ''}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{nI(live.reduce((a, r) => a + r.qty * r.parts.length, 0))}</td><td colSpan={3} className="px-2 py-1.5 font-normal text-slate-500">pieces moved, all parts</td>
+                    </tr></tfoot>
+                </table>
+            </div>
+        </>
     );
 }
 
@@ -400,6 +581,7 @@ function OrderView({ orderId }) {
     const [vals, setVals] = useState({});
     const [busy, setBusy] = useState(false);
     const [formError, setFormError] = useState('');
+    const [cover, setCover] = useState(null);     // { fabric, group, size, qty } — cover a size's still to cut from other sizes
     const load = useCallback(() => cuttingApi.pocketingOrder(orderId).then(r => { setD(r.data); setError(''); }).catch(err => setError(apiError(err, 'Failed to load.'))), [orderId]);
     useEffect(() => { load(); }, [load]);
     const sizes = useMemo(() => d?.sizes || [], [d]);
@@ -455,7 +637,8 @@ function OrderView({ orderId }) {
                                 <span key={k} className={k === 'At cutting' ? 'font-black text-indigo-800' : 'text-slate-600'}>{k} <b className="tabular-nums">{fmt(v)} {f.uom}</b></span>
                             ))}
                         </div>
-                        <StockGrid f={f} sizes={sizes} />
+                        <StockGrid f={f} sizes={sizes} onCover={perms.manage && ['APPROVED', 'SHIPPED'].includes(d.order.status) ? (x) => { setMsg(''); setCover({ fabric: f, ...x }); } : null} />
+                        <SizeMoves f={f} canUndo={perms.manage} onUndo={(r) => { setFormError(''); setVals({ reason: '' }); setAsk({ title: `Undo size move ${r.from_size} → ${r.to_size}`, hint: `${nI(r.qty)} piece${r.qty === 1 ? '' : 's'}${r.parts.length > 1 ? ` of each of ${r.parts.join(', ')}` : ` of ${r.parts[0]}`} go back from size ${r.to_size} to size ${r.from_size}. The move stays listed, marked undone.`, fields: [['reason', 'Reason', 'text']], run: async (v) => { let out = null; for (const id of r.ids) out = await cuttingApi.undoPocketSizeMove(id, v.reason); return out; } }); }} />
                         <div className="flex flex-wrap items-baseline gap-2 mt-4 mb-1">
                             <p className="text-xs font-black uppercase tracking-wider text-slate-500">Lays</p>
                             {cancelled > 0 && <button type="button" className="text-xs font-semibold text-indigo-700 hover:underline" onClick={() => setShowCancelled(v => !v)}>{showCancelled ? 'Hide' : 'Show'} {plural(cancelled, 'cancelled lay')}</button>}
@@ -474,6 +657,8 @@ function OrderView({ orderId }) {
                                             <td className="px-2 py-1.5 text-right tabular-nums"><Why why={layBySize(l, sizes)} className="font-semibold">{nI(piecesOf(l))}</Why></td>
                                             <td className="px-2 py-1.5 text-xs text-slate-500">{l.planned_by_name ? `planned by ${l.planned_by_name}` : l.created_by_name}{l.cut_by_name ? ` · cut by ${l.cut_by_name}` : ''}<span className="block">{new Date(l.cut_at || l.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}{l.notes ? ` · ${l.notes}` : ''}</span></td>
                                             <td className="px-2 py-1.5 text-right">
+                                <span className="flex flex-wrap items-center justify-end gap-2">
+                                <SecondaryButton onClick={() => printLaySlip(d, l)} title="A5 slip for this lay — blank boxes while planned, filled in once cut"><FileDown size={14} /> Lay slip</SecondaryButton>
                                 {perms.cut && l.status === 'PLANNED' && (
                                     <span className="flex flex-wrap justify-end gap-2">
                                         <PrimaryButton onClick={() => { setMsg(''); setLay({ fabric: f, edit: { mode: 'record', layNo: l.lay_no, layId: l.id } }); }}><Scissors size={14} /> Record the cut</PrimaryButton>
@@ -485,6 +670,7 @@ function OrderView({ orderId }) {
                                 {perms.manage && l.status === 'CUT' && (l.cancel_blocked
                                     ? <span title={l.cancel_blocked} className="inline-flex items-center gap-1 text-xs font-bold text-slate-400 cursor-help"><Ban size={12} /> Can't undo</span>
                                     : <button type="button" className="text-xs font-bold text-rose-700 hover:underline" onClick={() => { setFormError(''); setVals({ reason: '' }); setAsk({ title: `Undo lay ${l.lay_no}`, hint: `Its pieces come out of the pocket stock and its metres go back to At cutting. Only if this lay wasn't really cut: if it was, record it again straight away, or the metres will show as fabric that no longer exists. The order's fabric report is marked outdated.${l.stacked_with ? ` The whole lay is undone — ${l.stacked_with} too.` : ''}`, fields: [['reason', 'Reason', 'text']], run: (v) => cuttingApi.cancelLay(l.id, v.reason) }); }}><Ban size={12} className="inline" /> Undo lay</button>)}
+                                </span>
                                             </td>
                                         </tr>
                                     ))}</tbody>
@@ -521,6 +707,8 @@ function OrderView({ orderId }) {
             )}
             {lay && <LayDialog order={d.order} fabrics={d.fabrics} startId={lay.fabric.item_id} edit={lay.edit} sizes={sizes} suggest={d.suggest} onClose={() => setLay(null)}
                 onSaved={(r, mode) => { setLay(null); setD(r); setMsg([mode === 'record' ? `Lay ${r.lay_no}: cut recorded.` : `Lay ${r.lay_no}: cut plan saved. Print plan for the table; after cutting, Record the cut.`, r.warning, r.outdated?.length ? `The order's fabric report (run ${r.outdated.join(', ')}) is now outdated — generate it again.` : ''].filter(Boolean).join(' ')); }} />}
+            {cover && <CoverDialog orderId={orderId} f={d.fabrics.find(x => x.item_id === cover.fabric.item_id) || cover.fabric} sizes={sizes} group={cover.group} size={cover.size} qty={cover.qty}
+                onClose={() => setCover(null)} onSaved={(data, text) => { setCover(null); setD(data); setMsg(text); }} />}
             {ask && (
                 <Modal title={ask.title} onClose={() => setAsk(null)}>
                     <div className="space-y-3 w-[min(460px,92vw)]">
