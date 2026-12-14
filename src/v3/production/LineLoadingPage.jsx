@@ -198,7 +198,9 @@ function AssignModal({ b, st, onClose, onDone }) {
             const r = await productionApi.load({ batch_id: b.id, stage_type_id: st.stage_type_id, production_line_id: line, sibling_lines,
                 ...(b.mode === 'MODE_2' ? { size_ids: picked.map(u => u.size_id) } : { roll_ids: picked.map(u => u.batch_roll_id) }) });
             const co = (r.data.co_activated || []).map(x => `${x.stage} on ${x.line}`).join(', ');
-            onDone(`${picked.length} ${unitWord(b, picked.length)} of batch #${b.floor_no} loaded onto ${L?.name || 'the line'} for ${st.name}${co ? ` — also switched on: ${co}` : ''}.${r.data.warning ? ` Warning: ${r.data.warning}` : ''}`);
+            // Units already checked here before they were loaded (assembly batch switch) complete at once (14 Dec 2026).
+            const done = r.data.already_done || [];
+            onDone(`${picked.length} ${unitWord(b, picked.length)} of batch #${b.floor_no} loaded onto ${L?.name || 'the line'} for ${st.name}${co ? ` — also switched on: ${co}` : ''}.${done.length ? ` ${done.join(', ')} already finished at ${st.name} — marked done, takes no WIP.` : ''}${r.data.warning ? ` Warning: ${r.data.warning}` : ''}`);
         } catch (err) { setError(apiError(err, 'Failed.')); } finally { setBusy(false); }
     };
     return (

@@ -11,6 +11,11 @@
 //      or the factory admin) or Create & send for approval — the server issues / sends in the same transaction, so a PO that can't be
 //      finished is not left as a draft; Save as draft stays for later.
 // The server keeps every rule (rounding to purchase units, the approval limit, DTM codes before issue).
+// Order qty (14 Dec 2026, owner: "why save and then edit order why not direct enter quantity and if more than requisition ask for
+// reason"): an item from requisitions has one Order qty in purchase units, starting at what its requisition lines need. Above it:
+// the requisition lines are covered in full and the rest goes on the same PO line as quantity with no requisition — the reason is
+// asked on the row. Below it: the requisition lines with the earliest needed-by are covered first; the rest stays open for another
+// PO. Sent as before (requisition takes + items with no requisition) — the server merges them into one PO line.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, X, Search, AlertTriangle, CheckCircle2, ChevronDown } from 'lucide-react';
@@ -41,6 +46,8 @@ export default function NewPurchaseOrderPage() {
     const [form, setForm] = useState({ supplier_id: '', delivery_date: '', notes: '', delivery_address_id: '' });
     const [addresses, setAddresses] = useState([]);
     const [direct, setDirect] = useState([]);                 // items with no requisition (qty in purchase units)
+    const [orderQty, setOrderQty] = useState({});             // item key → { v: typed order qty (purchase units), sig: its requisition lines }
+    const [extraWhy, setExtraWhy] = useState({});             // item key → { extra_reason, extra_note } for the order qty above the requisitions
     const [details, setDetails] = useState({});               // trim item → supplier code / garment colour (DTM)
     const [pricing, setPricing] = useState({ items: [], suppliers: [], approval_limit: 0 });
     const [prices, setPrices] = useState({});                 // item key → { rate, gst, rateTyped, gstTyped }
@@ -81,11 +88,27 @@ export default function NewPurchaseOrderPage() {
             m.get(k).direct.push(d);
         }
         return [...m.values()].map(g => {
-            const usage = g.pr.reduce((t, l) => t + (Number(picks.get(l.id)) || 0), 0);
-            const units = unitsFor(usage, g.factor) + g.direct.reduce((t, d) => t + (Number(d.qty) || 0), 0);
-            return { ...g, usage, units };
+            const directUnits = g.direct.reduce((t, d) => t + (Number(d.qty) || 0), 0);
+            if (!g.pr.length) return { ...g, usage: 0, units: directUnits, takes: new Map(), extra: 0, need: 0 };
+            // Order qty → what each requisition line gives this PO, and what goes on top with no requisition.
+            const open = r3(g.pr.reduce((t, l) => t + Number(l.remaining || 0), 0));
+            const need = unitsFor(open, g.factor);
+            const sig = g.pr.map(l => l.id).sort().join(',');
+            const typed = orderQty[g.key]?.sig === sig ? orderQty[g.key].v : null;
+            const want = typed == null ? need : Number(typed);
+            const takes = new Map(); let extra = 0;
+            if (Number.isFinite(want) && want > 0) {
+                if (want >= need) { g.pr.forEach(l => takes.set(l.id, r3(l.remaining))); extra = r3(want - need); }
+                else {   // less than the requisitions need: the earliest needed-by first
+                    let left = r3(want * g.factor);
+                    const order = [...g.pr].sort((a, b) => String(a.needed_by || '9999').localeCompare(String(b.needed_by || '9999')) || String(a.pr_no).localeCompare(String(b.pr_no)) || a.line_no - b.line_no);
+                    for (const l of order) { const t = r3(Math.min(Number(l.remaining), left)); takes.set(l.id, t); left = r3(left - t); }
+                }
+            }
+            const usage = r3([...takes.values()].reduce((t, x) => t + x, 0));
+            return { ...g, usage, takes, extra, need, open, sig, typed, want, units: unitsFor(usage, g.factor) + extra + directUnits };
         });
-    }, [picked, direct, picks]);
+    }, [picked, direct, orderQty]);
     const itemKeys = groups.map(g => g.key).join(',');
 
     // prices for the supplier: refetched when the items or the supplier change; what was typed stays
@@ -138,8 +161,9 @@ export default function NewPurchaseOrderPage() {
     const blockers = [
         ...(!form.supplier_id ? ['Pick the supplier'] : []),
         ...(!groups.length ? ['Add at least one line'] : []),
-        ...picked.filter(l => !(Number(picks.get(l.id)) > 0)).map(l => `${l.label}: enter the quantity`),
-        ...picked.filter(l => Number(picks.get(l.id)) > l.remaining + 1e-9).map(l => `${l.label}: only ${fmt(l.remaining, l.uom)} ${l.uom} open on ${l.pr_no}`),
+        ...groups.filter(g => g.pr.length && !(g.want > 0)).map(g => `${g.label}: enter the order quantity`),
+        ...groups.filter(g => g.extra > 0 && !extraWhy[g.key]?.extra_reason).map(g => `${g.label}: ${fmt(g.extra, 'x')} ${g.purchase_uom} more than the requisitions — pick why`),
+        ...groups.filter(g => g.extra > 0 && extraWhy[g.key]?.extra_reason === 'OTHER' && !String(extraWhy[g.key]?.extra_note || '').trim()).map(g => `${g.label}: reason "Other" — describe it`),
         ...(direct.length && directProblem(direct) ? [directProblem(direct)] : []),
         ...groups.filter(g => { const p = prices[g.key] || {}; return p.rate !== '' && p.rate != null && !(Number(p.rate) >= 0); }).map(g => `${g.label}: the rate is not a number`),
     ];
@@ -162,14 +186,27 @@ export default function NewPurchaseOrderPage() {
         ...dtmMissing.map(d => `${d.label}: the supplier's DTM code`),
     ];
 
+    // Requisition takes, and the order qty above them as quantity with no requisition — merged with a no-requisition row of the same
+    // item (the server takes one entry an item and puts it on the item's PO line).
+    const payloadLines = () => groups.flatMap(g => [...g.takes].filter(([, q]) => q > 0).map(([pr_line_id, qty]) => ({ pr_line_id, qty })));
+    const payloadDirect = () => {
+        const m = new Map();
+        for (const d of directPayload(direct)) { const k = keyOf(d.kind, String(d.item_id)); const had = m.get(k); m.set(k, had ? { ...had, qty: r3(had.qty + d.qty) } : d); }
+        for (const g of groups.filter(x => x.extra > 0)) {
+            const why = extraWhy[g.key] || {}; const had = m.get(g.key);
+            m.set(g.key, { kind: g.kind, item_id: g.item_id, qty: r3((had?.qty || 0) + g.extra), extra_reason: why.extra_reason || had?.extra_reason, extra_note: why.extra_note || had?.extra_note || null });
+        }
+        return [...m.values()];
+    };
+
     const create = async (finish) => {
         setBusy(finish ? 'FINISH' : 'DRAFT'); setError('');
         try {
             const res = await purchasingApi.createOrder({
                 ...form, delivery_address_id: form.delivery_address_id || null,
-                lines: [...picks].map(([pr_line_id, qty]) => ({ pr_line_id, qty: Number(qty) })),
+                lines: payloadLines(),
                 trim_details: detailRows.map(d => ({ item_id: d.item_id, supplier_code: d.supplier_code || null, matched_item_id: d.matched_item_id || null, garment_colour: d.garment_colour || null })),
-                direct: directPayload(direct),
+                direct: payloadDirect(),
                 prices: groups.map(g => { const p = prices[g.key] || {}; return { kind: g.kind, item_id: g.item_id, rate: p.rate === '' ? null : p.rate, gst_pct: p.gst === '' ? null : p.gst }; }),
                 ...(finish ? { finish: 'AUTO' } : {}),   // the server issues if it may, else sends — the same rule as the label
             });
@@ -220,7 +257,7 @@ export default function NewPurchaseOrderPage() {
                     <div className="overflow-x-auto">
                         <table className="w-full text-sm min-w-[1100px]">
                             <thead className="text-left text-[11px] font-bold text-slate-500 uppercase tracking-wider bg-slate-50">
-                                <tr><th className={th}>Item</th><th className={th}>From</th><th className={`${th} text-right w-44`}>Quantity</th><th className={`${th} w-56`}>Rate (₹ a purchase unit)</th><th className={`${th} w-40`}>GST %</th><th className={`${th} text-right`}>Value with GST</th><th className="w-10" /></tr>
+                                <tr><th className={th}>Item</th><th className={th}>From</th><th className={`${th} text-right w-64`}>Order qty</th><th className={`${th} w-56`}>Rate (₹ a purchase unit)</th><th className={`${th} w-40`}>GST %</th><th className={`${th} text-right`}>Value with GST</th><th className="w-10" /></tr>
                             </thead>
                             <tbody>{groups.map(g => {
                                 const p = prices[g.key] || {}; const info = priceInfo(g.key); const det = g.kind === 'TRIM' ? details[g.item_id] : null;
@@ -246,6 +283,12 @@ export default function NewPurchaseOrderPage() {
                                             {row.type === 'PR' ? <>
                                                 <Link to={`/v3/planning/purchase-requisitions/${row.l.pr_id}`} className="font-semibold text-indigo-700 hover:underline whitespace-nowrap">{row.l.pr_no} · line {row.l.line_no}</Link>
                                                 <span className="block text-slate-500 whitespace-nowrap">needed {fmtDate(row.l.needed_by)}{row.l.orders.length ? ` · ${row.l.orders.join(', ')}` : ''}</span>
+                                                {(() => {   // what this requisition line gives the PO, from the order qty
+                                                    const t = g.takes.get(row.l.id) || 0; const rem = Number(row.l.remaining);
+                                                    return t + 1e-9 >= rem ? <span className="block text-slate-600 whitespace-nowrap">{fmt(rem, g.uom)} {g.uom} — all of it</span>
+                                                        : t > 0 ? <span className="block font-semibold text-amber-800 whitespace-nowrap">{fmt(t, g.uom)} of {fmt(rem, g.uom)} {g.uom} — {fmt(r3(rem - t), g.uom)} stays open</span>
+                                                            : <span className="block font-semibold text-slate-400 whitespace-nowrap">not on this PO — {fmt(rem, g.uom)} {g.uom} stays open</span>;
+                                                })()}
                                             </> : <>
                                                 <span className="font-semibold text-amber-800">No requisition</span>
                                                 <select className="mt-1 block w-48 px-2 py-1 text-xs border border-slate-300 rounded" value={row.d.extra_reason} onChange={e => setDirect(direct.map(x => (x === row.d ? { ...x, extra_reason: e.target.value } : x)))} aria-label={`Why ${row.d.label} is ordered`}>
@@ -254,17 +297,16 @@ export default function NewPurchaseOrderPage() {
                                                 {(row.d.extra_reason === 'OTHER' || row.d.extra_reason === 'ADVANCE') && <input className="mt-1 block w-48 px-2 py-1 text-xs border border-slate-300 rounded" value={row.d.extra_note || ''} onChange={e => setDirect(direct.map(x => (x === row.d ? { ...x, extra_note: e.target.value } : x)))} placeholder={row.d.extra_reason === 'ADVANCE' ? 'Which buyer / order? (optional)' : 'Describe the reason'} />}
                                             </>}
                                         </td>
-                                        <td className={`${td} text-right whitespace-nowrap`}>
-                                            {row.type === 'PR' ? <>
-                                                <input className={`w-28 px-2 py-1.5 text-sm text-right border rounded ${Number(picks.get(row.l.id)) > row.l.remaining + 1e-9 || !(Number(picks.get(row.l.id)) > 0) ? 'border-rose-400 bg-rose-50' : 'border-slate-300'}`} type="number" min="0" max={row.l.remaining} step="any" value={picks.get(row.l.id)} onChange={e => setPicks(new Map(picks).set(row.l.id, e.target.value))} aria-label={`Quantity of ${g.label}`} />
-                                                <span className="ml-1 text-xs text-slate-500">{g.uom}</span>
-                                                <span className="block text-[11px] text-slate-500">of {fmt(row.l.remaining, g.uom)} open</span>
-                                            </> : <>
+                                        {row.type === 'PR' ? (ri === 0 && <OrderQtyCell g={g} why={extraWhy[g.key] || {}} rowSpan={g.pr.length}
+                                            onQty={v => setOrderQty(cur => ({ ...cur, [g.key]: { v, sig: g.sig } }))}
+                                            onReset={() => setOrderQty(cur => { const nx = { ...cur }; delete nx[g.key]; return nx; })}
+                                            onWhy={patch => setExtraWhy(cur => ({ ...cur, [g.key]: { ...(cur[g.key] || {}), ...patch } }))} />) : (
+                                            <td className={`${td} text-right whitespace-nowrap`}>
                                                 <input className="w-24 px-2 py-1.5 text-sm text-right border border-slate-300 rounded" type="number" min="0" step="any" value={row.d.qty} onChange={e => setDirect(direct.map(x => (x === row.d ? { ...x, qty: e.target.value } : x)))} aria-label={`Quantity of ${g.label}`} />
                                                 <span className="ml-1 text-xs text-slate-500">{g.purchase_uom}</span>
-                                            </>}
-                                            {ri === rows.length - 1 && g.factor !== 1 && <span className="block text-xs font-bold text-slate-700">= {fmt(g.units, 'pcs')} {g.purchase_uom}</span>}
-                                        </td>
+                                                {ri === rows.length - 1 && (g.factor !== 1 || g.pr.length > 0) && <span className="block text-xs font-bold text-slate-700">PO line = {fmt(g.units, 'x')} {g.purchase_uom}</span>}
+                                            </td>
+                                        )}
                                         {ri === 0 && <td className={td} rowSpan={rows.length}>
                                             <div className="flex items-center gap-1"><span className="text-slate-400">₹</span>
                                                 <input className={`w-28 px-2 py-1.5 text-sm text-right border rounded ${!(rate > 0) ? 'border-amber-400 bg-amber-50' : 'border-slate-300'}`} type="number" min="0" step="any" value={p.rate ?? ''} onChange={e => setPrice(g.key, { rate: e.target.value, rateTyped: true })} aria-label={`Rate of ${g.label}`} />
@@ -340,6 +382,35 @@ export default function NewPurchaseOrderPage() {
                 </div>
             </div>
         </div>
+    );
+}
+
+// An item from requisitions: one Order qty (purchase units) for its requisition lines. Above what they need asks why on the spot;
+// below it covers the earliest needed-by first and the rest stays open (14 Dec 2026).
+function OrderQtyCell({ g, why, rowSpan, onQty, onReset, onWhy }) {
+    const value = g.typed == null ? String(g.need) : g.typed;
+    const bad = !(g.want > 0);
+    const less = !bad && g.want < g.need;
+    return (
+        <td className={`${td} text-right whitespace-nowrap`} rowSpan={rowSpan}>
+            <input className={`w-28 px-2 py-1.5 text-sm text-right border rounded ${bad ? 'border-rose-400 bg-rose-50' : g.extra > 0 ? 'border-amber-400 bg-amber-50' : 'border-slate-300'}`}
+                type="number" min="0" step="any" value={value} onChange={e => onQty(e.target.value)} aria-label={`Order quantity of ${g.label}`} />
+            <span className="ml-1 text-xs text-slate-500">{g.purchase_uom}</span>
+            <span className="block text-[11px] text-slate-500">requisitions need {fmt(g.need, 'x')} {g.purchase_uom}{g.factor !== 1 ? ` (${fmt(g.open, g.uom)} ${g.uom})` : ''}</span>
+            {g.typed != null && Number(g.typed) !== g.need && <button type="button" onClick={onReset} className="text-[11px] font-semibold text-indigo-700 hover:underline">back to {fmt(g.need, 'x')}</button>}
+            {g.extra > 0 && (
+                <div className="mt-1.5 ml-auto w-56 text-left rounded-lg border border-amber-300 bg-amber-50 px-2 py-1.5 whitespace-normal">
+                    <p className="text-[11px] font-bold text-amber-900">+{fmt(g.extra, 'x')} {g.purchase_uom} more than the requisitions — why? *</p>
+                    <select className={`mt-1 block w-full px-2 py-1 text-xs border rounded bg-white ${why.extra_reason ? 'border-slate-300' : 'border-rose-400'}`} value={why.extra_reason || ''} onChange={e => onWhy({ extra_reason: e.target.value })} aria-label={`Why more ${g.label} than the requisitions`}>
+                        <option value="">— pick the reason —</option>{EXTRA_REASONS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                    </select>
+                    {(why.extra_reason === 'OTHER' || why.extra_reason === 'ADVANCE') && <input className="mt-1 block w-full px-2 py-1 text-xs border border-slate-300 rounded" value={why.extra_note || ''} onChange={e => onWhy({ extra_note: e.target.value })} placeholder={why.extra_reason === 'ADVANCE' ? 'Which buyer / order? (optional)' : 'Describe the reason *'} aria-label={`Reason note for ${g.label}`} />}
+                    <p className="mt-1 text-[10px] text-amber-800">Planning counts it as on order, free for the next requisition.</p>
+                </div>
+            )}
+            {less && <span className="block text-[11px] font-semibold text-amber-800">less than the requisitions — the rest stays open</span>}
+            {!g.direct.length && !bad && g.units !== g.want && <span className="block text-xs font-bold text-slate-700">PO line = {fmt(g.units, 'x')} {g.purchase_uom} (whole units)</span>}
+        </td>
     );
 }
 
