@@ -121,7 +121,7 @@ function OrderSummary({ d, active, onPick }) {
             <p className="px-4 pt-3 pb-1 text-xs font-black uppercase tracking-wider text-slate-500">Summary — pieces of every pocket / lining part</p>
             <table className="w-full text-sm min-w-[820px]">
                 <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">
-                    <tr><th className="px-4 py-2">Fabric</th><th className="px-2 py-2 text-right">Order needs</th><th className="px-2 py-2 text-right" title="What the shell batches already cut need">Batches cut need</th><th className="px-2 py-2 text-right">Cut</th><th className="px-2 py-2 text-right">Handed</th><th className="px-2 py-2 text-right">In stock</th><th className="px-2 py-2 text-right">Still to cut</th><th className="px-2 py-2 text-right">At cutting</th><th className="px-4 py-2 text-right">Lays</th></tr>
+                    <tr><th className="px-4 py-2">Fabric</th><th className="px-2 py-2 text-right">Order needs</th><th className="px-2 py-2 text-right" title="What the shell batches already cut need">Batches cut need</th><th className="px-2 py-2 text-right">Cut</th><th className="px-2 py-2 text-right">Handed</th><th className="px-2 py-2 text-right">In stock</th><th className="px-2 py-2 text-right" title="Per size: the larger of Order needs and Batches cut need, less cut and moved">Still to cut</th><th className="px-2 py-2 text-right">At cutting</th><th className="px-4 py-2 text-right">Lays</th></tr>
                 </thead>
                 <tbody>{rows.map(({ f, t, cut, planned }) => (
                     <tr key={f.item_id} onClick={() => onPick(f.item_id)} className={`border-t border-slate-100 cursor-pointer hover:bg-indigo-50/40 ${active === f.item_id && d.fabrics.length > 1 ? 'bg-indigo-50/60' : ''}`}>
@@ -180,6 +180,7 @@ function StockGrid({ f, sizes, onCover }) {
         ['need', 'Order needs'], ['cut', 'Cut'], ...(f.cells.some(c => c.moved) ? [['moved', 'Moved between sizes']] : []), ['diff', 'Over / under cut'], ['batch_need', 'Batches cut need'], ['handed', 'Handed with batches'],
         ...(f.cells.some(c => c.replaced) ? [['replaced', 'Replaced']] : []), ['left', 'In stock'], ['to_cut', 'Still to cut'],
     ];
+    // Still to cut (15 Dec 2026, owner): against the larger of Order needs and Batches cut need per size — the backend's to_cut.
     const diffOf = (c) => (c ? (c.cut || 0) + (c.moved || 0) - (c.need || 0) : 0);   // + over the order, − short of it (moved pieces count)
     if (!f.cells.length) return <p className="text-sm text-slate-400">No pocket / lining parts for this fabric on the order.</p>;
     return (
@@ -280,7 +281,7 @@ function CoverDialog({ orderId, f, sizes, group, size, qty, onClose, onSaved }) 
     return (
         <Modal title={`${group.names.join(' · ')} — size ${size.name}: cover from other sizes`} onClose={onClose}>
             <div className="space-y-3 w-full">
-                <p className="text-sm text-slate-600">Size {size.name} still has <b>{nI(target.to_cut)}</b> to cut (order needs {nI(target.need)}, cut {nI(target.cut)}{target.moved ? `, moved ${signed(target.moved)}` : ''}). Pieces of any other size can cover it — say which sizes give how many. Nothing is cut; the pieces move from one size to the other in the pocket stock.</p>
+                <p className="text-sm text-slate-600">Size {size.name} still has <b>{nI(target.to_cut)}</b> to cut (order needs {nI(target.need)}{target.batch_need > target.need ? `, batches cut need ${nI(target.batch_need)} — the larger counts` : ''}, cut {nI(target.cut)}{target.moved ? `, moved ${signed(target.moved)}` : ''}). Pieces of any other size can cover it — say which sizes give how many. Nothing is cut; the pieces move from one size to the other in the pocket stock.</p>
                 {group.pids.length > 1 && (
                     <div className="flex flex-wrap gap-3 text-sm">{group.pids.map((pid, i) => (
                         <label key={pid} className="inline-flex items-center gap-1.5"><input type="checkbox" checked={parts.includes(pid)} onChange={e => setParts(e.target.checked ? [...parts, pid] : parts.filter(x => x !== pid))} /> {group.names[i]}</label>
