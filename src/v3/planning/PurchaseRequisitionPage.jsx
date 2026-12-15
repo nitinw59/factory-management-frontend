@@ -17,6 +17,7 @@ import { fmtDate, todayLocal } from '../salesOrders/SalesOrderStatusBadge';
 import { PR_STATUS, exportPrPdf, exportPrExcel } from './prShared';
 import StoreItemPicker from '../store/StoreItemPicker';
 import PoLink from '../components/PoLink';
+import { RequisitionChanges } from '../purchasing/RequisitionChanges';
 
 const EDITABLE = ['DRAFT', 'REJECTED'];
 const fmt = (v, uom) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: uom === 'pcs' ? 0 : 3 });
@@ -101,6 +102,8 @@ export default function PurchaseRequisitionPage() {
                 </span>
             </div>
             <ErrorBox text={error} />
+            {/* changes made outside this page after it reached purchasing (DTM match / clear / undo — 15 Dec 2026, migration 125) */}
+            <RequisitionChanges notices={pr.notices} canNote={pr.can_note_changes} onNoted={load} showPr={false} title="Changed by a DTM match — purchasing to note" />
             {pr.sent_back_lines > 0 && (
                 <div className="mb-3 text-sm bg-rose-50 border border-rose-200 text-rose-900 rounded-lg px-3 py-2">
                     <b>{pr.sent_back_lines} line(s) sent back by purchasing</b> — they no longer count as on order; their need is back {store ? 'on the reorder list' : 'on the buy list'}.

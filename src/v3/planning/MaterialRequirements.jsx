@@ -15,6 +15,7 @@ import autoTable from 'jspdf-autotable';
 import { loadLetterhead, drawPdfLetterhead } from '../components/letterhead';
 import PoLink from '../components/PoLink';
 import PoPriorityDialog from './PoPriorityDialog';
+import { DtmLineChips } from './DtmStockLinks';
 
 const fmt = (n, uom) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: uom === 'pcs' ? 0 : 2 });
 const dmy = (iso) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '');
@@ -66,7 +67,10 @@ function StatusLine({ it }) {
     const p = partsOf(it);
     const pos = (it.incoming_pos || []).filter(x => x.qty > 0);   // the POs that give this order something
     const onePo = pos.length === 1 ? ` ${String(pos[0].po_no).split('/').pop()}` : '';
-    const parts = [[p.po, `on PO${onePo}`, 'text-sky-700'], [p.pr, 'on requisition', 'text-sky-500'], [p.free, 'in free stock — allocate', 'text-blue-900'], [it.to_raise > 0.0005 ? p.raise : 0, 'to raise', 'text-rose-700']]
+    // 15 Dec 2026 (owner): a requisition not submitted yet reads "on requisition [draft]" — nobody has been asked to buy it.
+    // Draft lines are pegged last and never on a PO, so they are the tail of the requisition part.
+    const draft = Math.min(Math.max(it.pr_draft || 0, 0), p.pr);
+    const parts = [[p.po, `on PO${onePo}`, 'text-sky-700'], [p.pr - draft, 'on requisition', 'text-sky-500'], [draft, 'on requisition [draft]', 'text-amber-700'], [p.free, 'in free stock — allocate', 'text-blue-900'], [it.to_raise > 0.0005 ? p.raise : 0, 'to raise', 'text-rose-700']]
         .filter(([q]) => q > 0.0005);   // "to raise" only when planning says so: a closed order's gap is not bought (9 Dec 2026)
     // rounded as shown (fmtS), the last part takes up the rounding so the words add up to the headline (531 + 488 ≠ 1,018)
     const shown = (n) => (Math.abs(n) < 10 ? Math.round(n * 10) / 10 : Math.round(n));
@@ -196,7 +200,7 @@ function StatusBar({ it }) {
     const seg = (v, cls) => (v > 0 ? <span className={cls} style={{ width: `${(v / req) * 100}%` }} /> : null);
     const u = it.uom;
     const tip = [`Required ${fmt(it.required_display, u)} ${u}`, `Issued ${fmt(it.issued, u)}`, `Allocated ${fmt(it.allocated, u)}`, `On PO for this order ${fmt(po, u)}`,
-        `On requisition, not yet on a PO ${fmt(pr, u)}`, `Short ${fmt(it.shortfall, u)}`, `Still to raise ${fmt(it.to_raise, u)}`, it.from_stock > 0 ? `In free stock ${fmt(it.from_stock, u)}` : '',
+        `On requisition, not yet on a PO ${fmt(pr, u)}${it.pr_draft > 0.0005 ? ` (${fmt(Math.min(it.pr_draft, pr), u)} on a draft requisition — not submitted yet)` : ''}`, `Short ${fmt(it.shortfall, u)}`, `Still to raise ${fmt(it.to_raise, u)}`, it.from_stock > 0 ? `In free stock ${fmt(it.from_stock, u)}` : '',
         it.needed_by ? `Needed by ${dmy(it.needed_by)}` : '', 'Bar: issued (indigo) · allocated (green) · on PO (blue) · on requisition (light blue) · free stock to allocate (dark navy) · to raise (red)'].filter(Boolean).join('\n');
     return (
         <div title={tip} className="min-w-[190px]">
@@ -212,7 +216,7 @@ function StatusBar({ it }) {
 
 // Raise: the planner of the kind. Allocate: the store of the kind (19 Oct 2026) — fabric in whole rolls (Assign opens
 // the roll list; Rolls shows what the order holds and gives rolls back), trims by quantity.
-function Actions({ it, canRaise, canAlloc, onAllocate, onRelease, onRolls, onRaise, onLink, waiting, canLink }) {
+function Actions({ it, canRaise, canAlloc, onAllocate, onRolls, onRaise, onLink, waiting, canLink }) {
     const fabric = it.kind === 'FABRIC' && !it.by_metres;   // pocketing / lining (20 Oct 2026): by metres, like trims
     return (
         <span className="whitespace-nowrap">
@@ -222,8 +226,9 @@ function Actions({ it, canRaise, canAlloc, onAllocate, onRelease, onRolls, onRai
             {!waiting && canLink && it.kind === 'TRIM' && it.info?.dtm && it.shortfall > 0 && onLink && <button type="button" className="text-xs font-bold text-violet-700 hover:underline mr-3" onClick={() => onLink(it)}>In-house</button>}
             {fabric && canAlloc && it.shortfall > 0 && <button type="button" className="text-xs font-bold text-indigo-700 hover:underline mr-3" onClick={() => onRolls(it)}>Assign rolls</button>}
             {fabric && it.allocated > 0 && !(canAlloc && it.shortfall > 0) && <button type="button" className="text-xs font-bold text-slate-600 hover:underline" onClick={() => onRolls(it)}>Rolls</button>}
-            {!fabric && canAlloc && it.shortfall > 0 && !it.info?.dtm && <button type="button" className="text-xs font-bold text-indigo-700 hover:underline mr-3" onClick={() => onAllocate(it)}>Allocate</button>}
-            {!fabric && canAlloc && it.allocated > 0 && <button type="button" className="text-xs font-bold text-slate-600 hover:underline" onClick={() => onRelease(it)}>Release</button>}
+            {/* one button (15 Dec 2026, owner: "change allocate button to allocate/release"): the dialog switches between the two;
+                Release was only there once something was allocated, Allocate only while short */}
+            {!fabric && canAlloc && (it.allocated > 0 || (it.shortfall > 0 && !it.info?.dtm)) && <button type="button" className="text-xs font-bold text-indigo-700 hover:underline" onClick={() => onAllocate(it)}>Allocate / Release</button>}
         </span>
     );
 }
@@ -393,7 +398,7 @@ function DownloadMenu({ options }) {
     );
 }
 
-export default function MaterialRequirements({ data, kind, approved, showActions, canRaise, canAlloc, filter, view, onCell, onAllocate, onRelease, onRolls, onAllocateFree, onRaise, onLink, dtmWaiting, canLink, busy, order, priorityKinds, onChanged }) {
+export default function MaterialRequirements({ data, kind, approved, showActions, canRaise, canAlloc, filter, view, onCell, onAllocate, onRolls, onAllocateFree, onRaise, onLink, dtm, onDtmDone, canLink, busy, order, priorityKinds, onChanged }) {
     const items = data.items.filter(i => i.kind === kind);
     // "This order first on this PO" (9 Dec 2026): the chip's box opens the dialog; saved → the page reloads.
     const [priority, setPriority] = useState(null);   // { p, it, mode }
@@ -422,7 +427,8 @@ export default function MaterialRequirements({ data, kind, approved, showActions
     // 25 Oct 2026 (owner: the metre / piece totals and "N items on a PO due after needed-by" were "irrelevant data"):
     // the totals added unlike items together (thread metres + fabric metres), so they're gone; what's left is what to
     // act on — items still to raise, and items whose PO arrives too late — as count chips that filter the list.
-    const waitingOf = (it) => (it.kind === 'TRIM' ? dtmWaiting?.get(String(it.item_id)) : null);   // sent for DTM approval (3 Nov 2026)
+    // sent for DTM approval (3 Nov 2026): the link waiting on this need's line
+    const waitingOf = (it) => (it.kind === 'TRIM' ? dtm?.links.find(l => l.status === 'PENDING' && l.dtm_item_id === String(it.item_id)) : null);
     const lateText = late.map(it => `${nameOf(it)}: ${it.incoming_pos.filter(p => p.late).map(p => `${p.po_no} due ${p.due ? dmy(p.due) : '—'}`).join(', ')} — needed by ${dmy(it.needed_by)}`).join('\n');
     const chip = (key, n, cls, label, title) => (
         <button type="button" onClick={() => setCoverPick(coverPick === key ? '' : key)} title={coverPick === key ? 'Show all again' : title}
@@ -448,7 +454,7 @@ export default function MaterialRequirements({ data, kind, approved, showActions
     const nameCell = (it, g) => (
         <td className={`px-3 py-2 bg-white ${STICKY_COL}`}>
             <p className="font-semibold text-slate-800">{nameOf(it)}{!it.active && <span className="ml-1 text-[10px] font-bold text-rose-600">inactive</span>}</p>
-            {waitingOf(it) && <p className="mt-0.5"><span className="inline-block text-[11px] font-black px-2 py-0.5 rounded border bg-violet-100 text-violet-900 border-violet-300">Sent for DTM approval: {waitingOf(it).source_label} · {fmt(waitingOf(it).qty, waitingOf(it).uom)} {waitingOf(it).uom}</span></p>}
+            <DtmLineChips it={it} dtm={dtm} onDone={onDtmDone} />
             {subOf(it, g?.title) && <p className="text-[11px] text-slate-500">{subOf(it, g?.title)}</p>}
             {it.duplicate_note && <p className="mt-0.5 text-[11px] font-semibold text-amber-800 flex items-start gap-1"><AlertTriangle size={11} className="mt-0.5 shrink-0" />{it.duplicate_note}</p>}
         </td>
@@ -528,7 +534,7 @@ export default function MaterialRequirements({ data, kind, approved, showActions
                                             <td className="px-3 py-2 text-xs text-slate-700">{colourLinks(it)}</td>
                                             {reqCell(it)}
                                             <td className="px-3 py-2"><StatusBar it={it} /></td>
-                                            {showActions && <td className="px-3 py-2 text-right"><Actions it={it} onLink={onLink} canLink={canLink} waiting={Boolean(waitingOf(it))} canRaise={canRaise(it.kind)} canAlloc={canAlloc(it.kind)} onAllocate={onAllocate} onRelease={onRelease} onRolls={onRolls} onRaise={onRaise} /></td>}
+                                            {showActions && <td className="px-3 py-2 text-right"><Actions it={it} onLink={onLink} canLink={canLink} waiting={Boolean(waitingOf(it))} canRaise={canRaise(it.kind)} canAlloc={canAlloc(it.kind)} onAllocate={onAllocate} onRolls={onRolls} onRaise={onRaise} /></td>}
                                         </tr>
                                     )),
                                 ];
@@ -559,7 +565,7 @@ export default function MaterialRequirements({ data, kind, approved, showActions
                                     ))}
                                     {reqCell(it)}
                                     <td className="px-3 py-2"><StatusBar it={it} /></td>
-                                    {showActions && <td className="px-3 py-2 text-right"><Actions it={it} onLink={onLink} canLink={canLink} waiting={Boolean(waitingOf(it))} canRaise={canRaise(it.kind)} canAlloc={canAlloc(it.kind)} onAllocate={onAllocate} onRelease={onRelease} onRolls={onRolls} onRaise={onRaise} /></td>}
+                                    {showActions && <td className="px-3 py-2 text-right"><Actions it={it} onLink={onLink} canLink={canLink} waiting={Boolean(waitingOf(it))} canRaise={canRaise(it.kind)} canAlloc={canAlloc(it.kind)} onAllocate={onAllocate} onRolls={onRolls} onRaise={onRaise} /></td>}
                                 </tr>
                             ))}
                         </tbody>

@@ -16,6 +16,89 @@ const STATUS = {
 };
 const SOURCE = { PO: 'supplier code on PO', IN_HOUSE: 'in-house' };
 const th = 'px-3 py-2';
+const when = (ts) => (ts ? new Date(ts).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
+const colourText = (l) => (l.colours?.length ? l.colours.join(', ') : '');
+
+// 15 Dec 2026 (owner: "on line item there is no mention of garment for which it was approved or even there is no option to revoke
+// sent for approval or approved zipper"): what approving does, said before it is done — the garment colours, that the match stays
+// for repeat orders of this fabric, and the other colours of the order that already get the same item (SO 0011: light grey linked
+// to YKK CNC 156, the navy zipper).
+const approveText = (l) => [
+    `Approve? You have checked the shade against the fabric${l.dtm_reference ? ` (${l.dtm_reference})` : ''}.`,
+    `${l.source_label} becomes the ${l.quality} for ${colourText(l) || 'this need'} garments on ${l.order_no}${l.qty > 0 ? `, and ${fmt(l.qty, l.uom)} ${l.uom} is allocated` : ` — nothing is allocated (no stock); the whole need is bought under this code`}.`,
+    'The match stays for repeat orders of the same fabric.',
+    l.also_used_for?.length ? `CAREFUL: ${l.source_label} is already the item for ${l.also_used_for.join(', ')} on this order. After approving, these colours share the same item.` : '',
+].filter(Boolean).join('\n\n');
+const rejectAsk = (l, run) => ({ title: 'Reject the link', hint: `${l.source_label} for ${l.quality}${colourText(l) ? ` (${colourText(l)} garments)` : ''}. The order then buys this need instead.`, label: 'Reason *', placeholder: 'e.g. shade too dark on the fabric', run });
+// Clear (15 Dec 2026): the requisition share goes back to the need; refused while a PO holds it or stock is allocated / issued for it.
+const clearAsk = (n, run) => ({ title: `Clear the match of ${n.colour}`, hint: `${n.matched_code} stops being the ${n.quality} for ${n.colour} garments${n.dtm_reference ? ` (${n.dtm_reference})` : ''}; the need goes back to "to match". What is on an open requisition for it moves back to the need on the same requisition. Refused while it is on a purchase order, or allocated or issued for this colour.`, label: 'Reason *', placeholder: 'e.g. wrong shade picked', run });
+
+function ReasonModal({ ask, setAsk, error, busy }) {
+    if (!ask) return null;
+    return (
+        <Modal title={ask.title} onClose={() => setAsk(null)}>
+            <div className="space-y-3 w-[min(460px,92vw)]">
+                <p className="text-sm text-slate-600">{ask.hint}</p>
+                <Field label={ask.label}><input className={inputCls} autoFocus value={ask.reason || ''} onChange={e => setAsk({ ...ask, reason: e.target.value })} placeholder={ask.placeholder} /></Field>
+                <ErrorBox text={error} />
+                <div className="flex justify-end gap-2">
+                    <SecondaryButton onClick={() => setAsk(null)}>Back</SecondaryButton>
+                    <PrimaryButton disabled={!String(ask.reason || '').trim() || busy} onClick={() => ask.run(String(ask.reason).trim())}>Confirm</PrimaryButton>
+                </div>
+            </div>
+        </Modal>
+    );
+}
+const clearedText = (n, r) => `Match cleared: ${n.colour} no longer uses ${r?.code || n.matched_code}.${r?.moved?.length ? ` Moved back to the DTM need: ${r.moved.join('; ')}.` : ''}`;
+
+// On the Order BOM's trim line (15 Dec 2026): a link waiting for approval on the DTM need's line, a match on the real item's line —
+// what, for which garment colours, who and when — with Approve / Reject / Cancel and Clear match there, as in the DTM needs panel.
+export function DtmLineChips({ it, dtm, onDone }) {
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const [ask, setAsk] = useState(null);
+    if (!dtm || it.kind !== 'TRIM') return null;
+    const id = String(it.item_id);
+    const waiting = dtm.links.filter(l => l.status === 'PENDING' && l.dtm_item_id === id);
+    const matched = dtm.needs.filter(n => n.matched_item_id === id);
+    if (!waiting.length && !matched.length) return null;
+    const act = async (fn, msg) => {
+        setBusy(true); setError('');
+        try { const r = await fn(); setAsk(null); onDone?.(msg ? msg(r?.data) : ''); } catch (err) { setError(apiError(err, 'Failed.')); } finally { setBusy(false); }
+    };
+    const btn = 'text-[11px] font-bold hover:underline disabled:opacity-50 ml-2';
+    return (
+        <>
+            {waiting.map(l => (
+                <p key={l.id} className="mt-0.5 text-[11px] leading-snug">
+                    <span className="inline-block font-black px-2 py-0.5 rounded border bg-violet-100 text-violet-900 border-violet-300">
+                        Sent for DTM approval: {l.source_label} · {l.qty > 0 ? `${fmt(l.qty, l.uom)} ${l.uom} to allocate` : 'match only, buy all'}
+                    </span>
+                    <span className="block text-violet-900 mt-0.5">
+                        for {colourText(l) || '—'} garments{l.dtm_reference ? ` (${l.dtm_reference})` : ''} · {l.requested_by_name || '—'}, {when(l.requested_at)}
+                        {dtm.can_decide && <>
+                            <button type="button" disabled={busy} className={`${btn} text-emerald-700`} onClick={() => { if (window.confirm(approveText(l))) act(() => planningApi.approveDtmLink(l.id), () => `Approved: ${l.source_label} for ${colourText(l)} garments.`); }}>Approve</button>
+                            <button type="button" disabled={busy} className={`${btn} text-rose-700`} onClick={() => setAsk(rejectAsk(l, (reason) => act(() => planningApi.rejectDtmLink(l.id, reason), () => `Rejected: ${l.source_label} for ${colourText(l)} garments.`)))}>Reject</button>
+                        </>}
+                        {(dtm.can_decide || dtm.can_request) && <button type="button" disabled={busy} className={`${btn} text-slate-600`} onClick={() => { if (window.confirm(`Cancel the request? ${l.source_label} for ${colourText(l) || 'this need'} is no longer sent for approval; the need goes back to "to match".`)) act(() => planningApi.cancelDtmLink(l.id), () => `Request cancelled: ${l.source_label} for ${colourText(l)} garments.`); }}>Cancel request</button>}
+                    </span>
+                    {l.also_used_for?.length > 0 && <span className="block font-bold text-amber-800">Already the item for {l.also_used_for.join(', ')} on this order</span>}
+                </p>
+            ))}
+            {matched.map(n => (
+                <p key={n.stand_in_id} className="mt-0.5 text-[11px] leading-snug">
+                    <span className="inline-block font-black px-2 py-0.5 rounded border bg-emerald-50 text-emerald-800 border-emerald-300">Matched by DTM: {n.colour}{n.dtm_reference ? ` (${n.dtm_reference})` : ''}</span>
+                    <span className="block text-slate-600 mt-0.5">
+                        {n.quality} → {n.matched_code} · {SOURCE[n.source] || n.source || '—'}{n.matched_by_name ? ` · ${n.matched_by_name}` : ''}{n.matched_at ? `, ${when(n.matched_at)}` : ''}
+                        {dtm.can_clear && <button type="button" disabled={busy} className={`${btn} text-rose-700`} onClick={() => setAsk(clearAsk(n, (reason) => act(() => planningApi.clearDtmMatch(n.stand_in_id, reason), (r) => clearedText(n, r))))}>Clear match</button>}
+                    </span>
+                </p>
+            ))}
+            {!ask && <ErrorBox text={error} />}
+            <ReasonModal ask={ask} setAsk={setAsk} error={error} busy={busy} />
+        </>
+    );
+}
 
 export function DtmLinksPanel({ orderId, tick, onChanged, onLinks }) {
     const [d, setD] = useState(null);
@@ -23,7 +106,7 @@ export function DtmLinksPanel({ orderId, tick, onChanged, onLinks }) {
     const [error, setError] = useState('');
     const [ask, setAsk] = useState(null);   // { title, hint, label, run(reason) }
     const [open, setOpen] = useState(false);   // folded until clicked; the header says what is waiting
-    const load = useCallback(() => planningApi.dtmLinks(orderId).then(r => { setD(r.data); onLinks?.(r.data.links, r.data.can_request); }).catch(err => setError(apiError(err, 'Failed to load DTM needs.'))), [orderId]); // eslint-disable-line react-hooks/exhaustive-deps
+    const load = useCallback(() => planningApi.dtmLinks(orderId).then(r => { setD(r.data); onLinks?.(r.data); }).catch(err => setError(apiError(err, 'Failed to load DTM needs.'))), [orderId]); // eslint-disable-line react-hooks/exhaustive-deps
     useEffect(() => { load(); }, [load, tick]);
     const act = async (id, fn) => {
         setBusy(id); setError('');
@@ -49,26 +132,32 @@ export function DtmLinksPanel({ orderId, tick, onChanged, onLinks }) {
                     <p className="px-4 pt-1 pb-1 text-sm font-bold text-slate-700">In-house links</p>
                     <table className="w-full text-sm min-w-[860px]">
                         <thead className="text-left text-xs font-bold text-slate-500 uppercase tracking-wider bg-slate-50">
-                            <tr><th className={th}>Need</th><th className={th}>Stock item</th><th className={`${th} text-right`}>To allocate</th><th className={th}>Status</th><th className={th}>By</th><th className={`${th} w-44`} /></tr>
+                            <tr><th className={th}>Need</th><th className={th}>Garment colour</th><th className={th}>Stock item</th><th className={`${th} text-right`}>To allocate</th><th className={th}>Status</th><th className={th}>By</th><th className={`${th} w-44`} /></tr>
                         </thead>
                         <tbody>
                             {d.links.map(l => (
                                 <tr key={l.id} className="border-t border-slate-100 align-top">
                                     <td className={th}><span className="font-semibold text-slate-800">{l.quality}</span>{l.dtm_reference && <span className="block text-xs text-slate-500">{l.dtm_reference}</span>}</td>
-                                    <td className={th}>{l.source_label}{l.note && <span className="block text-xs text-slate-500">{l.note}</span>}</td>
+                                    <td className={th}>{colourText(l) || '—'}</td>
+                                    <td className={th}>{l.source_label}{l.note && <span className="block text-xs text-slate-500">{l.note}</span>}{l.also_used_for?.length > 0 && <span className="block text-xs font-bold text-amber-800">Already the item for {l.also_used_for.join(', ')} on this order</span>}</td>
                                     <td className={`${th} text-right tabular-nums whitespace-nowrap`}>{l.qty > 0 ? `${fmt(l.qty, l.uom)} ${l.uom}` : <span className="text-xs font-bold text-amber-800">Match only — buy all</span>}</td>
                                     <td className={th}><span className={`text-[11px] font-black px-2 py-0.5 rounded border ${STATUS[l.status][1]}`}>{STATUS[l.status][0]}</span>{l.decision_reason && <span className="block text-xs text-rose-700 mt-0.5">{l.decision_reason}</span>}</td>
-                                    <td className={`${th} text-xs text-slate-600`}>{l.requested_by_name || '—'}{l.decided_by_name && <span className="block">{l.status === 'CANCELLED' ? 'cancelled by' : 'decided by'} {l.decided_by_name}</span>}</td>
+                                    <td className={`${th} text-xs text-slate-600`}>{l.requested_by_name || '—'}{l.requested_at && <span className="block text-slate-400">{when(l.requested_at)}</span>}{l.decided_by_name && <span className="block">{l.status === 'CANCELLED' ? 'cancelled by' : 'decided by'} {l.decided_by_name}</span>}</td>
                                     <td className={`${th} text-right whitespace-nowrap`}>
                                         {l.status === 'PENDING' && d.can_decide && <>
-                                            <button type="button" disabled={busy === l.id} className="text-xs font-bold text-emerald-700 hover:underline mr-3 disabled:opacity-50" onClick={() => { if (window.confirm(`Approve? Checked the shade against the fabric: ${l.source_label} becomes the item for this fabric, ${l.qty > 0 ? `and ${fmt(l.qty, l.uom)} ${l.uom} is allocated to ${l.order_no}` : `— nothing is allocated (no stock); ${l.order_no} buys it under this code`}.`)) act(l.id, () => planningApi.approveDtmLink(l.id)); }}>Approve</button>
-                                            <button type="button" disabled={busy === l.id} className="text-xs font-bold text-rose-700 hover:underline mr-3 disabled:opacity-50" onClick={() => setAsk({ title: 'Reject the link', hint: `${l.source_label} for ${l.quality}. The order then buys this need instead.`, label: 'Reason *', placeholder: 'e.g. shade too dark on the fabric', run: (reason) => act(l.id, () => planningApi.rejectDtmLink(l.id, reason)) })}>Reject</button>
+                                            <button type="button" disabled={busy === l.id} className="text-xs font-bold text-emerald-700 hover:underline mr-3 disabled:opacity-50" onClick={() => { if (window.confirm(approveText(l))) act(l.id, () => planningApi.approveDtmLink(l.id)); }}>Approve</button>
+                                            <button type="button" disabled={busy === l.id} className="text-xs font-bold text-rose-700 hover:underline mr-3 disabled:opacity-50" onClick={() => setAsk(rejectAsk(l, (reason) => act(l.id, () => planningApi.rejectDtmLink(l.id, reason))))}>Reject</button>
                                         </>}
                                         {l.status === 'PENDING' && (d.can_decide || d.can_request) && <button type="button" disabled={busy === l.id} className="text-xs font-bold text-slate-600 hover:underline disabled:opacity-50" onClick={() => act(l.id, () => planningApi.cancelDtmLink(l.id))}>Cancel</button>}
                                     </td>
                                 </tr>
                             ))}
                         </tbody>
+                        <tfoot><tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-600">
+                            <td className={th} colSpan={3}>Total · {d.links.length} link(s){waiting ? ` · ${waiting} waiting` : ''}</td>
+                            <td className={`${th} text-right tabular-nums whitespace-nowrap`} title="Waiting and approved links; rejected and cancelled are left out">{[...new Set(d.links.map(l => l.uom))].map(u => `${fmt(d.links.filter(l => l.uom === u && l.status !== 'REJECTED' && l.status !== 'CANCELLED').reduce((t, l) => t + l.qty, 0), u)} ${u}`).join(' + ')}</td>
+                            <td colSpan={3} />
+                        </tr></tfoot>
                     </table>
                     <p className="px-4 pt-3 pb-1 text-sm font-bold text-slate-700">All DTM needs</p>
                 </>
@@ -84,9 +173,9 @@ export function DtmLinksPanel({ orderId, tick, onChanged, onLinks }) {
                             <td className={th}>{n.colour}</td>
                             <td className={`${th} text-xs text-slate-600`}>{n.dtm_reference}</td>
                             <td className={`${th} text-right tabular-nums whitespace-nowrap`}>{fmt(n.required, n.uom)} {n.uom}</td>
-                            <td className={th}>{n.matched_code ? <><b className="text-emerald-800">{n.matched_code}</b><span className="block text-xs text-slate-500">{SOURCE[n.source]}{n.matched_by_name ? ` · ${n.matched_by_name}` : ''}</span></> : <span className="text-amber-800 font-semibold">To match</span>}</td>
-                            <td className={`${th} text-right`}>{n.matched_item_id && d.can_decide && <button type="button" disabled={busy === n.stand_in_id} className="text-xs font-bold text-slate-600 hover:underline disabled:opacity-50"
-                                onClick={() => setAsk({ title: `Clear the match of ${n.colour}`, hint: `${n.matched_code} stops being used for this fabric. Refused if it is already allocated, issued, or on a requisition or PO.`, label: 'Reason *', placeholder: 'e.g. wrong shade picked', run: (reason) => act(n.stand_in_id, () => planningApi.clearDtmMatch(n.stand_in_id, reason)) })}>Clear</button>}</td>
+                            <td className={th}>{n.matched_code ? <><b className="text-emerald-800">{n.matched_code}</b><span className="block text-xs text-slate-500">{SOURCE[n.source]}{n.matched_by_name ? ` · ${n.matched_by_name}` : ''}{n.matched_at ? `, ${when(n.matched_at)}` : ''}</span></> : <span className="text-amber-800 font-semibold">To match</span>}</td>
+                            <td className={`${th} text-right`}>{n.matched_item_id && d.can_clear && <button type="button" disabled={busy === n.stand_in_id} className="text-xs font-bold text-slate-600 hover:underline disabled:opacity-50"
+                                onClick={() => setAsk(clearAsk(n, (reason) => act(n.stand_in_id, () => planningApi.clearDtmMatch(n.stand_in_id, reason))))}>Clear</button>}</td>
                         </tr>
                     ))}
                 </tbody>
@@ -97,19 +186,7 @@ export function DtmLinksPanel({ orderId, tick, onChanged, onLinks }) {
                 </tr></tfoot>
             </table>
             </>}
-            {ask && (
-                <Modal title={ask.title} onClose={() => setAsk(null)}>
-                    <div className="space-y-3 w-[min(460px,92vw)]">
-                        <p className="text-sm text-slate-600">{ask.hint}</p>
-                        <Field label={ask.label}><input className={inputCls} autoFocus value={ask.reason || ''} onChange={e => setAsk({ ...ask, reason: e.target.value })} placeholder={ask.placeholder} /></Field>
-                        <ErrorBox text={error} />
-                        <div className="flex justify-end gap-2">
-                            <SecondaryButton onClick={() => setAsk(null)}>Back</SecondaryButton>
-                            <PrimaryButton disabled={!String(ask.reason || '').trim() || busy != null} onClick={() => ask.run(ask.reason)}>Confirm</PrimaryButton>
-                        </div>
-                    </div>
-                </Modal>
-            )}
+            <ReasonModal ask={ask} setAsk={setAsk} error={error} busy={busy != null} />
         </div>
     );
 }

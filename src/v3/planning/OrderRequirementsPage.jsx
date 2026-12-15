@@ -20,6 +20,7 @@ import ReleaseForCuttingModal from './ReleaseForCuttingModal';
 import OrderMilestonesPanel from './OrderMilestonesPanel';
 import MaterialRequirements from './MaterialRequirements';
 import { DtmLinksPanel, DtmLinkModal } from './DtmStockLinks';
+import OrderChat from '../components/OrderChat';
 import { exportTrimReservationPdf } from './trimReservationPdf';
 import { downloadOrderBomV2 } from '../boms/bomV2';
 import { loadLetterhead, sheetWithLetterhead } from '../components/letterhead';
@@ -116,8 +117,9 @@ export default function OrderRequirementsPage() {
     const [check, setCheck] = useState(null);         // release check: items on no requisition and no PO
     const [linking, setLinking] = useState(null);     // DTM from in-house stock: the item being linked (3 Nov 2026)
     const [linksTick, setLinksTick] = useState(0);
-    const [dtmWaiting, setDtmWaiting] = useState(() => new Map());   // need → its link waiting for approval
-    const [canLink, setCanLink] = useState(false);   // In-house: the trim store and the purchase manager
+    const [dtm, setDtm] = useState(null);   // the DTM needs panel's data: links, needs, can_request, can_decide (15 Dec 2026: also on the lines)
+    const canLink = Boolean(dtm?.can_request);   // In-house: the trim store and the purchase manager
+    const [dtmNote, setDtmNote] = useState('');   // banner after acting on a DTM link or match from a line
     const [raising, setRaising] = useState(null);     // Raise dialog: the items (25 Oct 2026)
     const [raised, setRaised] = useState(null);       // banner after raising: { id, pr_no, count, added }
     const [busy, setBusy] = useState(false);
@@ -254,6 +256,9 @@ export default function OrderRequirementsPage() {
                 </div>
             )}
 
+            {/* one chat box per sales order (15 Dec 2026, migration 126): a floating button bottom right, the chat opens over the page */}
+            <OrderChat orderId={order.id} orderNo={order.order_no} />
+
             {/* Sticky tab bar; the Fabric / Trims tabs carry their filter and view on the right */}
             <div className="sticky top-14 z-20 -mx-1 px-1 bg-slate-50 flex flex-wrap items-end gap-1 border-b border-slate-200 mb-3">
                 {[...(matTabs.includes('FABRIC') ? [['FABRIC', `Fabric (${data.totals.fabric_items}${data.items.some(i => i.kind === 'FABRIC' && i.shortfall > 0) ? ` · ${data.items.filter(i => i.kind === 'FABRIC' && i.shortfall > 0).length} short` : ''})`]] : []),
@@ -288,15 +293,24 @@ export default function OrderRequirementsPage() {
             {raising && <RaiseDialog order={order} items={raising} onClose={() => setRaising(null)} onRaised={(r) => { setRaising(null); setRaised(r); load(); loadCheck(); }} />}
             {(tab === 'FABRIC' || tab === 'TRIM') && (
                 <>
-                {tab === 'TRIM' && approved && <DtmLinksPanel orderId={orderId} tick={linksTick} onChanged={load} onLinks={(ls, can) => { setCanLink(can); setDtmWaiting(new Map(ls.filter(l => l.status === 'PENDING').map(l => [String(l.dtm_item_id), l]))); }} />}
-                <MaterialRequirements key={tab} order={order} priorityKinds={perms?.plan_kinds || []} onChanged={load} onLink={setLinking} dtmWaiting={dtmWaiting} canLink={canLink} data={data} kind={tab} approved={approved} showActions={(myKinds.length > 0 || allocKinds.length > 0 || (tab === 'TRIM' && canLink)) && approved} canRaise={canRaise} canAlloc={canAlloc} busy={busy}
+                {tab === 'TRIM' && approved && <DtmLinksPanel orderId={orderId} tick={linksTick} onChanged={load} onLinks={setDtm} />}
+                {tab === 'TRIM' && dtmNote && (
+                    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
+                        <b>{dtmNote}</b>
+                        <button type="button" className="ml-auto text-xs font-bold text-slate-500 hover:underline" onClick={() => setDtmNote('')}>Dismiss</button>
+                    </div>
+                )}
+                <MaterialRequirements key={tab} order={order} priorityKinds={perms?.plan_kinds || []} onChanged={load} onLink={setLinking} dtm={approved ? dtm : null} onDtmDone={(msg) => { setDtmNote(msg || ''); setLinksTick(t => t + 1); load(); }} canLink={canLink} data={data} kind={tab} approved={approved} showActions={(myKinds.length > 0 || allocKinds.length > 0 || (tab === 'TRIM' && canLink)) && approved} canRaise={canRaise} canAlloc={canAlloc} busy={busy}
                     filter={fabFilter} view={fabView}
                     onCell={(item, colour) => setCell({ item, colour })}
                     onAllocateFree={allocateFree}
                     onRaise={(list) => { setRaised(null); setRaising(list); }}
                     onRolls={(it) => setRolls({ orderId: order.id, orderNo: order.order_no, itemId: it.item_id, label: it.label })}
-                    onAllocate={(it) => setTarget({ mode: 'allocate', orderId: order.id, orderNo: order.order_no, kind: it.kind, itemId: it.item_id, label: it.label, uom: it.uom, open: it.shortfall, allocated: it.allocated, free: it.free })}
-                    onRelease={(it) => setTarget({ mode: 'release', orderId: order.id, orderNo: order.order_no, kind: it.kind, itemId: it.item_id, label: it.label, uom: it.uom, open: it.shortfall, allocated: it.allocated, free: it.free })} />
+                    onAllocate={(it) => {   // Allocate / Release (15 Dec 2026): opens on Allocate when there is something to allocate, else Release
+                        const canAllocate = !it.info?.dtm;
+                        const mode = canAllocate && it.shortfall > 0 && it.free > 0 ? 'allocate' : it.allocated > 0 ? 'release' : canAllocate ? 'allocate' : 'release';
+                        setTarget({ mode, switchable: true, canAllocate, orderId: order.id, orderNo: order.order_no, kind: it.kind, itemId: it.item_id, label: it.label, uom: it.uom, open: it.shortfall, allocated: it.allocated, free: it.free });
+                    }} />
                 </>
             )}
 

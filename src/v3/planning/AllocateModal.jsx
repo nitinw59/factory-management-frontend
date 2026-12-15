@@ -8,14 +8,22 @@ import { Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox } from '../co
 
 const fmt = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 });
 
-// target: { mode: 'allocate' | 'release', orderId, orderNo, kind, itemId, label, uom, open, allocated, free }
+// target: { mode: 'allocate' | 'release', orderId, orderNo, kind, itemId, label, uom, open, allocated, free, switchable?, canAllocate? }
+// switchable (15 Dec 2026, owner: "change allocate button to allocate/release"): one button on the Order BOM line opens this with an
+// Allocate | Release switch; canAllocate false (a DTM need: allocated through In-house) leaves only Release.
+const maxOf = (target, mode) => (mode === 'allocate' ? Math.max(0, Math.min(target.open, target.free)) : target.allocated);
+const startQty = (target, mode) => { const m = maxOf(target, mode); return m > 0 ? String(target.uom === 'pcs' && mode === 'allocate' ? Math.floor(m + 1e-9) : m) : ''; };
+
 export default function AllocateModal({ target, onClose, onDone }) {
-    const allocating = target.mode === 'allocate';
-    const max = allocating ? Math.max(0, Math.min(target.open, target.free)) : target.allocated;
-    const [qty, setQty] = useState(max > 0 ? String(max) : '');
+    const [mode, setMode] = useState(target.mode);
+    const allocating = mode === 'allocate';
+    const max = maxOf(target, mode);
+    const [qty, setQty] = useState(() => startQty(target, target.mode));
     const [reason, setReason] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
+    const pick = (m) => { setMode(m); setQty(startQty(target, m)); setError(''); };
+    const canAllocate = target.canAllocate !== false, canRelease = target.allocated > 0;
 
     const save = async () => {
         setBusy(true); setError('');
@@ -30,9 +38,17 @@ export default function AllocateModal({ target, onClose, onDone }) {
     };
 
     return (
-        <Modal title={`${allocating ? 'Allocate' : 'Release'} — ${target.orderNo}`} onClose={onClose}>
+        <Modal title={`${target.switchable ? 'Allocate / Release' : allocating ? 'Allocate' : 'Release'} — ${target.orderNo}`} onClose={onClose}>
             <div className="space-y-3 w-[min(460px,85vw)]">
                 <p className="text-sm font-semibold text-slate-800">{target.label}</p>
+                {target.switchable && (
+                    <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden text-sm font-bold" role="group">
+                        {[['allocate', 'Allocate', canAllocate, 'Allocated through In-house for a DTM need'], ['release', 'Release', canRelease, 'Nothing allocated to release']].map(([m, label, can, why]) => (
+                            <button key={m} type="button" disabled={!can} title={can ? '' : why} onClick={() => pick(m)}
+                                className={`px-4 py-1.5 ${mode === m ? (m === 'allocate' ? 'bg-indigo-600 text-white' : 'bg-slate-700 text-white') : 'bg-white text-slate-700 hover:bg-slate-50'} disabled:opacity-40 disabled:cursor-not-allowed`}>{label}</button>
+                        ))}
+                    </div>
+                )}
                 <div className="grid grid-cols-3 gap-2 text-center text-xs">
                     <div className="bg-slate-50 rounded-lg py-2"><p className="text-slate-500">Still needed</p><p className="font-black text-slate-800">{fmt(target.open)} {target.uom}</p></div>
                     <div className="bg-slate-50 rounded-lg py-2"><p className="text-slate-500">Allocated</p><p className="font-black text-slate-800">{fmt(target.allocated)} {target.uom}</p></div>

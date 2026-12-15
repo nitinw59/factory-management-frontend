@@ -23,6 +23,7 @@ import { purchasingApi } from '../api/purchasingApi';
 import { settingsApi } from '../api/settingsApi';
 import { apiError } from '../api/mastersApi';
 import { PageHeader, Field, inputCls, PrimaryButton, ErrorBox, Loading } from '../components/ui';
+import { RequisitionChanges, ChangedChip } from './RequisitionChanges';
 import { fmtDate } from '../salesOrders/SalesOrderStatusBadge';
 import RequisitionLinePicker from './RequisitionLinePicker';
 import DirectItemsEditor, { directProblem, directPayload } from './DirectItemsEditor';
@@ -56,6 +57,7 @@ export default function NewPurchaseOrderPage() {
     const [addKind, setAddKind] = useState('');
     const [busy, setBusy] = useState('');                    // '' | 'DRAFT' | 'FINISH'
     const [canApprove, setCanApprove] = useState(false);     // factory admin: issues above the limit, approving as it issues
+    const [canNote, setCanNote] = useState(false);           // purchasing marks requisition changes noted (15 Dec 2026)
     const [error, setError] = useState('');
 
     useEffect(() => {
@@ -68,6 +70,7 @@ export default function NewPurchaseOrderPage() {
         }).catch(err => setError(apiError(err, 'Failed to load requisition lines.')));
         purchasingApi.suppliers().then(res => setSuppliers(res.data.filter(s => s.is_active))).catch(() => {});
         purchasingApi.permissions().then(res => setCanApprove(Boolean(res.data?.approve))).catch(() => {});
+        purchasingApi.requisitionNotices().then(res => setCanNote(Boolean(res.data?.can_note))).catch(() => {});
         settingsApi.addresses().then(res => { setAddresses(res.data); const d = res.data.find(a => a.is_default_delivery); if (d) setForm(f => ({ ...f, delivery_address_id: f.delivery_address_id || d.id })); }).catch(() => {});
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -217,6 +220,10 @@ export default function NewPurchaseOrderPage() {
     return (
         <div>
             <PageHeader title="New purchase order" subtitle="Supplier, the lines and their rates — then create the draft PO." />
+            {/* 15 Dec 2026 (migration 125): a picked line a DTM match changed after it reached purchasing — not blocking, noted here */}
+            <RequisitionChanges notices={picked.flatMap(l => l.notices || [])} canNote={canNote} title="Lines on this PO changed since the requisition reached you"
+                hint="A DTM match changed these requisition lines (item, merge or split). Check the item and quantity below, then mark noted."
+                onNoted={() => purchasingApi.openRequisitionLines().then(res => setLines(res.data)).catch(() => {})} />
 
             {/* 1 · supplier and delivery */}
             <div className="bg-white border border-slate-200 rounded-xl p-4 mb-4">
@@ -283,6 +290,7 @@ export default function NewPurchaseOrderPage() {
                                             {row.type === 'PR' ? <>
                                                 <Link to={`/v3/planning/purchase-requisitions/${row.l.pr_id}`} className="font-semibold text-indigo-700 hover:underline whitespace-nowrap">{row.l.pr_no} · line {row.l.line_no}</Link>
                                                 <span className="block text-slate-500 whitespace-nowrap">needed {fmtDate(row.l.needed_by)}{row.l.orders.length ? ` · ${row.l.orders.join(', ')}` : ''}</span>
+                                                <ChangedChip notices={row.l.notices} />
                                                 {(() => {   // what this requisition line gives the PO, from the order qty
                                                     const t = g.takes.get(row.l.id) || 0; const rem = Number(row.l.remaining);
                                                     return t + 1e-9 >= rem ? <span className="block text-slate-600 whitespace-nowrap">{fmt(rem, g.uom)} {g.uom} — all of it</span>

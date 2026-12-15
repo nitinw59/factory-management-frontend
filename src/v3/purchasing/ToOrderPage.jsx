@@ -14,6 +14,7 @@ import Modal from '../../shared/Modal';
 import { planningApi } from '../api/planningApi';
 import { fmtDate } from '../salesOrders/SalesOrderStatusBadge';
 import { useV3Live } from '../live';
+import { RequisitionChanges, ChangedChip } from './RequisitionChanges';
 
 const fmt = (v, uom) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: uom === 'pcs' ? 0 : 3 });
 const th = 'px-3 py-2', td = 'px-3 py-2';
@@ -36,7 +37,12 @@ export default function ToOrderPage() {
     const [closing, setClosing] = useState(false);   // the close dialog
     const [notice, setNotice] = useState('');
     useEffect(() => { planningApi.permissions().then(r => setCanClose(Boolean(r.data?.prApprove))).catch(() => {}); }, []);
-    const load = useCallback(() => purchasingApi.openRequisitionLines().then(r => setLines(r.data)).catch(err => setError(apiError(err, 'Failed to load the lines to order.'))), []);
+    // requisition changes to note (15 Dec 2026, migration 125): all of them on top — also lines already on a draft PO
+    const [changes, setChanges] = useState(null);
+    const load = useCallback(() => Promise.all([
+        purchasingApi.openRequisitionLines().then(r => setLines(r.data)).catch(err => setError(apiError(err, 'Failed to load the lines to order.'))),
+        purchasingApi.requisitionNotices().then(r => setChanges(r.data)).catch(() => setChanges(null)),
+    ]), []);
     useEffect(() => { load(); }, [load]);
     useV3Live(load);
     const isLate = (l) => Boolean(l.needed_by) && l.needed_by < today();
@@ -73,6 +79,7 @@ export default function ToOrderPage() {
         <div>
             <PageHeader title="To order" subtitle="Items on approved requisitions that are not yet on a purchase order, earliest need first. Tick the lines for one supplier and create the PO." />
             <ErrorBox text={error} />
+            <RequisitionChanges id="changes" notices={changes?.notices} canNote={changes?.can_note} onNoted={load} />
             {notice && <p className="mb-3 text-sm font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 whitespace-pre-line">{notice}</p>}
             <div className="flex flex-wrap items-center gap-2 mb-3">
                 <div className="w-72"><SearchInput value={search} onChange={setSearch} placeholder="Item, type, colour, order, requisition" /></div>
@@ -109,6 +116,7 @@ export default function ToOrderPage() {
                                     <td className={td}><input type="checkbox" checked={picked.has(l.id)} onChange={() => toggle(l.id)} aria-label={`Tick ${l.label}`} /></td>
                                     <td className={td}>
                                         <span className="font-semibold text-slate-800">{l.label}</span>
+                                        <ChangedChip notices={l.notices} />
                                         <span className="block text-xs text-slate-500">{l.type_name}{l.hsn_code ? ` · HSN ${l.hsn_code}` : ''}</span>
                                         {l.dtm_pending && <span className="mt-0.5 inline-block text-[11px] font-black px-1.5 py-0.5 rounded border bg-violet-50 text-violet-800 border-violet-300">DTM: code needed on the PO</span>}
                                         {l.not_needed_qty > 0 && <span className="block text-[11px] text-amber-800">{fmt(l.not_needed_qty, l.uom)} {l.uom} already covered by a firm PO</span>}
