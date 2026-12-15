@@ -338,6 +338,7 @@ const V3InsightsPage = lazyPage(() => import('./v3/insights/InsightsPage'));
 const V3OrderCostPage = lazyPage(() => import('./v3/insights/OrderCostPage'));
 const V3PackingPage = lazyPage(() => import('./v3/packing/PackingPage'));
 const V3ProblemsPage = lazyPage(() => import('./v3/problems/ProblemsPage'));
+const V3ChatMentionsPage = lazyPage(() => import('./v3/chat/ChatMentionsPage'));   // tagged in order chats (15 Dec 2026)
 const V3ProblemPage = lazyPage(() => import('./v3/problems/ProblemPage'));
 const V3PackOrderPage = lazyPage(() => import('./v3/packing/PackOrderPage'));
 const V3DispatchPage = lazyPage(() => import('./v3/packing/DispatchPage'));
@@ -511,6 +512,7 @@ const appRoutes = (
           <Route path="insights/cost/:orderId" element={<V3OrderCostPage />} />
           <Route path="packing" element={<V3PackingPage />} />
           <Route path="problems" element={<V3ProblemsPage />} />
+          <Route path="chat/mentions" element={<V3ChatMentionsPage />} />
           <Route path="problems/:id" element={<V3ProblemPage />} />
           <Route path="packing/orders/:orderId" element={<V3PackOrderPage />} />
           <Route path="packing/dispatches/:id" element={<V3DispatchPage />} />

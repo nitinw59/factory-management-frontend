@@ -8,6 +8,8 @@ export const workApi = {
     search: (q) => api.get('/v3/search', { params: { q } }),
     // one chat box per sales order (15 Dec 2026, migration 126): every signed-in user reads and writes
     orderMessages: (id) => api.get(`/v3/orders/${id}/messages`),
-    postOrderMessage: (id, body) => api.post(`/v3/orders/${id}/messages`, { body }),
+    postOrderMessage: (id, body, { replyTo = null, mentionIds = [] } = {}) => api.post(`/v3/orders/${id}/messages`, { body, reply_to_id: replyTo, mention_ids: mentionIds }),
+    chatPeople: () => api.get('/v3/chat/people'),       // who can be tagged (office users)
+    chatMentions: () => api.get('/v3/chat/mentions'),   // where I was tagged
     readOrderMessages: (id, lastId) => api.post(`/v3/orders/${id}/messages/read`, { last_id: lastId }),
 };
