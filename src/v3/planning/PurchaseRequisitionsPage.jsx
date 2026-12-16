@@ -100,6 +100,7 @@ export default function PurchaseRequisitionsPage({ purpose }) {
                                                 {r.on_po_lines + r.part_po_lines > 0 && <span className="font-semibold text-indigo-700">{r.on_po_lines + r.part_po_lines} on PO</span>}
                                                 {live && r.not_on_po_lines > 0 && <span className="font-semibold text-amber-700">{r.not_on_po_lines} not on PO</span>}
                                                 {r.not_needed_lines > 0 && <span className="font-semibold text-rose-700">{r.not_needed_lines} not needed</span>}
+                                                {r.bom_drop_lines > 0 && <span className="font-semibold text-rose-700">{r.bom_drop_lines} no longer on the order's BOM</span>}
                                                 {r.closed_lines > 0 && <span className="text-slate-500">{r.closed_lines} closed / rejected</span>}
                                                 {live && r.line_count > 0 && r.not_on_po_lines + r.part_po_lines === 0 && r.status === 'APPROVED' && <span className="font-semibold text-emerald-700">all ordered</span>}
                                             </span>

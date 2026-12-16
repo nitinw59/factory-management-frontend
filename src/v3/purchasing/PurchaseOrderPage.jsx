@@ -28,6 +28,7 @@ import RequisitionLinePicker from './RequisitionLinePicker';
 import DirectItemsEditor, { directProblem, directPayload } from './DirectItemsEditor';
 import { GRN_STATUS } from './grnShared';
 import { useSeesPrices } from '../V3Access';
+import { PoBomDrops } from './bomDrop';   // lines its orders' BOMs no longer need (16 Dec 2026)
 
 const fmt = (v, uom) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: uom === 'pcs' ? 0 : 3 });
 const ACTION = { CREATED: 'Created', EDITED: 'Edited', ISSUED: 'Issued', REVISED: 'Revised', CANCELLED: 'Cancelled', SHORT_CLOSED: 'Short-closed', DOCUMENT: 'Document', RECEIPT: 'Goods received', RETURNED: 'Returned to supplier',
@@ -88,6 +89,9 @@ export default function PurchaseOrderPage() {
 
     const load = useCallback(() => purchasingApi.order(id).then(res => setPo(res.data)).catch(err => setError(apiError(err, 'Failed to load the purchase order.'))), [id]);
     useEffect(() => { load(); purchasingApi.permissions().then(res => { setCanManage(res.data.manage); setCanReceive(res.data.receive); setCanApprove(!!res.data.approve); }).catch(() => {}); }, [load]);
+    // (16 Dec 2026) this PO's lines an order's BOM no longer needs (not yet delivered): reduce them or agree it with the supplier
+    const [bomDrops, setBomDrops] = useState(null);
+    useEffect(() => { purchasingApi.bomDrops({ po_id: id }).then(r => setBomDrops(r.data)).catch(() => setBomDrops(null)); }, [id, po?.revision_no, po?.status]);
 
     if (!po) return <div>{error ? <ErrorBox text={error} /> : <Loading />}</div>;
     const editable = canManage && ['DRAFT', 'ISSUED'].includes(po.status);
@@ -213,6 +217,7 @@ export default function PurchaseOrderPage() {
                 </span>
             </div>
             <ErrorBox text={error} />
+            <PoBomDrops rows={bomDrops} title="Lines on this PO no longer on the order's BOM" />
 
             <div className="grid md:grid-cols-2 gap-3 mb-4">
                 <div className="bg-white border border-slate-200 rounded-xl p-4 text-sm">

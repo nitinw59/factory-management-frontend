@@ -363,7 +363,7 @@ export default function CutBatchPage() {
                                 <td className="px-3 py-2 text-lg font-black" title="Number on the pieces">{placeOf && nosSorted[at] !== r.floor_roll_no ? <span className="text-indigo-700">{nosSorted[at]}<span className="block text-[10px] font-semibold text-slate-400 line-through">{r.floor_roll_no}</span></span> : r.floor_roll_no}</td>
                                 <td className="px-3 py-2 font-semibold">{r.roll_no}{r.end_bit_id && <span className="ml-1 text-[10px] font-black px-1.5 py-0.5 rounded border bg-amber-50 text-amber-800 border-amber-300">lay piece of roll {r.parent_roll_no}</span>}<span className="block text-xs font-normal text-slate-500">{r.dye_lot ? `lot ${r.dye_lot} · ` : ''}{r.fabric_label}</span></td>
                                 <td className="px-3 py-2 text-xs">{r.colour}<span className="block text-slate-500">{r.parts.map(p => p.part_name).join(', ')}</span></td>
-                                <td className="px-3 py-2 text-right tabular-nums">{fmt(r.metres)} {r.uom}{r.extra_m > 0 && <span className="block text-[11px] font-semibold text-emerald-700" title="Found by re-measuring its end bit — the roll had more than its label">+{fmt(r.extra_m)} extra</span>}</td>
+                                <td className="px-3 py-2 text-right tabular-nums">{fmt(r.metres)} {r.uom}{r.extra_m > 0 && <span className="block text-[11px] font-semibold text-emerald-700" title="The roll had more than its label — entered when cut, or found by re-measuring its end bit">+{fmt(r.extra_m)} extra</span>}</td>
                                 <td className="px-3 py-2 text-right tabular-nums font-bold">{r.lays ?? '—'}</td>
                                 <td className="px-3 py-2 text-right tabular-nums font-bold">{r.garments || '—'}</td>
                                 <td className="px-3 py-2 text-right tabular-nums">{r.expected_m != null ? fmt(r.expected_m) : '—'}</td>
@@ -372,7 +372,7 @@ export default function CutBatchPage() {
                                 <td className="px-3 py-2 text-right tabular-nums">{r.short_m ? fmt(r.short_m) : '—'}</td>
                                 <td className={`px-3 py-2 text-right tabular-nums ${r.unaccounted_m != null && r.unaccounted_m > Math.max(0.05, r.metres * 0.03) ? 'text-rose-700 font-bold' : ''}`}>{r.unaccounted_m != null ? <>{fmt(r.unaccounted_m)}{r.unaccounted_pct ? <span className="block text-[11px]">{r.unaccounted_pct} %</span> : null}</> : '—'}</td>
                                 <td className="px-3 py-2 text-right whitespace-nowrap">
-                                    {perms.cut && open && <button type="button" className="text-sm font-semibold text-indigo-700 hover:underline mr-2" onClick={() => { setFormError(''); setCut({ roll: r, lays: r.lays ? String(r.lays) : '', end: r.end_bit_m ? String(r.end_bit_m) : '', short: r.short_m ? String(r.short_m) : '', reason: '', endAuto: !r.end_bit_m }); }}><Scissors size={13} className="inline" /> {r.lays ? 'Re-cut' : 'Cut'}</button>}
+                                    {perms.cut && open && <button type="button" className="text-sm font-semibold text-indigo-700 hover:underline mr-2" onClick={() => { setFormError(''); setCut({ roll: r, lays: r.lays ? String(r.lays) : '', end: r.lays ? String(r.end_bit_m || 0) : '', kind: r.extra_m > 0 ? 'EXTRA' : 'SHORT', diff: r.lays ? String(r.extra_m > 0 ? r.extra_m : (r.short_m || 0)) : '', diffAuto: !r.lays, reason: '', pin: '' }); }}><Scissors size={13} className="inline" /> {r.lays ? 'Re-cut' : 'Cut'}</button>}
                                     {perms.manage && open && r.lays > 0 && <button type="button" className="text-sm font-semibold text-rose-700 hover:underline mr-1" onClick={() => { setFormError(''); setUncut({ roll: r, reason: '' }); }}><Undo2 size={13} className="inline" /> Undo cut</button>}
                                     {perms.manage && open && !r.lays && <button type="button" className="p-1 text-rose-500" aria-label={`Remove roll ${r.roll_no}`} onClick={() => { if (window.confirm(`Remove roll ${r.roll_no} from the batch?`)) run(() => cuttingApi.removeRoll(id, r.id)); }}><Trash2 size={14} /></button>}
                                 </td>
@@ -445,46 +445,56 @@ export default function CutBatchPage() {
             )}
             {cut && (() => {
                 const cutLay = perLay(b.layer_length_in, cut.roll.uom);
-                const taken = Math.round((cut.roll.metres + (cut.roll.extra_m || 0)) * 1000) / 1000;   // + extra found by re-measuring its end bit (31 Oct 2026)
-                // Suggested end bit (20 Oct 2026): what the lays leave of the roll — taken − lays × layer − short, ≥ 0.
-                // Fills the End bit box while it hasn't been typed in (endAuto); typing stops it, "Use" puts it back.
-                const suggestEnd = (lays, short) => (cutLay && Number(lays) > 0
-                    ? Math.max(0, Math.round((taken - Number(lays) * cutLay - (Number(short) || 0)) * 100) / 100) : null);
-                const withSuggestion = (next) => {
-                    if (!next.endAuto) return next;
-                    const s = suggestEnd(next.lays, next.short);
-                    return { ...next, end: s == null ? '' : String(s) };
+                const u = cut.roll.uom;
+                const r3 = (x) => Math.round(x * 1000) / 1000;
+                // Cut form (16 Dec 2026): lays, then the measured end bit; what is left of the roll's label is worked out
+                // as Short (the roll had less) or Extra (it had more). The cutter can overwrite it; "Use worked out" puts it back.
+                const worked = (c) => {
+                    if (!cutLay || !(Number(c.lays) > 0) || c.end === '' || !Number.isFinite(Number(c.end))) return null;
+                    const rem = r3(cut.roll.metres - Number(c.lays) * cutLay - Number(c.end));
+                    return { kind: rem < 0 ? 'EXTRA' : 'SHORT', amt: Math.abs(rem) };
                 };
-                const suggested = suggestEnd(cut.lays, cut.short);
-                const overRoll = cutLay && Number(cut.lays) > 0 && Number(cut.lays) * cutLay + (Number(cut.short) || 0) > taken + 0.005;
+                const follow = (next) => {
+                    if (!next.diffAuto) return next;
+                    const w = worked(next);
+                    return { ...next, kind: w ? w.kind : next.kind, diff: w ? String(w.amt) : '' };
+                };
+                const w = worked(cut);
+                const diff = Number(cut.diff) || 0;
+                const short = cut.kind === 'SHORT' ? diff : 0;
+                const extra = cut.kind === 'EXTRA' ? diff : 0;
+                const freeExtra = Math.max(cut.roll.extra_m || 0, r3(cut.roll.metres * 0.05));
+                const needPin = extra > freeExtra + 1e-9;
+                const offWorked = w && !cut.diffAuto && (w.kind !== cut.kind || Math.abs(w.amt - diff) > 0.005);
+                const un = cutLay && Number(cut.lays) > 0 ? r3(cut.roll.metres + extra - Number(cut.lays) * cutLay - (Number(cut.end) || 0) - short) : null;
                 return (
                 <Modal title={`${cut.roll.lays ? 'Re-cut' : 'Cut'} roll ${cut.roll.floor_roll_no} (tag ${cut.roll.roll_no})`} onClose={() => setCut(null)}>
                     <div className="space-y-3 w-[min(460px,88vw)]">
-                        <p className="text-sm text-slate-600">{fmt(cut.roll.metres)} {cut.roll.uom}{cut.roll.extra_m > 0 ? ` + ${fmt(cut.roll.extra_m)} extra` : ''}{cutLay ? <> · layer {fmt(cutLay, 2)} {cut.roll.uom} → up to {Math.floor((taken - (cut.endAuto ? 0 : Number(cut.end) || 0) - (Number(cut.short) || 0)) / cutLay + 0.001)} lays</> : ' · weighed fabric: no lay-length check'}. Parts: {cut.roll.parts.map(p => p.part_name).join(', ')}.</p>
+                        <p className="text-sm text-slate-600">{fmt(cut.roll.metres)} {u} on the label{cutLay ? <> · layer {fmt(cutLay, 2)} {u} → {Math.floor(cut.roll.metres / cutLay + 0.001)} lays on the label</> : ' · weighed fabric: no lay-length check'}. Parts: {cut.roll.parts.map(p => p.part_name).join(', ')}.</p>
                         <div className="grid grid-cols-3 gap-3">
-                            <Field label="Lays made *" hint={Number(cut.lays) > 0 ? `${Number(cut.lays) * b.ratio_sum} garments${cutLay ? ` · ${fmt(Number(cut.lays) * cutLay, 2)} ${cut.roll.uom}` : ''}` : ' '}><input className={inputCls} type="number" min="1" step="1" value={cut.lays} onChange={e => setCut(withSuggestion({ ...cut, lays: e.target.value }))} autoFocus /></Field>
-                            <Field label={`End bit (${cut.roll.uom})`} hint={<>
-                                {suggested != null && (cut.endAuto
-                                    ? <span className="block font-semibold text-indigo-700">Suggested from the lays</span>
-                                    : Math.abs((Number(cut.end) || 0) - suggested) > 0.005 && <span className="block font-semibold text-slate-600">Suggested {fmt(suggested, 2)} {cut.roll.uom} · <button type="button" className="text-indigo-700 hover:underline" onClick={() => setCut({ ...cut, end: String(suggested), endAuto: true })}>Use</button></span>)}
-                                {cut.roll.end_bit_id ? 'Left of the lay piece: a new lay piece (under 0.3 m written off)' : 'Torn into a replacement reserve + a lay piece, tagged'}
-                            </>}><input className={inputCls} type="number" min="0" step="any" value={cut.end} onChange={e => setCut({ ...cut, end: e.target.value, endAuto: e.target.value === '' })} /></Field>
-                            <Field label={`Short (${cut.roll.uom})`} hint="Roll had less than its label"><input className={inputCls} type="number" min="0" step="any" value={cut.short} onChange={e => setCut(withSuggestion({ ...cut, short: e.target.value }))} /></Field>
+                            <Field label="Lays made *" hint={Number(cut.lays) > 0 ? `${Number(cut.lays) * b.ratio_sum} garments${cutLay ? ` · ${fmt(Number(cut.lays) * cutLay, 2)} ${u}` : ''}` : ' '}><input className={inputCls} type="number" min="1" step="1" value={cut.lays} onChange={e => setCut(follow({ ...cut, lays: e.target.value }))} autoFocus /></Field>
+                            <Field label={`End bit (${u}) *`} hint={cut.roll.end_bit_id ? 'Measured. Left of the lay piece: a new lay piece (under 0.3 m written off)' : 'Measured, 0 if none. Torn into a replacement reserve + a lay piece, tagged'}><input className={inputCls} type="number" min="0" step="any" value={cut.end} onChange={e => setCut(follow({ ...cut, end: e.target.value }))} /></Field>
+                            <Field label={`${cut.kind === 'EXTRA' ? 'Extra' : 'Short'} (${u})`} hint={<>
+                                <span className="block">{cut.kind === 'EXTRA' ? 'Roll had more than its label' : 'Roll had less than its label'}</span>
+                                {cut.diffAuto && w && <span className="block font-semibold text-indigo-700">Worked out from lays + end bit</span>}
+                                {cutLay && cut.diffAuto && !w && <span className="block text-slate-500">Enter lays and end bit</span>}
+                                {offWorked && <span className="block font-semibold text-slate-600">Worked out: {w.kind === 'EXTRA' ? 'extra' : 'short'} {fmt(w.amt, 2)} {u} · <button type="button" className="text-indigo-700 hover:underline" onClick={() => setCut(follow({ ...cut, diffAuto: true }))}>Use worked out</button></span>}
+                            </>}>
+                                <div className="flex gap-1">
+                                    <select className={`${inputCls} !w-auto !px-1.5`} aria-label="Short or extra" value={cut.kind} onChange={e => setCut({ ...cut, kind: e.target.value, diffAuto: false })}><option value="SHORT">Short</option><option value="EXTRA">Extra</option></select>
+                                    <input className={`${inputCls} min-w-0`} type="number" min="0" step="any" value={cut.diff} aria-label={cut.kind === 'EXTRA' ? 'Extra' : 'Short'} onChange={e => setCut({ ...cut, diff: e.target.value, diffAuto: false })} />
+                                </div>
+                            </Field>
                         </div>
-                        {overRoll && <p className="text-xs font-semibold text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">{cut.lays} lays need {fmt(Number(cut.lays) * cutLay, 2)} {cut.roll.uom}{Number(cut.short) > 0 ? ` + ${fmt(Number(cut.short), 2)} short` : ''} — more than the {fmt(cut.roll.metres)} {cut.roll.uom} roll. Check the lays.</p>}
-                        {(() => {   // what is left unaccounted with these numbers (warned above 3 %, never blocked)
-                            if (!cutLay || !(Number(cut.lays) > 0)) return null;
-                            const un = cut.roll.metres - Number(cut.lays) * cutLay - (Number(cut.end) || 0) - (Number(cut.short) || 0);
-                            return un > Math.max(0.05, cut.roll.metres * 0.03)
-                                ? <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">{fmt(un, 2)} {cut.roll.uom} not accounted for ({fmt((un / cut.roll.metres) * 100, 1)} % of the roll) — enter the end bit left on the roll, or what the roll was short.</p>
-                                : null;
-                        })()}
+                        {needPin && <Field label="Supervisor's override password *" hint={`Extra above 5 % of the label (${fmt(freeExtra, 2)} ${u}) needs a supervisor`}><input className={inputCls} type="password" autoComplete="off" value={cut.pin} onChange={e => setCut({ ...cut, pin: e.target.value })} /></Field>}
+                        {un != null && un < -0.01 && <p className="text-xs font-semibold text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">{cut.lays} lays ({fmt(Number(cut.lays) * cutLay, 2)} {u}) + end bit {fmt(Number(cut.end) || 0, 2)} {u}{short ? ` + ${fmt(short, 2)} short` : ''} come to more than the {fmt(cut.roll.metres + extra, 2)} {u} roll{extra ? ' with its extra' : ''}. Check the lays, or enter the extra.</p>}
+                        {un != null && un > Math.max(0.05, cut.roll.metres * 0.03) && <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">{fmt(un, 2)} {u} not accounted for ({fmt((un / cut.roll.metres) * 100, 1)} % of the roll) — check the end bit, or what the roll was short.</p>}
                         {cut.roll.lays && <Field label="Reason for correcting *"><input className={inputCls} value={cut.reason} onChange={e => setCut({ ...cut, reason: e.target.value })} /></Field>}
                         <ErrorBox text={formError} />
                         <div className="flex justify-end gap-2">
                             <SecondaryButton onClick={() => setCut(null)}>Back</SecondaryButton>
-                            <PrimaryButton onClick={() => run(() => cuttingApi.cutRoll(id, cut.roll.id, { lays: Number(cut.lays), end_bit_m: cut.end === '' ? undefined : Number(cut.end), short_m: cut.short === '' ? undefined : Number(cut.short), reason: cut.reason || undefined }), () => setCut(null))}
-                                busy={busy} disabled={busy || !(Number(cut.lays) > 0) || (cut.roll.lays && !cut.reason.trim())}>Save</PrimaryButton>
+                            <PrimaryButton onClick={() => run(() => cuttingApi.cutRoll(id, cut.roll.id, { lays: Number(cut.lays), end_bit_m: Number(cut.end) || 0, short_m: short, extra_m: extra, supervisor_pin: needPin ? cut.pin : undefined, reason: cut.reason || undefined }), () => setCut(null))}
+                                busy={busy} disabled={busy || !(Number(cut.lays) > 0) || cut.end === '' || (needPin && !cut.pin) || (cut.roll.lays && !cut.reason.trim())}>Save</PrimaryButton>
                         </div>
                     </div>
                 </Modal>

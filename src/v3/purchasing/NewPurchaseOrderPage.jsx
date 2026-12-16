@@ -30,6 +30,7 @@ import DirectItemsEditor, { directProblem, directPayload } from './DirectItemsEd
 import DtmCodeField from './DtmCodeField';
 import GstSelect from '../components/GstSelect';
 import { EXTRA_REASONS } from './poShared';
+import { orderableLines, BomDropChip } from './bomDrop';   // (16 Dec 2026) only what the orders' BOMs still need
 
 const fmt = (v, uom) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: uom === 'pcs' ? 0 : 3 });
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -62,9 +63,13 @@ export default function NewPurchaseOrderPage() {
 
     useEffect(() => {
         purchasingApi.openRequisitionLines().then(res => {
-            setLines(res.data);
+            // (16 Dec 2026) only what the orders' BOMs still need: lines no longer needed are left out, partly dropped ones capped
+            const usable = orderableLines(res.data);
+            setLines(usable);
             const wanted = (params.get('lines') || '').split(',').filter(Boolean);
-            const got = res.data.filter(l => wanted.includes(String(l.id)));
+            const left = res.data.filter(l => wanted.includes(String(l.id)) && !usable.some(u => u.id === l.id));
+            if (left.length) setError(`${left.length} line(s) left off: no longer on the order's BOM (${left.map(l => `${l.pr_no} line ${l.line_no}`).join(', ')}) — close them on To order.`);
+            const got = usable.filter(l => wanted.includes(String(l.id)));
             if (got.length) { setPicks(new Map(got.map(l => [l.id, String(l.remaining)]))); setAddKind(got[0].kind); }
             else setShowAdd(true);   // nothing picked yet: start with the open lines
         }).catch(err => setError(apiError(err, 'Failed to load requisition lines.')));
@@ -223,7 +228,7 @@ export default function NewPurchaseOrderPage() {
             {/* 15 Dec 2026 (migration 125): a picked line a DTM match changed after it reached purchasing — not blocking, noted here */}
             <RequisitionChanges notices={picked.flatMap(l => l.notices || [])} canNote={canNote} title="Lines on this PO changed since the requisition reached you"
                 hint="A DTM match changed these requisition lines (item, merge or split). Check the item and quantity below, then mark noted."
-                onNoted={() => purchasingApi.openRequisitionLines().then(res => setLines(res.data)).catch(() => {})} />
+                onNoted={() => purchasingApi.openRequisitionLines().then(res => setLines(orderableLines(res.data))).catch(() => {})} />
 
             {/* 1 · supplier and delivery */}
             <div className="bg-white border border-slate-200 rounded-xl p-4 mb-4">
@@ -291,6 +296,7 @@ export default function NewPurchaseOrderPage() {
                                                 <Link to={`/v3/planning/purchase-requisitions/${row.l.pr_id}`} className="font-semibold text-indigo-700 hover:underline whitespace-nowrap">{row.l.pr_no} · line {row.l.line_no}</Link>
                                                 <span className="block text-slate-500 whitespace-nowrap">needed {fmtDate(row.l.needed_by)}{row.l.orders.length ? ` · ${row.l.orders.join(', ')}` : ''}</span>
                                                 <ChangedChip notices={row.l.notices} />
+                                                <BomDropChip drop={row.l.bom_drop} uom={row.l.uom} />
                                                 {(() => {   // what this requisition line gives the PO, from the order qty
                                                     const t = g.takes.get(row.l.id) || 0; const rem = Number(row.l.remaining);
                                                     return t + 1e-9 >= rem ? <span className="block text-slate-600 whitespace-nowrap">{fmt(rem, g.uom)} {g.uom} — all of it</span>

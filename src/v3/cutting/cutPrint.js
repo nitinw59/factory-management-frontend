@@ -2,8 +2,8 @@
 // 2.0 cut sheet; there is a lay sheet in 2.0, we must build it in 3.0").
 //
 // Lay sheet (A5 portrait, 2.0's "Lay Sheet (A5)"): printed for the cutting table before cutting — batch, layer
-// length, size ratio, the rolls with the fabric assigned and the most lays each can give, and blank Lays / Short /
-// End bit / Cons boxes plus a summary to fill in by hand; printed after cutting the boxes come filled.
+// length, size ratio, the rolls with the fabric assigned and the most lays each can give, and blank Lays / End bit /
+// Short or extra / Cons boxes plus a summary to fill in by hand; printed after cutting the boxes come filled.
 //
 // Cut sheet (A4 landscape, 2.0's "Cutting Report" + 3.0's checks): per roll — taken, lays, garments by size, pieces,
 // fabric used by the lays, end bit, unaccounted fabric, consumption per garment against the BOM — with totals; the
@@ -79,6 +79,9 @@ function letterhead(doc, { company, assets, title, x0, width, y = 10, batch = nu
 const GRID = { theme: 'grid', styles: { textColor: 0, lineColor: 0, lineWidth: 0.1 }, headStyles: { fillColor: [235, 238, 243], textColor: 0, fontStyle: 'bold', lineColor: 0, lineWidth: 0.1, halign: 'center' } };
 
 // ── Lay sheet ────────────────────────────────────────────────────────
+// Short or extra of a cut roll in words (16 Dec 2026): the roll had less (short) or more (extra) than its label.
+const shortExtra = (r) => (!r.lays ? '' : r.extra_m > 0 ? `${num(r.extra_m)} extra` : r.short_m ? `${num(r.short_m)} short` : '0');
+
 export function exportLaySheet(b, company = null, assets = {}) {
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a5' });
     const W = doc.internal.pageSize.width; const H = doc.internal.pageSize.height; const M = 8; const CW = W - 2 * M;
@@ -101,16 +104,18 @@ export function exportLaySheet(b, company = null, assets = {}) {
     if (b.gate_override) { doc.setFontSize(7); doc.setTextColor(170, 30, 30); doc.text('Released for cutting before all material was allocated.', M, doc.lastAutoTable.finalY + 4); doc.setTextColor(0); }
     y = doc.lastAutoTable.finalY + (b.gate_override ? 8 : 6);
     doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.text('CUTTING LAY DETAILS', M, y);
+    // Lays, then end bit, then short / extra (16 Dec 2026: the cut form works short or extra out from lays + end bit).
     const body = b.rolls.map(r => [
         r.floor_roll_no ?? r.roll_sequence, r.roll_no, r.dye_lot || '', `${r.colour}`, `${num(r.metres)}`, r.max_lays ?? '',
-        r.lays ?? '', r.lays && r.short_m ? num(r.short_m) : '', r.lays ? num(r.end_bit_m) : '',
-        r.lays && r.garments ? fixed((r.metres - (r.end_bit_m || 0)) / r.garments, 3) : '',
+        r.lays ?? '', r.lays ? num(r.end_bit_m) : '', shortExtra(r),
+        r.lays && r.garments ? fixed((r.metres + (r.extra_m || 0) - (r.end_bit_m || 0)) / r.garments, 3) : '',
     ]);
-    const tot = b.rolls.reduce((s, r) => ({ m: s.m + Number(r.metres || 0), lays: s.lays + (r.lays || 0), eb: s.eb + Number(r.end_bit_m || 0), sh: s.sh + Number(r.short_m || 0), g: s.g + (r.garments || 0) }), { m: 0, lays: 0, eb: 0, sh: 0, g: 0 });
-    body.push(['', 'TOTAL', '', '', num(tot.m), '', cut ? tot.lays : '', cut && tot.sh ? num(tot.sh) : '', cut ? num(tot.eb) : '', '']);
+    const tot = b.rolls.reduce((s, r) => ({ m: s.m + Number(r.metres || 0), lays: s.lays + (r.lays || 0), eb: s.eb + Number(r.end_bit_m || 0), sh: s.sh + Number(r.short_m || 0), ex: s.ex + Number(r.extra_m || 0), g: s.g + (r.garments || 0) }), { m: 0, lays: 0, eb: 0, sh: 0, ex: 0, g: 0 });
+    const totSE = [tot.sh ? `${num(tot.sh)} short` : '', tot.ex ? `${num(tot.ex)} extra` : ''].filter(Boolean).join(' / ');
+    body.push(['', 'TOTAL', '', '', num(tot.m), '', cut ? tot.lays : '', cut ? num(tot.eb) : '', cut ? totSE : '', '']);
     autoTable(doc, {
         ...GRID, startY: y + 2, margin: { left: M, right: M },
-        head: [['Roll no.', 'Store tag', 'Lot', 'Colour', `Assigned (${u})`, 'Max lays', 'Lays', 'Short', 'End bit', `Cons (${u}/pc)`]],
+        head: [['Roll no.', 'Store tag', 'Lot', 'Colour', `Assigned (${u})`, 'Max lays', 'Lays', `End bit (${u})`, `Short / extra (${u})`, `Cons (${u}/pc)`]],
         body,
         styles: { ...GRID.styles, fontSize: 7, cellPadding: 1.4, halign: 'center', valign: 'middle', minCellHeight: 7 },
         headStyles: { ...GRID.headStyles, fontSize: 6.5 },
@@ -130,8 +135,9 @@ export function exportLaySheet(b, company = null, assets = {}) {
         body: [
             ['Total fabric assigned', `${num(tot.m)} ${u}`],
             ['Total fabric consumed (lays)', cut ? `${num(used)} ${u}` : ''],
-            ['Total shortage', cut ? `${num(tot.sh)} ${u}` : ''],
             ['Total end bits', cut ? `${num(tot.eb)} ${u}` : ''],
+            ['Total shortage (less than label)', cut ? `${num(tot.sh)} ${u}` : ''],
+            ['Total extra (more than label)', cut ? `${num(tot.ex)} ${u}` : ''],
             ['Total no. of lays', cut ? String(tot.lays) : ''],
             ['Total cut qty (garments)', cut ? String(tot.g) : ''],
         ],
@@ -186,11 +192,11 @@ export function exportCutSheet(b, company = null, assets = {}) {
     const rows = b.rolls.map(r => {
         const g = sizeGarments(b, r);
         const used = usedOf(b, r); const un = unaccountedOf(b, r);
-        const cons = r.lays && r.garments ? (r.metres - (r.end_bit_m || 0)) / r.garments : null;
+        const cons = r.lays && r.garments ? (r.metres + (r.extra_m || 0) - (r.end_bit_m || 0)) / r.garments : null;
         return { r, g, used, un, cons };
     });
     const T = rows.reduce((s, x) => ({ taken: s.taken + Number(x.r.metres || 0), lays: s.lays + (x.r.lays || 0), garments: s.garments + (x.r.garments || 0), pieces: s.pieces + (x.r.pieces || 0),
-        used: s.used + (x.used || 0), eb: s.eb + Number(x.r.end_bit_m || 0), sh: s.sh + Number(x.r.short_m || 0), un: s.un + (x.un || 0) }), { taken: 0, lays: 0, garments: 0, pieces: 0, used: 0, eb: 0, sh: 0, un: 0 });
+        used: s.used + (x.used || 0), eb: s.eb + Number(x.r.end_bit_m || 0), sh: s.sh + Number(x.r.short_m || 0), ex: s.ex + Number(x.r.extra_m || 0), un: s.un + (x.un || 0) }), { taken: 0, lays: 0, garments: 0, pieces: 0, used: 0, eb: 0, sh: 0, ex: 0, un: 0 });
     // Pocketing / lining per garment colour (24 Oct 2026: "add column for pocketing color, example BLACK, and on header cell
     // the pocketing name highlighted") — one column per pocketing / lining fabric, right after Colour.
     const sup = b.support_columns || [];
@@ -199,13 +205,13 @@ export function exportCutSheet(b, company = null, assets = {}) {
         r.floor_roll_no ?? r.roll_sequence, r.roll_no, r.dye_lot || '', r.fabric_label, r.colour, ...sup.map(c => c.cells[r.garment_colour_id] || '—'), num(r.metres), r.lays ?? '',
         ...sizes.map(s => (g[s] || '')), r.garments || '', r.pieces || '',
         used != null ? num(used) : '', [num(r.end_bit_m), ...(r.end_bits || []).map(endBitText)].filter(Boolean).join('\n'),   // end-bit tags under the roll (19 Oct 2026)
-        r.short_m ? num(r.short_m) : '', un != null ? num(un) : '',
+        r.short_m || r.extra_m > 0 ? shortExtra(r) : '', un != null ? num(un) : '',
         cons != null ? fixed(cons, 3) : '', r.bom_per_garment != null ? fixed(r.bom_per_garment, 3) : '',
     ]);
     const totGarmentsBySize = Object.fromEntries(sizes.map(s => [s, rows.reduce((t, x) => t + (x.g[s] || 0), 0)]));
-    body.push(['', 'TOTAL', '', '', '', ...sup.map(() => ''), num(T.taken), T.lays, ...sizes.map(s => totGarmentsBySize[s] || ''), T.garments, T.pieces, num(T.used), num(T.eb), num(T.sh), num(T.un),
-        T.garments ? fixed((T.taken - T.eb) / T.garments, 3) : '', '']);
-    const head = [['Roll no.', 'Store tag', 'Lot', 'Fabric', 'Colour', ...sup.map(c => c.title), `Taken ${u}`, 'Lays', ...sizes, 'Garm.', 'Pieces', `Used ${u}`, `End bit`, `Short`, `Unacc.`, `Cons/pc`, `BOM/pc`]];
+    body.push(['', 'TOTAL', '', '', '', ...sup.map(() => ''), num(T.taken), T.lays, ...sizes.map(s => totGarmentsBySize[s] || ''), T.garments, T.pieces, num(T.used), num(T.eb), [T.sh ? `${num(T.sh)} short` : '', T.ex ? `${num(T.ex)} extra` : ''].filter(Boolean).join('\n') || '0', num(T.un),
+        T.garments ? fixed((T.taken + T.ex - T.eb) / T.garments, 3) : '', '']);
+    const head = [['Roll no.', 'Store tag', 'Lot', 'Fabric', 'Colour', ...sup.map(c => c.title), `Taken ${u}`, 'Lays', ...sizes, 'Garm.', 'Pieces', `Used ${u}`, `End bit`, `Short / extra`, `Unacc.`, `Cons/pc`, `BOM/pc`]];
     const unIdx = 7 + nS + sizes.length + 5; const consIdx = unIdx + 1;
     const isSup = (i) => i >= 5 && i < 5 + nS;
     autoTable(doc, {
@@ -234,10 +240,10 @@ export function exportCutSheet(b, company = null, assets = {}) {
     autoTable(doc, {
         ...GRID, startY: y, margin: { left: M }, tableWidth: leftW,
         head: [['Fabric', `${u}`]],
-        body: [['Taken (issued rolls + lay pieces)', num(T.taken)], ['Used by the lays', num(T.used)], ['End bits kept at cutting (reserve + lay)', num(T.eb)], ['Short (roll had less than its label)', num(T.sh)],
-            ['Not accounted for', num(T.un)], ['Garments cut', String(T.garments)], [`Consumption per garment`, T.garments ? fixed((T.taken - T.eb) / T.garments, 3) : '']],
+        body: [['Taken (issued rolls + lay pieces)', num(T.taken)], ['Used by the lays', num(T.used)], ['End bits kept at cutting (reserve + lay)', num(T.eb)], ['Short (roll had less than its label)', num(T.sh)], ['Extra (roll had more than its label)', num(T.ex)],
+            ['Not accounted for', num(T.un)], ['Garments cut', String(T.garments)], [`Consumption per garment`, T.garments ? fixed((T.taken + T.ex - T.eb) / T.garments, 3) : '']],
         styles: { ...GRID.styles, fontSize: 7.5, cellPadding: 1.3 }, columnStyles: { 0: { fontStyle: 'bold' }, 1: { halign: 'right' } },
-        didParseCell: (d) => { if (d.section === 'body' && d.row.index === 4 && T.un > Math.max(0.5, T.taken * 0.03)) { d.cell.styles.textColor = [180, 20, 20]; d.cell.styles.fontStyle = 'bold'; } },
+        didParseCell: (d) => { if (d.section === 'body' && d.row.index === 5 && T.un > Math.max(0.5, T.taken * 0.03)) { d.cell.styles.textColor = [180, 20, 20]; d.cell.styles.fontStyle = 'bold'; } },
     });
     const afterLeft = doc.lastAutoTable.finalY;
     const g = b.grid || { sizes: [], colours: [], cells: [] };

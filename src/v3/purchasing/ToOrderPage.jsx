@@ -4,6 +4,9 @@
 // 8 Dec 2026 (owner: "add close line button where user select line items and can create purchase order or close line"): the ticked
 // lines can also be closed with a reason (purchase manager / factory admin) — not needed, bought outside 3.0 … Each need goes back to
 // the buy list and the raiser sees it in My work, as when one line is closed on the requisition.
+// 16 Dec 2026 (owner: "once line change on bom alert purchase manager and do not let purchase manager order item line if it is no more
+// order bom"): lines an order's BOM no longer needs are red, listed on top with Close these lines, and kept off Create purchase order
+// (a partly dropped line is capped; the server refuses the rest). PO lines not delivered yet for such quantities are listed too.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ShoppingBag, XCircle } from 'lucide-react';
@@ -15,6 +18,7 @@ import { planningApi } from '../api/planningApi';
 import { fmtDate } from '../salesOrders/SalesOrderStatusBadge';
 import { useV3Live } from '../live';
 import { RequisitionChanges, ChangedChip } from './RequisitionChanges';
+import { BomDropChip, PoBomDrops } from './bomDrop';
 
 const fmt = (v, uom) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: uom === 'pcs' ? 0 : 3 });
 const th = 'px-3 py-2', td = 'px-3 py-2';
@@ -39,9 +43,12 @@ export default function ToOrderPage() {
     useEffect(() => { planningApi.permissions().then(r => setCanClose(Boolean(r.data?.prApprove))).catch(() => {}); }, []);
     // requisition changes to note (15 Dec 2026, migration 125): all of them on top — also lines already on a draft PO
     const [changes, setChanges] = useState(null);
+    const [poDrops, setPoDrops] = useState(null);   // PO lines no longer on the order's BOM (16 Dec 2026)
+    const [closeSet, setCloseSet] = useState(null);   // lines the close dialog is for
     const load = useCallback(() => Promise.all([
         purchasingApi.openRequisitionLines().then(r => setLines(r.data)).catch(err => setError(apiError(err, 'Failed to load the lines to order.'))),
         purchasingApi.requisitionNotices().then(r => setChanges(r.data)).catch(() => setChanges(null)),
+        purchasingApi.bomDrops().then(r => setPoDrops(r.data)).catch(() => setPoDrops(null)),
     ]), []);
     useEffect(() => { load(); }, [load]);
     useV3Live(load);
@@ -72,6 +79,10 @@ export default function ToOrderPage() {
     const allOn = shown.length > 0 && shown.every(l => picked.has(l.id));
     const toggleAll = () => setPicked(cur => { const n = new Set(cur); shown.forEach(l => { if (allOn) n.delete(l.id); else n.add(l.id); }); return n; });
     const stillThere = [...picked].filter(id => (lines || []).some(l => l.id === id));
+    const dropped = (lines || []).filter(l => l.bom_drop);
+    const noOrder = new Set(dropped.filter(l => !(l.bom_drop.orderable > 1e-9)).map(l => l.id));   // can't go on a PO at all
+    const toPo = stillThere.filter(id => !noOrder.has(id));
+    const keptOff = stillThere.length - toPo.length;
     const units = [...new Set(shown.map(l => l.uom))];
     const late = (lines || []).filter(isLate).length;
 
@@ -80,6 +91,24 @@ export default function ToOrderPage() {
             <PageHeader title="To order" subtitle="Items on approved requisitions that are not yet on a purchase order, earliest need first. Tick the lines for one supplier and create the PO." />
             <ErrorBox text={error} />
             <RequisitionChanges id="changes" notices={changes?.notices} canNote={changes?.can_note} onNoted={load} />
+            {dropped.length > 0 && (
+                <div id="bom-drops" className="mb-4 bg-rose-50 border border-rose-300 rounded-xl p-3">
+                    <div className="flex flex-wrap items-start gap-2">
+                        <div className="flex-1 min-w-[320px]">
+                            <p className="text-sm font-black text-rose-900">{dropped.length} requisition line(s) no longer on the order's BOM</p>
+                            <p className="text-xs text-rose-900">The order changed after the requisition was raised (a Style BOM change, a cancelled line or order, a smaller quantity). What it no longer needs can't be put on a purchase order — close the line; if it is still wanted, the planner raises it again from the buy list.</p>
+                        </div>
+                        {canClose && <SecondaryButton onClick={() => { setNotice(''); setCloseSet(dropped.filter(l => noOrder.has(l.id)).map(l => l.id)); setClosing(true); }} disabled={!noOrder.size}><XCircle size={14} /> Close these lines ({noOrder.size})</SecondaryButton>}
+                    </div>
+                    <ul className="mt-2 space-y-1">{dropped.map(l => (
+                        <li key={l.id} className="text-xs bg-white border border-rose-200 rounded-lg px-2 py-1.5">
+                            <span className="font-semibold text-slate-800">{l.label}</span> · <Link to={`/v3/planning/purchase-requisitions/${l.pr_id}`} className="text-indigo-700 hover:underline">{l.pr_no}</Link> line {l.line_no}
+                            <BomDropChip drop={l.bom_drop} uom={l.uom} className="mt-1" />
+                        </li>
+                    ))}</ul>
+                </div>
+            )}
+            <PoBomDrops id="po-bom-drops" rows={poDrops} />
             {notice && <p className="mb-3 text-sm font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 whitespace-pre-line">{notice}</p>}
             <div className="flex flex-wrap items-center gap-2 mb-3">
                 <div className="w-72"><SearchInput value={search} onChange={setSearch} placeholder="Item, type, colour, order, requisition" /></div>
@@ -95,8 +124,9 @@ export default function ToOrderPage() {
                 {filtered && <button type="button" onClick={clearAll} className="text-sm font-bold text-slate-600 hover:underline">Clear filters</button>}
                 <div className="ml-auto flex items-center gap-3">
                     {stillThere.length > 0 && <span className="text-sm text-slate-600">{stillThere.length} line(s) ticked</span>}
-                    {canClose && <SecondaryButton disabled={!stillThere.length} onClick={() => { setNotice(''); setClosing(true); }}><XCircle size={14} /> Close lines</SecondaryButton>}
-                    <PrimaryButton disabled={!stillThere.length} onClick={() => navigate(`/v3/purchasing/orders/new?lines=${stillThere.join(',')}`)}><ShoppingBag size={14} /> Create purchase order</PrimaryButton>
+                    {keptOff > 0 && <span className="text-xs font-semibold text-rose-700">{keptOff} ticked line(s) no longer on the order's BOM — left off the PO</span>}
+                    {canClose && <SecondaryButton disabled={!stillThere.length} onClick={() => { setNotice(''); setCloseSet(null); setClosing(true); }}><XCircle size={14} /> Close lines</SecondaryButton>}
+                    <PrimaryButton disabled={!toPo.length} onClick={() => navigate(`/v3/purchasing/orders/new?lines=${toPo.join(',')}`)}><ShoppingBag size={14} /> Create purchase order</PrimaryButton>
                 </div>
             </div>
             {!lines ? (!error && <Loading />) : (
@@ -112,7 +142,7 @@ export default function ToOrderPage() {
                         <tbody>
                             {shown.length === 0 && <tr><td colSpan={8} className="px-3 py-8 text-center text-slate-400">Nothing to order{filtered ? ' with these filters' : ''}.</td></tr>}
                             {shown.map(l => (
-                                <tr key={l.id} className={`border-t border-slate-100 align-top ${picked.has(l.id) ? 'bg-indigo-50/40' : ''}`}>
+                                <tr key={l.id} className={`border-t border-slate-100 align-top ${l.bom_drop ? 'bg-rose-50/50' : picked.has(l.id) ? 'bg-indigo-50/40' : ''}`}>
                                     <td className={td}><input type="checkbox" checked={picked.has(l.id)} onChange={() => toggle(l.id)} aria-label={`Tick ${l.label}`} /></td>
                                     <td className={td}>
                                         <span className="font-semibold text-slate-800">{l.label}</span>
@@ -120,6 +150,7 @@ export default function ToOrderPage() {
                                         <span className="block text-xs text-slate-500">{l.type_name}{l.hsn_code ? ` · HSN ${l.hsn_code}` : ''}</span>
                                         {l.dtm_pending && <span className="mt-0.5 inline-block text-[11px] font-black px-1.5 py-0.5 rounded border bg-violet-50 text-violet-800 border-violet-300">DTM: code needed on the PO</span>}
                                         {l.not_needed_qty > 0 && <span className="block text-[11px] text-amber-800">{fmt(l.not_needed_qty, l.uom)} {l.uom} already covered by a firm PO</span>}
+                                        <BomDropChip drop={l.bom_drop} uom={l.uom} />
                                     </td>
                                     <td className={`${td} text-xs text-slate-700`}>{(l.colours || []).join(', ') || '—'}</td>
                                     <td className={`${td} text-xs whitespace-nowrap`}>{(l.order_refs || []).length ? l.order_refs.map(o => <Link key={o.id} to={`/v3/planning/orders/${o.id}?tab=${l.kind === 'FABRIC' ? 'FABRIC' : 'TRIM'}`} className="block text-indigo-700 hover:underline">{o.order_no}</Link>) : '—'}</td>
@@ -140,7 +171,8 @@ export default function ToOrderPage() {
                     </table>
                 </div>
             )}
-            {closing && <CloseLinesModal lines={(lines || []).filter(l => stillThere.includes(l.id))} onClose={() => setClosing(false)}
+            {closing && <CloseLinesModal lines={(lines || []).filter(l => (closeSet || stillThere).includes(l.id))} onClose={() => setClosing(false)}
+                defaultReason={closeSet ? "No longer on the order's BOM" : ''}
                 onDone={(r) => {
                     setClosing(false);
                     setPicked(cur => { const n = new Set(cur); r.closed.forEach(x => n.delete(x.id)); return n; });
@@ -152,9 +184,9 @@ export default function ToOrderPage() {
 }
 
 // Close the ticked lines with a reason (8 Dec 2026)
-const REASONS = ['Not needed any more', 'Bought outside 3.0', 'Order before SO3/2026-27/0011 — materials handled outside 3.0', 'Covered from stock'];
-function CloseLinesModal({ lines, onClose, onDone }) {
-    const [reason, setReason] = useState('');
+const REASONS = ["No longer on the order's BOM", 'Not needed any more', 'Bought outside 3.0', 'Order before SO3/2026-27/0011 — materials handled outside 3.0', 'Covered from stock'];
+function CloseLinesModal({ lines, onClose, onDone, defaultReason = '' }) {
+    const [reason, setReason] = useState(defaultReason);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const prs = [...new Set(lines.map(l => l.pr_no))];

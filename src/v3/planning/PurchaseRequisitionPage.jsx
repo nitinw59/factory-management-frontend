@@ -18,6 +18,7 @@ import { PR_STATUS, exportPrPdf, exportPrExcel } from './prShared';
 import StoreItemPicker from '../store/StoreItemPicker';
 import PoLink from '../components/PoLink';
 import { RequisitionChanges } from '../purchasing/RequisitionChanges';
+import { BomDropChip } from '../purchasing/bomDrop';   // no longer on the order's BOM (16 Dec 2026)
 
 const EDITABLE = ['DRAFT', 'REJECTED'];
 const fmt = (v, uom) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: uom === 'pcs' ? 0 : 3 });
@@ -128,7 +129,7 @@ export default function PurchaseRequisitionPage() {
                     ['TO_ORDER', 'Still to order', (l) => live && l.to_order > 0, 'bg-amber-50 text-amber-800 border-amber-200'],
                     ['LATE', 'Late', (l) => lateDays(l) > 0, 'bg-rose-50 text-rose-700 border-rose-200'],
                     ['ON_PO', 'On PO', (l) => l.on_po > 0, 'bg-indigo-50 text-indigo-700 border-indigo-200'],
-                    ['NOT_NEEDED', 'Not needed', (l) => l.line_status === 'OPEN' && l.not_needed_qty > 0, 'bg-rose-50 text-rose-700 border-rose-200'],
+                    ['NOT_NEEDED', 'Not needed', (l) => l.line_status === 'OPEN' && (l.not_needed_qty > 0 || l.bom_drop), 'bg-rose-50 text-rose-700 border-rose-200'],
                     ['SURPLUS', 'With spare', (l) => l.uncommitted > 0, 'bg-sky-50 text-sky-800 border-sky-200'],
                     ['CLOSED', 'Closed / rejected', (l) => l.line_status !== 'OPEN', 'bg-slate-100 text-slate-700 border-slate-300'],
                 ];
@@ -202,6 +203,8 @@ export default function PurchaseRequisitionPage() {
                                                                 Not needed{l.not_needed_qty + 1e-9 < l.usage_qty ? ` for ${fmt(l.not_needed_qty, l.uom)} ${l.uom}` : ''}: its order is covered by {l.covered_by_po.map((p, i) => <span key={p.po_id}>{i ? ', ' : ''}<PoLink id={p.po_id} className="underline">{p.po_no}</PoLink></span>)} — close the line so it isn’t ordered twice.
                                                             </span>
                                                         )}
+                                                        {/* (16 Dec 2026) its order's BOM no longer needs it: can't be ordered — close it */}
+                                                        {l.line_status === 'OPEN' && l.bom_drop && pr.status !== 'CANCELLED' && <BomDropChip drop={l.bom_drop} uom={l.uom} className="mt-1" />}
                                                         {l.requested_qty != null && <span className="block mt-1 text-xs text-amber-800"><b>Reduced</b> from {fmt(l.requested_qty, 'pcs')} {l.purchase_uom} — {l.decision_reason}{l.decided_by_name ? <span className="text-slate-400"> · {l.decided_by_name}</span> : null}</span>}
                                                         {hasSplit(l) && (
                                                             <button type="button" onClick={() => toggle(l.id)} aria-expanded={isOpen}

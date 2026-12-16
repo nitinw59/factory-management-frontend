@@ -10,7 +10,8 @@ export const purchasingApi = {
     updateSupplier: (id, data) => api.put(`/v3/purchasing/suppliers/${id}`, data),
 
     openRequisitionLines: () => api.get('/v3/purchasing/requisition-lines'),
-    requisitionNotices: (params) => api.get('/v3/purchasing/requisition-notices', { params }),   // DTM changes to requisitions with purchasing (15 Dec 2026)
+    requisitionNotices: (params) => api.get('/v3/purchasing/requisition-notices', { params }),
+    bomDrops: (params) => api.get('/v3/purchasing/bom-drops', { params }),   // PO lines an order's BOM no longer needs (16 Dec 2026)   // DTM changes to requisitions with purchasing (15 Dec 2026)
     noteRequisitionNotices: (ids) => api.post('/v3/purchasing/requisition-notices/note', { ids }),
     orders: (params) => api.get('/v3/purchasing/purchase-orders', { params }),
     order: (id) => api.get(`/v3/purchasing/purchase-orders/${id}`),
