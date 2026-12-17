@@ -11,9 +11,9 @@
 // factory's width tolerance); the map is grouped by width, then lay, and flags rolls with no width of their own (the fabric's
 // width is assumed). A width from the GRN, the store or the roll check is the roll's own (owner, 11 Dec 2026: "build item 1").
 import { useEffect, useMemo, useState } from 'react';
-import { X, RefreshCw } from 'lucide-react';
+import { X, RefreshCw, Trash2, Plus } from 'lucide-react';
 import { fmt } from '../cutShared';
-import { rollFit, lengthFor, endLossIn, ratioKey, piecesOf, isEndBitLay, groupOfWidth, layWidthCm, plannedRolls, extraCmOf, LEN_PER_IN } from './plannerMath';
+import { rollFit, lengthFor, endLossIn, ratioKey, piecesOf, isEndBitLay, groupOfWidth, layWidthCm, plannedRolls, extraCmOf, widthGroupList, LEN_PER_IN } from './plannerMath';
 
 // categorical slots in fixed order (validated: dataviz validate_palette, light surface) — one per marker, never cycled
 const SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
@@ -30,11 +30,32 @@ const WSRC = { MEASURED: { tag: 'roll check', text: 'measured at the roll check'
     STORE: { tag: 'store', text: 'recorded by the store (opening stock / Fabric stock)' }, NOMINAL: { tag: "fabric's width", text: "no width of its own — the fabric's width is assumed" } };
 const assumedW = (src) => src === 'NOMINAL' || !src;
 
+// a plies box that changes the plan when the planner leaves it (Enter / Tab / click away) — typing never empties a lay
+function PliesBox({ value, onSet, max }) {
+    const [v, setV] = useState(String(value));
+    useEffect(() => { setV(String(value)); }, [value]);
+    const commit = () => { const n = Math.floor(Number(v)); if (n >= 1 && n <= max && n !== Number(value)) onSet(n); else setV(String(value)); };
+    return <input inputMode="numeric" value={v} onChange={e => setV(e.target.value.replace(/[^0-9]/g, ''))} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+        className="w-14 px-1.5 py-0.5 border border-violet-300 rounded text-right text-xs font-semibold bg-white" title={`Plies of this end-bit lay (1–${max})`} />;
+}
+
 // inline: drawn in the page (the suggestion's roll-plan step) instead of a dialog. onRefresh: async () → the colour as the
 // server has it now (owner, 11 Dec 2026: "add re calculate roll map button") — the reserved rolls change while planning
 // (cutting uses a roll, the store reserves more), so Recalculate reads them again and spreads the same lays on them.
 // allow: { extra_width_in, ticket_minus_pct } — the version's roll allowances (a marker on a wider roll; rolls planned under their ticket)
-export default function RollMap({ title, colour: colour0, lays, sizes, consIn, settings, minIn, onClose, inline = false, onRefresh = null, allow = null }) {
+// onMove: (changes: [{ lay, plies }]) → the plies of the page's lays changed (the version on screen, while it can be edited) —
+// a roll split between two lays of one ply length (the same marker) is kept whole in one of them (owner, 17 Dec 2026:
+// "instead of cutting in 9 lays in different lay keep in this lay only and increase lay numbers of current lay and decrease
+// lay number of other lay"; "it can only move between same lays length").
+// edit: { setPlies(lay, n), setRatio(lay, ratio), setEnds(lay, picks, plies), setEndBit(lay, on), remove(lay), addEndBit({ ratio, plies, ends, marker_width, marker_width_unit }) } — the
+// version on screen's end-bit lays changed on the map, and a usable end bit put into one (owner, 17 Dec 2026: "let user change
+// this on roll map also let user consume usable endbits"); band: { sizeId: { short, over } } — the plan against the band now.
+export default function RollMap({ title, colour: colour0, lays, sizes, consIn, settings, minIn, onClose, inline = false, onRefresh = null, allow = null, onMove = null, edit = null, band = null }) {
+    // the end-bit lay dialog: { key: the end-bit lay (null: a new one), ratio: { sizeId: pieces } (owner: "endbit lay can be of 2 or
+    // more pieces"), sel: [pick], plies ('' = as the ends give), from }
+    const [using, setUsing] = useState(null);
+    const [moving, setMoving] = useState(null);   // the split roll clicked (its map entry)
+    const [lastMove, setLastMove] = useState(null);   // { text, undo: [{ lay, plies }] }
     const [colour, setColour] = useState(colour0);
     const [redo, setRedo] = useState(null);   // { at, busy, error, was: { n, len }, now: { n, len } }
     const recalc = async () => {
@@ -49,10 +70,10 @@ export default function RollMap({ title, colour: colour0, lays, sizes, consIn, s
     };
     useEffect(() => {
         if (inline || !onClose) return undefined;
-        const esc = (e) => { if (e.key === 'Escape') onClose(); };
+        const esc = (e) => { if (e.key === 'Escape') { if (using) setUsing(null); else if (moving) setMoving(null); else onClose(); } };
         window.addEventListener('keydown', esc);
         return () => window.removeEventListener('keydown', esc);
-    }, [onClose, inline]);
+    }, [onClose, inline, moving, using]);
     const per = LEN_PER_IN[colour.uom];
     const u = (inches) => (per ? inches * per : 0);
     const sizeName = Object.fromEntries(sizes.map(s => [s.id, s.name]));
@@ -61,7 +82,7 @@ export default function RollMap({ title, colour: colour0, lays, sizes, consIn, s
         const byKey = {};
         const rows = [];
         let unknown = 0;
-        for (const l of lays) {
+        for (const [src, l] of lays.entries()) {
             const k = ratioKey(l.ratio);
             if (!k || !(Number(l.plies) > 0)) continue;
             const len = lengthFor(l, consIn);
@@ -76,7 +97,7 @@ export default function RollMap({ title, colour: colour0, lays, sizes, consIn, s
             // an end-bit lay is spread from the roll ends only, as the roll check does
             // a lay whose marker is made for a width is spread only on rolls of that width (phase 3)
             rows.push({ key: String(rows.length), ply_in: len.in + endLossIn(settings), plies: Number(l.plies), label: byKey[k].letter, group: groupOfWidth(colour.rolls || [], layWidthCm(l), settings?.width_tol_cm),
-                mk: k, ...(isEndBitLay(l) ? { optional: true, commit: true } : {}) });
+                mk: k, src, ...(isEndBitLay(l) ? { optional: true, commit: true, ends: Array.isArray(l.end_roll_ids) && l.end_roll_ids.length ? l.end_roll_ids : null } : {}) });
         }
         const fit = rollFit(plannedRolls(colour.rolls || [], allow?.ticket_minus_pct), rows, minIn, true, 6000, extraCmOf(allow));
         for (const m of markers) {
@@ -99,9 +120,136 @@ export default function RollMap({ title, colour: colour0, lays, sizes, consIn, s
         // by width group, then lay (one width group when the rolls are all of one width)
         const widths = (fit.groups || []).map(w => ({ ...w, lays: groups.filter(g => g.lay.group === w.group), spare: spare.filter(r => r.group === w.group) }));
         const homeless = groups.filter(g => !widths.some(w => w.group === g.lay.group));   // marker width no reserved roll has
-        return { markers, fit, groups, spare, unknown, ends, widths, homeless };
+        return { markers, fit, groups, spare, unknown, ends, widths, homeless, rows };
     }, [lays, colour, consIn, settings, minIn, allow?.ticket_minus_pct, allow?.extra_width_in]);   // eslint-disable-line react-hooks/exhaustive-deps
-    const { markers, fit, groups, spare, unknown, ends, widths, homeless } = model;
+    const { markers, fit, groups, spare, unknown, ends, widths, homeless, rows } = model;
+    // the same lays with other plies, spread again (the move dialog's preview — what the map shows once applied)
+    const fitWith = (plies, extra = []) => rollFit(plannedRolls(colour.rolls || [], allow?.ticket_minus_pct), [...rows.map(x => (plies[x.key] != null ? { ...x, plies: plies[x.key] } : x)), ...extra], minIn, true, 6000, extraCmOf(allow));
+    // a roll split between two lays of one marker and one ply length: its plies can move between them
+    const splitOf = (r) => {
+        const main = r.parts.filter(p => !p.end_bit);
+        if (main.length !== 2) return null;
+        const [a, b] = main;
+        const A = rows.find(x => x.key === a.key); const B = rows.find(x => x.key === b.key);
+        if (!A || !B) return null;
+        return { a, b, A, B, same: A.mk === B.mk && Math.abs(A.ply_in - B.ply_in) < 0.01 };
+    };
+    const maxPlies = Number(settings?.max_plies) || 100;
+    const minPlies = Number(settings?.min_plies) || 1;
+    const rowOf = (x) => lays[x.src]?._row;
+    const sameRoll = (x, r) => (r.roll_id != null ? x.roll_id === r.roll_id : x.label === r.label && x.in === r.in);
+    const splitN = (list) => list.filter(x => x.parts.filter(p => !p.end_bit).length > 1).length;
+    // the two ways to keep the clicked roll whole: in the lay it starts, or in the lay it carries on into
+    const choices = useMemo(() => {
+        if (!moving) return [];
+        const sp = splitOf(moving);
+        if (!sp || !sp.same) return [];
+        const { a, b, A, B } = sp;
+        return [[a, A, b, B], [b, B, a, A]].map(([keep, K, give, G]) => {
+            const plies = { [K.key]: K.plies + give.plies, [G.key]: G.plies - give.plies };
+            const blocked = plies[K.key] > maxPlies ? `Lay ${keep.lay} would be ${plies[K.key]} plies — above the factory's ${maxPlies} a lay`
+                : plies[G.key] < 1 ? `Lay ${give.lay} would have no plies left` : '';
+            const f = blocked ? null : fitWith(plies);
+            const after = f && f.map.find(x => sameRoll(x, moving));
+            const afterMain = after ? after.parts.filter(p => !p.end_bit) : [];
+            return { keep, K, give, G, plies, blocked, f, whole: afterMain.length <= 1, afterMain,
+                few: !blocked && plies[G.key] < minPlies ? `Lay ${give.lay} drops to ${plies[G.key]} plies — below the usual ${minPlies}` : '' };
+        });
+    }, [moving, model]);   // eslint-disable-line react-hooks/exhaustive-deps
+    const [pick, setPick] = useState(0);
+    useEffect(() => { setPick(choices.findIndex(c => !c.blocked)); }, [choices]);
+    const apply = (c) => {
+        const ch = Object.entries(c.plies).map(([key, plies]) => ({ lay: lays[rows.find(x => x.key === key).src], plies }));
+        const undo = Object.keys(c.plies).map(key => { const x = rows.find(y => y.key === key); return { lay: lays[x.src], plies: x.plies }; });
+        onMove(ch);
+        setLastMove({ text: `${moving.label || 'roll'} kept in lay ${c.keep.lay}: lay ${c.keep.lay} ${c.K.plies} → ${c.plies[c.K.key]} plies, lay ${c.give.lay} ${c.G.plies} → ${c.plies[c.G.key]}`,
+            undo: undo.map((x, i) => ({ ...x, lay: { ...x.lay, plies: ch[i].plies } })) });
+        setMoving(null);
+    };
+
+    // ---- end-bit lays on the map: picked from the usable ends (migration 128) ----
+    const ebLayOf = (key) => { const row = rows.find(x => x.key === key); return row ? { row, lay: lays[row.src] } : null; };
+    const one = consIn ? lengthFor({ ratio: { x: 1 }, marker_length_in: 0 }, consIn) : null;
+    const plyOne = one ? one.in + endLossIn(settings) : null;   // a single piece's ply, the end loss on top
+    const gList = widthGroupList(colour.rolls || []);
+    const gLabel = (g) => (gList.find(x => x.group === g) || {}).label || '';
+    const maxP = Number(settings?.max_plies) || 100;
+    const shortOf = (sid) => (band && band[sid] ? band[sid].short || 0 : 0);
+    const bandText = (sid) => { const b = band && band[sid]; return !b ? '' : b.short ? ` — ${b.short} short` : b.over ? ` — ${b.over} over` : ' — ✓'; };
+    const cleanRatio = (r) => Object.fromEntries(Object.entries(r || {}).map(([k, v]) => [k, Math.floor(Number(v) || 0)]).filter(([, v]) => v > 0));
+    // a ply of an end-bit lay: the lay's CAD length while its sizes are unchanged, else pieces × the consumption; the end loss on top
+    const plyOfRatio = (ratio, lay = null) => {
+        const r = cleanRatio(ratio);
+        if (!piecesOf(r) || !consIn) return null;
+        const cad = lay && Number(lay.marker_length_in) > 0 && ratioKey(lay.ratio) === ratioKey(r) ? Number(lay.marker_length_in) : null;
+        return (cad || consIn * piecesOf(r)) + endLossIn(settings);
+    };
+    // plies a ratio needs to make up the sizes short of the band (0: none of its sizes is short)
+    const needOf = (ratio) => Object.entries(cleanRatio(ratio)).reduce((t, [k, v]) => Math.max(t, Math.ceil(shortOf(k) / v)), 0);
+    // the ends an end-bit lay could take (key: the lay being changed, or null for a new one): every cut-off end and every end
+    // bit at cutting — what is left of it after the other lays, plus what this lay takes from it now — giving at least a ply
+    const candsFor = (key, ply) => {
+        if (!ply) return [];
+        const out = [];
+        for (const e of ends) {
+            if (!e.roll.pick) continue;
+            const here = e.used.filter(p => p.key === key).reduce((t, p) => t + p.in, 0);
+            const avail = (e.left === 'END_BIT' || (e.left === 'WASTE' && e.left_in + 1e-6 >= ply) ? e.left_in : 0) + here;
+            out.push({ pick: e.roll.pick, label: e.roll.label, kind: e.roll.kind, group: e.roll.group, shade: e.roll.shade_group, avail, give: Math.floor((avail + 1e-6) / ply),
+                from: e.roll.parts.filter(p => !p.end_bit).map(p => p.lay).join(' → '), others: e.used.filter(p => p.key !== key) });
+        }
+        for (const r of spare) if (r.kind === 'END_BIT' && r.pick) out.push({ pick: r.pick, label: r.label, kind: r.kind, group: r.group, shade: r.shade_group, avail: r.in, give: Math.floor((r.in + 1e-6) / ply), from: '', others: [] });
+        return out.sort((a, b) => (a.group ?? 0) - (b.group ?? 0) || b.give - a.give || String(a.label).localeCompare(String(b.label)));
+    };
+    // the ends a lay takes now: the ones the planner picked, else the ones the map chose
+    const picksOf = (key) => {
+        const o = ebLayOf(key);
+        if (o && Array.isArray(o.lay.end_roll_ids) && o.lay.end_roll_ids.length) return o.lay.end_roll_ids.map(String);
+        return ends.filter(e => e.roll.pick && e.used.some(p => p.key === key)).map(e => e.roll.pick);
+    };
+    const stateFor = (key, plus = null) => {
+        if (key) {
+            const o = ebLayOf(key);
+            const sel = [...new Set([...picksOf(key), ...(plus ? [plus] : [])])];
+            return { key, ratio: { ...cleanRatio(o.lay.ratio) }, sel, plies: plus ? '' : String(o.row.plies) };
+        }
+        const sid = [...sizes].sort((a, b) => shortOf(b.id) - shortOf(a.id))[0]?.id;
+        return { key: null, ratio: sid ? { [sid]: 1 } : {}, sel: plus ? [plus] : [], plies: '' };
+    };
+    const openPick = ({ key = null, e = null } = {}) => setUsing({ ...stateFor(key, e ? e.roll.pick : null), from: e ? e.roll.pick : null });
+    const usingLay = using && using.key ? ebLayOf(using.key) : null;
+    const usingPly = using ? plyOfRatio(using.ratio, usingLay && usingLay.lay) : null;
+    const pickCands = useMemo(() => (using ? candsFor(using.key, usingPly) : []), [using?.key, usingPly, model]);   // eslint-disable-line react-hooks/exhaustive-deps
+    const pickSum = using ? pickCands.filter(c => using.sel.includes(c.pick)).reduce((t, c) => t + c.give, 0) : 0;
+    const pickGroup = using && using.sel.length ? (pickCands.find(c => c.pick === using.sel[0]) || {}).group : null;
+    // auto plies: what the picked ends give, capped (a new lay) at what its sizes are short of, and at the factory maximum
+    const pickNeed = using ? needOf(using.ratio) : 0;
+    const pickPlies = !using ? 0 : using.plies !== '' ? Number(using.plies) || 0
+        : Math.min(maxP, using.sel.length ? (using.key ? pickSum : Math.min(pickSum, pickNeed || pickSum)) : (pickNeed || 1));
+    const pickPieces = using ? piecesOf(cleanRatio(using.ratio)) : 0;
+    const usePreview = useMemo(() => {
+        if (!using || !usingPly || !(pickPlies >= 1)) return null;
+        const k = using.key || 'new';
+        const rs = using.key
+            ? rows.map(x => (x.key === using.key ? { ...x, plies: pickPlies, ply_in: usingPly, mk: ratioKey(cleanRatio(using.ratio)), ends: using.sel.length ? using.sel : null } : x))
+            : [...rows, { key: 'new', ply_in: usingPly, plies: pickPlies, label: '+', mk: `new|${ratioKey(cleanRatio(using.ratio))}`, optional: true, commit: true, ...(using.sel.length ? { ends: using.sel } : {}) }];
+        const f = rollFit(plannedRolls(colour.rolls || [], allow?.ticket_minus_pct), rs, minIn, true, 6000, extraCmOf(allow));
+        const lay = (f.end_bit_lays || []).find(x => x.key === k);
+        return { f, placed: lay ? lay.placed : 0, from: f.map.filter(r => r.parts.some(p => p.end_bit && p.key === k)).length };
+    }, [using, pickPlies, usingPly, model]);   // eslint-disable-line react-hooks/exhaustive-deps
+    const applyUse = () => {
+        const g = pickGroup != null ? gList.find(x => x.group === pickGroup) : null;
+        if (using.key) {
+            const o = ebLayOf(using.key);
+            edit.setEnds(o.lay, using.sel.length ? using.sel : null, pickPlies);
+            const r = cleanRatio(using.ratio);
+            if (ratioKey(r) !== ratioKey(o.lay.ratio)) edit.setRatio(o.lay, r);
+        } else {
+            edit.addEndBit({ ratio: cleanRatio(using.ratio), plies: pickPlies, ends: using.sel.length ? using.sel : null, ...(g && g.width > 0 ? { marker_width: String(g.width), marker_width_unit: g.width_unit } : {}) });
+        }
+        setLastMove(null);
+        setUsing(null);
+    };
     const multi = widths.length > 1;
     const assumed = widths.reduce((t, w) => t + w.assumed, 0);
     const tolCm = Number(settings?.width_tol_cm ?? 2);
@@ -115,8 +263,14 @@ export default function RollMap({ title, colour: colour0, lays, sizes, consIn, s
     const minM = minIn * LEN_PER_IN.m;
     const tot = markers.reduce((t, m) => ({ plies: t.plies + m.plies, placed: t.placed + m.placed, fabric: t.fabric + u(m.placed * m.ply_in) }), { plies: 0, placed: 0, fabric: 0 });
 
-    const Bar = ({ r }) => (
-        <div className="flex items-center gap-3 py-1">
+    const Bar = ({ r }) => {
+        const sp = onMove ? splitOf(r) : null;
+        const can = Boolean(sp && sp.same);
+        return (
+        <div className={`flex items-center gap-3 py-1 ${can ? 'cursor-pointer rounded hover:bg-indigo-50 hover:ring-1 hover:ring-indigo-300' : ''}`}
+            onClick={can ? () => setMoving(r) : undefined} role={can ? 'button' : undefined} tabIndex={can ? 0 : undefined}
+            onKeyDown={can ? (e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setMoving(r); } }) : undefined}
+            title={can ? 'Click: keep this roll whole in one lay' : sp ? 'Split between lays of different ply lengths — its plies cannot move' : undefined}>
             <div className="w-40 shrink-0 text-xs">
                 <div className="font-semibold text-slate-800 truncate">{r.label || 'roll'}</div>
                 <div className="text-slate-500" title={r.ticket_in ? `Ticket ${fmt(u(r.ticket_in), 2)} ${colour.uom} — planned ${allow?.ticket_minus_pct} % under` : ''}>{fmt(u(r.in), 2)} {colour.uom}{r.ticket_in ? '*' : ''}{r.kind ? ` · ${KIND[r.kind] || r.kind}` : ''}</div>
@@ -153,9 +307,11 @@ export default function RollMap({ title, colour: colour0, lays, sizes, consIn, s
                     : r.left_in > 0.5 && r.left !== 'NONE' ? <><b>{est}{fmt(u(r.left_in), 2)} {colour.uom}</b> {LEFT[r.left].label}</> : 'used to the end'}
                 {r.parts.filter((p, i) => i > 0 && !p.end_bit).map((p, i) => <div key={`c${i}`} className="text-indigo-700 font-semibold">finishes lay {r.parts[0].lay}, carries on → lay {p.lay}: {p.label} × {p.plies}</div>)}
                 {r.parts.some(p => p.end_bit) && <div className="text-violet-700">end cut off → end-bit lay {r.parts.filter(p => p.end_bit).map(p => `${p.label} × ${p.plies}`).join(', ')}</div>}
+                {can && <div className="text-indigo-600 underline decoration-dotted">click to keep it in one lay</div>}
             </div>
         </div>
-    );
+        );
+    };
 
     // one cut-off end, to the scale of the longest end: the plies an end-bit lay takes from it, then what is left
     const EndBar = ({ e }) => (
@@ -180,15 +336,20 @@ export default function RollMap({ title, colour: colour0, lays, sizes, consIn, s
                 {e.left_in > 0.5 && e.left === 'END_BIT' && <div className="text-amber-700"><b>{est}{fmt(u(e.left_in), 2)} {colour.uom}</b> → end-bit stock</div>}
                 {e.left_in > 0.5 && e.left === 'WASTE' && <div className="text-rose-700"><b>{est}{fmt(u(e.left_in), 2)} {colour.uom}</b> → waste (under {fmt(minM, 2)} m)</div>}
                 {!(e.left_in > 0.5) && <div className="text-slate-400">used to the end</div>}
+                {edit && plyOne && e.roll.pick && e.left === 'END_BIT' && e.left_in + 1e-6 >= plyOne && (
+                    <button type="button" onClick={() => openPick({ e })} className="mt-0.5 font-semibold text-violet-700 hover:underline">
+                        Use it — {fmt(u(e.left_in), 2)} {colour.uom} →
+                    </button>
+                )}
             </div>
         </div>
     );
     const endGroups = [
-        ...(fit.end_bit_lays || []).map(x => ({ key: `lay${x.key}`, title: <>Into end-bit lay · marker {x.label} · {letter[x.label]?.text}{multi ? ` · ${x.group_label} ends only` : ''} — {x.placed} of {x.plies} plies from {x.pieces} end{x.pieces === 1 ? '' : 's'}{x.placed < x.plies && <span className="text-rose-700"> · {x.plies - x.placed} plies short</span>}</>,
+        ...(fit.end_bit_lays || []).map(x => ({ key: `lay${x.key}`, x, title: <>Into end-bit lay · marker {x.label} · {letter[x.label]?.text}{multi ? ` · ${x.group_label} ends only` : ''} — {x.placed} of {x.plies} plies from {x.pieces} end{x.pieces === 1 ? '' : 's'}{x.placed < x.plies && <span className="text-rose-700"> · {x.plies - x.placed} plies short</span>}</>,
             color: letter[x.label]?.color, ends: ends.filter(e => e.used.some(p => p.key === x.key)) })),
         { key: 'stock', title: <>To end-bit stock — usable ({fmt(minM, 2)} m and longer), no lay in this plan takes them</>, color: null, bg: LEFT.END_BIT.bg, ends: ends.filter(e => !e.used.length && e.left === 'END_BIT') },
         { key: 'waste', title: <>Waste — shorter than {fmt(minM, 2)} m</>, color: null, bg: LEFT.WASTE.bg, ends: ends.filter(e => !e.used.length && e.left === 'WASTE') },
-    ].filter(g => g.ends.length);
+    ].filter(g => g.ends.length || (g.x && edit));
 
     return (
         <div className={inline ? '' : 'fixed inset-0 z-50 bg-slate-900/40 flex items-start justify-center overflow-y-auto p-6'} onClick={inline ? undefined : onClose}>
@@ -219,6 +380,15 @@ export default function RollMap({ title, colour: colour0, lays, sizes, consIn, s
                     </div>
                 </div>
                 <div className="p-5 space-y-5">
+                    {lastMove && (
+                        <div className="flex items-center gap-3 rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
+                            <span className="flex-1"><b>Moved:</b> {lastMove.text} — save the plan to keep it.</span>
+                            <button type="button" className="font-semibold text-emerald-800 hover:underline" onClick={() => { onMove(lastMove.undo); setLastMove(null); }}>Undo</button>
+                        </div>
+                    )}
+                    {onMove && fit.map.some(r => { const sp = splitOf(r); return sp && sp.same; }) && !lastMove && (
+                        <p className="text-xs text-indigo-700">A roll split between two lays of the same marker can be kept whole: click its bar.</p>
+                    )}
                     {!(colour.rolls || []).length && <p className="text-sm rounded bg-rose-50 border border-rose-200 text-rose-900 px-3 py-2">Fabric not reserved for this order — no rolls to show.</p>}
                     {unknown > 0 && <p className="text-sm rounded bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2">{unknown} lay{unknown === 1 ? '' : 's'} left out — no marker length and no consumption a piece.</p>}
                     <div className="grid grid-cols-6 gap-3">
@@ -276,6 +446,13 @@ export default function RollMap({ title, colour: colour0, lays, sizes, consIn, s
                                 {g.lay.pinned && g.lay.group === -1 && <span className="text-rose-700">no reserved roll of the marker's width</span>}
                                 {g.lay.pinned && g.lay.group !== -1 && g.lay.group_label && <span className="font-normal text-slate-500" title="CAD made the marker for this width — the lay takes only these rolls">· marker for {g.lay.group_label}</span>}
                                 {g.lay.short > 0 && <span className="text-rose-700">{g.lay.short} plies short</span>}
+                                {edit && g.marker && g.marker.pieces === 1 && (() => {
+                                    const o = ebLayOf(g.lay.key);
+                                    return o && o.lay && o.lay._i != null && !(Number(o.lay.marker_length_in) > 0) ? (
+                                        <button type="button" onClick={() => { setLastMove(null); edit.setEndBit(o.lay, true); }} title="One piece a ply: spread it from the roll ends instead of fresh rolls"
+                                            className="ml-auto text-xs font-semibold text-violet-700 hover:underline">Cut it from the roll ends →</button>
+                                    ) : null;
+                                })()}
                             </div>
                             {g.rolls.length > 0
                                 ? <div className="divide-y divide-slate-100 border-y border-slate-100">{g.rolls.map((r, i) => <Bar key={i} r={r} />)}</div>
@@ -297,7 +474,9 @@ export default function RollMap({ title, colour: colour0, lays, sizes, consIn, s
                     )}
                     {ends.length > 0 && (
                         <div className="rounded-lg border border-violet-200 bg-violet-50/40 px-4 py-3">
-                            <div className="text-sm font-black text-slate-800">End bits — where they go</div>
+                            <div className="text-sm font-black text-slate-800 flex items-center gap-3">End bits — where they go
+                                {edit && plyOne && <button type="button" onClick={() => openPick()} className="inline-flex items-center gap-1 text-xs font-semibold text-violet-700 hover:underline"><Plus size={13} /> Add end-bit lay</button>}
+                            </div>
                             <div className="text-xs text-slate-600 mb-2">
                                 {endSum.n} end{endSum.n === 1 ? '' : 's'} cut off the rolls above ({est}{fmt(u(endSum.in), 2)} {colour.uom}):{' '}
                                 <b className="text-violet-700">{est}{fmt(u(endSum.used), 2)} {colour.uom} into end-bit lays</b> ({endSum.usedN}) ·{' '}
@@ -307,9 +486,23 @@ export default function RollMap({ title, colour: colour0, lays, sizes, consIn, s
                             </div>
                             {endGroups.map(g => (
                                 <div key={g.key} className="mt-2">
-                                    <div className="text-xs font-bold text-slate-700 mb-0.5 flex items-center gap-2">
+                                    <div className="text-xs font-bold text-slate-700 mb-0.5 flex items-center gap-2 flex-wrap">
                                         <span className="w-3 h-3 rounded-sm inline-block" style={{ background: g.color || g.bg }} />{g.title}
+                                        {edit && g.x && (() => {
+                                            const o = ebLayOf(g.x.key);
+                                            if (!o || !o.lay || o.lay._i == null) return null;
+                                            return (
+                                                <span className="ml-auto inline-flex items-center gap-2 font-normal">
+                                                    <button type="button" onClick={() => openPick({ key: g.x.key })} title="Choose which usable ends this lay is spread from"
+                                                        className="text-xs font-semibold text-indigo-700 hover:underline">Sizes & ends{g.x.picked ? ` · ${g.x.picked.length} picked` : ''}</button>
+                                                    <PliesBox value={o.row.plies} max={Number(settings?.max_plies) || 100} onSet={n => { setLastMove(null); edit.setPlies(o.lay, n); }} />
+                                                    <span className="text-slate-500">plies{o.lay._row ? ` · plan row ${o.lay._row}` : ''}</span>
+                                                    <button type="button" title="Remove this end-bit lay" onClick={() => { setLastMove(null); edit.remove(o.lay); }} className="text-slate-400 hover:text-rose-700"><Trash2 size={13} /></button>
+                                                </span>
+                                            );
+                                        })()}
                                     </div>
+                                    {g.x && !g.ends.length && <div className="text-xs text-rose-700 px-1 pb-1">no end gives this lay a ply{g.x.group_label ? ` on ${g.x.group_label}` : ''}</div>}
                                     <div className="divide-y divide-violet-100 border-y border-violet-100 bg-white">{g.ends.map((e, i) => <EndBar key={i} e={e} />)}</div>
                                 </div>
                             ))}
@@ -347,6 +540,162 @@ export default function RollMap({ title, colour: colour0, lays, sizes, consIn, s
                     </table>
                 </div>
             </div>
+            {moving && choices.length > 0 && (
+                <div className="fixed inset-0 z-[60] bg-slate-900/40 flex items-start justify-center p-6 overflow-y-auto" onClick={e => { e.stopPropagation(); setMoving(null); }}>
+                    <div className="bg-white rounded-xl shadow-xl w-full max-w-2xl mt-16" onClick={e => e.stopPropagation()} role="dialog" aria-label="Keep the roll in one lay">
+                        <div className="flex items-start justify-between px-5 py-4 border-b border-slate-200">
+                            <div>
+                                <div className="text-lg font-black text-slate-800">Roll {moving.label || ''}</div>
+                                <div className="text-xs text-slate-500">
+                                    {fmt(u(moving.in), 2)} {colour.uom}{moving.kind ? ` · ${KIND[moving.kind] || moving.kind}` : ''}
+                                    {moving.width ? ` · ${fmt(moving.width, 1)} ${moving.width_unit}${moving.width_src ? ` ${WSRC[moving.width_src]?.tag || ''}` : ''}` : ''} · shade {moving.shade_group || '—'}
+                                </div>
+                            </div>
+                            <button type="button" onClick={() => setMoving(null)} className="text-slate-400 hover:text-slate-700" aria-label="Close"><X size={20} /></button>
+                        </div>
+                        <div className="p-5 space-y-3 text-sm">
+                            <p className="text-slate-700">
+                                Now split: <b>lay {choices[0].keep.lay}</b>{rowOf(choices[0].K) ? ` (plan row ${rowOf(choices[0].K)})` : ''} takes <b>{choices[0].keep.plies}</b> plies, then it carries on into <b>lay {choices[0].give.lay}</b>{rowOf(choices[0].G) ? ` (plan row ${rowOf(choices[0].G)})` : ''} for <b>{choices[0].give.plies}</b>.
+                                Both are marker {choices[0].keep.label} with the same ply ({est}{fmt(u(choices[0].K.ply_in), 2)} {colour.uom}), so the plies can move between them — the garments stay the same.
+                            </p>
+                            {choices.map((c, i) => (
+                                <label key={i} className={`block rounded-lg border px-4 py-3 ${c.blocked ? 'border-slate-200 bg-slate-50 text-slate-400' : pick === i ? 'border-indigo-400 bg-indigo-50' : 'border-slate-200 hover:border-indigo-300 cursor-pointer'}`}>
+                                    <div className="flex items-start gap-3">
+                                        <input type="radio" className="mt-1" disabled={Boolean(c.blocked)} checked={pick === i} onChange={() => setPick(i)} />
+                                        <div className="flex-1">
+                                            <div className="font-bold text-slate-800">Keep the whole roll in lay {c.keep.lay}</div>
+                                            <div>lay {c.keep.lay}: {c.K.plies} → <b>{c.plies[c.K.key]}</b> plies · lay {c.give.lay}: {c.G.plies} → <b>{c.plies[c.G.key]}</b> plies</div>
+                                            {c.blocked && <div className="text-rose-700">{c.blocked}</div>}
+                                            {c.few && <div className="text-amber-700">{c.few}</div>}
+                                            {c.f && (
+                                                <div className="mt-1 text-xs text-slate-600 space-y-0.5">
+                                                    <div className={c.whole ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
+                                                        {c.whole ? `Roll ${moving.label || ''} then in one lay ✓` : `The spread then still splits this roll: ${c.afterMain.map(p => `lay ${p.lay} × ${p.plies}`).join(', ')}`}
+                                                    </div>
+                                                    <div>
+                                                        Plies short {fit.short_plies} → <b className={c.f.short_plies ? 'text-rose-700' : ''}>{c.f.short_plies}</b> ·
+                                                        waste {est}{fmt(u(fit.waste_in), 2)} → <b>{fmt(u(c.f.waste_in), 2)}</b> {colour.uom} ·
+                                                        usable end bits {est}{fmt(u(fit.ends_in), 2)} → <b>{fmt(u(c.f.ends_in), 2)}</b> {colour.uom} ·
+                                                        rolls split between lays {splitN(fit.map)} → <b>{splitN(c.f.map)}</b>
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                </label>
+                            ))}
+                        </div>
+                        <div className="flex justify-end gap-2 px-5 py-3 border-t border-slate-200">
+                            <button type="button" onClick={() => setMoving(null)} className="rounded-md border border-slate-300 px-4 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">Leave it split</button>
+                            <button type="button" disabled={pick < 0 || !choices[pick] || Boolean(choices[pick].blocked)} onClick={() => apply(choices[pick])}
+                                className="rounded-md bg-indigo-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">Apply</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+            {using && edit && (() => {
+                const set = (patch) => setUsing(u => ({ ...u, ...patch }));
+                const toggle = (c) => set({ sel: using.sel.includes(c.pick) ? using.sel.filter(x => x !== c.pick) : [...using.sel, c.pick], plies: using.key ? using.plies : '' });
+                const pv = usePreview;
+                const shown = pickCands.filter(c => c.give > 0 || using.sel.includes(c.pick));
+                const selN = using.sel.length;
+                const over = selN > 0 && pickPlies > pickSum;
+                const tooMany = pickPlies > maxP;
+                const target = using.key ? ebLayOf(using.key) : null;
+                const maxPieces = Number(settings?.max_garments) || 15;
+                return (
+                    <div className="fixed inset-0 z-[60] bg-slate-900/40 flex items-start justify-center p-6 overflow-y-auto" onClick={ev => { ev.stopPropagation(); setUsing(null); }}>
+                        <div className="bg-white rounded-xl shadow-xl w-full max-w-3xl mt-10" onClick={ev => ev.stopPropagation()} role="dialog" aria-label="Pick the ends">
+                            <div className="flex items-start justify-between px-5 py-4 border-b border-slate-200">
+                                <div>
+                                    <div className="text-lg font-black text-slate-800">{target ? `End-bit lay ${(fit.end_bit_lays || []).find(x => x.key === using.key)?.label || ''} — its ends` : 'New end-bit lay'}</div>
+                                    <div className="text-xs text-slate-500">
+                                        {pickPieces ? <>{pickPieces} piece{pickPieces === 1 ? '' : 's'} a ply — {fmt(u(usingPly), 2)} {colour.uom} with the end loss{Object.keys(cleanRatio(using.ratio)).length > 1 ? ' (CAD can give the marker length on the plan)' : ', no CAD marker'}</> : 'Enter the sizes to cut'}
+                                        {pickPieces > maxPieces && <span className="text-rose-700"> — above the factory's {maxPieces} pieces a marker</span>}
+                                        {' '}· spread only from the ends you tick, ends of one width.
+                                    </div>
+                                </div>
+                                <button type="button" onClick={() => setUsing(null)} className="text-slate-400 hover:text-slate-700" aria-label="Close"><X size={20} /></button>
+                            </div>
+                            <div className="p-5 space-y-3 text-sm">
+                                <div className="flex flex-wrap items-center gap-4">
+                                    <label className="inline-flex items-center gap-2">
+                                        <span className="font-semibold text-slate-700">Into</span>
+                                        <select value={using.key || ''} onChange={ev => setUsing({ ...stateFor(ev.target.value || null, using.from), from: using.from })} className="border border-slate-300 rounded px-1.5 py-1">
+                                            <option value="">a new end-bit lay</option>
+                                            {(fit.end_bit_lays || []).map(x => <option key={x.key} value={x.key}>end-bit lay {x.label} · {letter[x.label]?.text} · {x.plies} plies</option>)}
+                                        </select>
+                                    </label>
+                                    <div className="inline-flex items-end gap-1.5">
+                                        <span className="font-semibold text-slate-700 mr-1 mb-1">Sizes</span>
+                                        {sizes.map(sz => {
+                                            const v = using.ratio[sz.id] ?? '';
+                                            const b = band && band[sz.id];
+                                            return (
+                                                <label key={sz.id} className="flex flex-col items-center text-[11px]" title={`${sz.name}${bandText(sz.id)}`}>
+                                                    <span className="text-slate-500">{sz.name}</span>
+                                                    <input inputMode="numeric" value={v} onChange={ev => set({ ratio: { ...using.ratio, [sz.id]: ev.target.value.replace(/[^0-9]/g, '') }, plies: using.key ? using.plies : '' })}
+                                                        className={`w-10 px-1 py-0.5 border rounded text-center ${Number(v) > 0 ? 'border-violet-400 bg-violet-50 font-bold' : 'border-slate-200'}`} />
+                                                    <span className={b && b.short ? 'text-rose-700 font-semibold' : 'text-slate-400'}>{b ? (b.short ? `−${b.short}` : b.over ? `+${b.over}` : '✓') : ''}</span>
+                                                </label>
+                                            );
+                                        })}
+                                    </div>
+                                    <label className="inline-flex items-center gap-2">
+                                        <span className="font-semibold text-slate-700">Plies</span>
+                                        <input inputMode="numeric" value={using.plies !== '' ? using.plies : String(pickPlies || '')} onChange={ev => set({ plies: ev.target.value.replace(/[^0-9]/g, '') })}
+                                            className={`w-20 px-2 py-1 border rounded text-right ${over || tooMany ? 'border-rose-400 text-rose-700' : 'border-slate-300'}`} />
+                                    </label>
+                                    {using.plies !== '' && !using.key && <button type="button" onClick={() => set({ plies: '' })} className="text-xs text-indigo-700 hover:underline">as the ends give</button>}
+                                </div>
+                                <div className="text-xs text-slate-600">
+                                    {selN ? <>Ticked <b>{selN}</b> end{selN === 1 ? '' : 's'}{pickGroup != null ? ` of ${gLabel(pickGroup)}` : ''} — they give <b>{pickSum}</b> pl{pickSum === 1 ? 'y' : 'ies'}.</> : 'Nothing ticked: the map chooses the ends (any width).'}
+                                    {over && <span className="text-rose-700"> {pickPlies} plies is more than the ticked ends give.</span>}
+                                    {tooMany && <span className="text-rose-700"> Above the factory's {maxP} plies a lay.</span>}
+                                </div>
+                                <div className="max-h-80 overflow-y-auto border border-slate-200 rounded">
+                                    <table className="w-full text-xs">
+                                        <thead className="bg-slate-50 text-slate-500 uppercase tracking-wide sticky top-0"><tr>
+                                            <th className="px-2 py-1.5 w-8" /><th className="px-2 py-1.5 text-left">End of</th><th className="px-2 py-1.5 text-left">Width</th><th className="px-2 py-1.5 text-left">Shade</th>
+                                            <th className="px-2 py-1.5 text-right">Usable ({colour.uom})</th><th className="px-2 py-1.5 text-right">Gives</th><th className="px-2 py-1.5 text-left">Now</th>
+                                        </tr></thead>
+                                        <tbody className="divide-y divide-slate-100">
+                                            {shown.map(c => {
+                                                const on = using.sel.includes(c.pick);
+                                                const other = pickGroup != null && c.group !== pickGroup;
+                                                return (
+                                                    <tr key={c.pick} className={`${on ? 'bg-violet-50' : ''} ${other && !on ? 'text-slate-300' : 'cursor-pointer hover:bg-indigo-50'}`} onClick={() => (!other || on) && toggle(c)}
+                                                        title={other && !on ? 'Another width — an end-bit lay takes the ends of one width' : ''}>
+                                                        <td className="px-2 py-1"><input type="checkbox" checked={on} disabled={other && !on} onChange={() => toggle(c)} onClick={ev => ev.stopPropagation()} /></td>
+                                                        <td className="px-2 py-1 font-semibold">{c.label}{c.kind === 'END_BIT' ? <span className="ml-1 font-normal text-slate-500">end bit at cutting</span> : c.from ? <span className="ml-1 font-normal text-slate-500">from lay {c.from}</span> : null}{c.pick === using.from ? <span className="ml-1 text-violet-700">← clicked</span> : null}</td>
+                                                        <td className="px-2 py-1">{gLabel(c.group)}</td><td className="px-2 py-1">{c.shade || '—'}</td>
+                                                        <td className="px-2 py-1 text-right">{fmt(u(c.avail), 2)}</td><td className="px-2 py-1 text-right font-semibold">{c.give}</td>
+                                                        <td className="px-2 py-1 text-slate-500">{c.others.length ? `also → ${c.others.map(p => `${p.label} × ${p.plies}`).join(', ')}` : ''}</td>
+                                                    </tr>
+                                                );
+                                            })}
+                                            {!shown.length && <tr><td colSpan={7} className="px-2 py-3 text-center text-slate-400">No end gives a ply of one piece.</td></tr>}
+                                        </tbody>
+                                        <tfoot className="bg-slate-50 font-semibold border-t"><tr><td className="px-2 py-1.5" colSpan={4}>Ticked {selN} of {shown.length}</td>
+                                            <td className="px-2 py-1.5 text-right">{fmt(u(pickCands.filter(c => using.sel.includes(c.pick)).reduce((t, c) => t + c.avail, 0)), 2)}</td><td className="px-2 py-1.5 text-right">{pickSum}</td><td /></tr></tfoot>
+                                    </table>
+                                </div>
+                                {pv && (
+                                    <div className={`rounded-lg border px-4 py-2 text-xs space-y-0.5 ${pv.placed >= pickPlies ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-rose-200 bg-rose-50 text-rose-900'}`}>
+                                        <div className="font-semibold">{pv.placed >= pickPlies ? `✓ ${pickPlies} of ${pickPlies} plies from ${pv.from} end${pv.from === 1 ? '' : 's'}` : `${pv.placed} of ${pickPlies} plies — ${pickPlies - pv.placed} short: tick more ends or lower the plies`}</div>
+                                        <div className="text-slate-600">usable end bits to stock {fmt(u(fit.ends_in), 2)} → <b>{fmt(u(pv.f.ends_in), 2)}</b> {colour.uom} · waste {fmt(u(fit.waste_in), 2)} → <b>{fmt(u(pv.f.waste_in), 2)}</b> {colour.uom} · plies short in the plan {fit.short_plies} → <b>{pv.f.short_plies}</b></div>
+                                    </div>
+                                )}
+                            </div>
+                            <div className="flex justify-end gap-2 px-5 py-3 border-t border-slate-200">
+                                <button type="button" onClick={() => setUsing(null)} className="rounded-md border border-slate-300 px-4 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
+                                <button type="button" disabled={!(pickPlies >= 1) || !pickPieces || pickPieces > maxPieces || !pv || tooMany || over} onClick={applyUse}
+                                    className="rounded-md bg-indigo-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">{using.key ? 'Apply' : 'Add the lay'}</button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            })()}
         </div>
     );
 }

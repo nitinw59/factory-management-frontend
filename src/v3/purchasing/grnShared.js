@@ -45,7 +45,7 @@ export const grnToDraft = (g) => {
         if (l.kind === 'FABRIC') {
             const code = String(l.label_code || ''); const cut = code.lastIndexOf(' / ');
             vals[l.po_line_id] = { ...base, label_article: cut >= 0 ? code.slice(0, cut) : code, label_shade: cut >= 0 ? code.slice(cut + 3) : '',
-                rolls: (l.rolls || []).map(r => ({ roll_no: r.roll_no || '', dye_lot: r.dye_lot || '', qty: r.qty != null ? String(r.qty) : '', width: r.width != null ? String(r.width) : '', location: r.location || '' })) };
+                rolls: (l.rolls || []).map(r => ({ roll_no: r.roll_no || '', dye_lot: r.dye_lot || '', shade_group: r.shade_group || '', bandAuto: false, qty: r.qty != null ? String(r.qty) : '', width: r.width != null ? String(r.width) : '', location: r.location || '' })) };
         } else {
             vals[l.po_line_id] = { ...base, label_code: l.label_code || '', accepted_qty: l.accepted_qty != null ? String(l.accepted_qty) : '' };
         }

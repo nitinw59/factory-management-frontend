@@ -25,7 +25,9 @@ import { readDraft, writeDraft, dropDraft, draftPoIds } from './grnShared';
 const fmt = (v) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 });
 // a roll's width is required (owner, 11 Dec 2026: rolls are grouped by width for cutting — "build phase 2"); a new roll
 // starts with the fabric's width so the store only changes the rolls that differ
-const blankRoll = (l) => ({ roll_no: '', dye_lot: '', qty: '', width: l && l.width ? String(l.width) : '', location: '' });
+const blankRoll = (l) => ({ roll_no: '', dye_lot: '', shade_group: '', bandAuto: true, qty: '', width: l && l.width ? String(l.width) : '', location: '' });
+// Shade band at receipt (17 Dec 2026): follows the dye lot until the store types its own (the light box shows a different shade).
+const bandOf = (lot) => String(lot || '').trim().toUpperCase().slice(0, 10);
 const blankHeader = () => ({ challan_no: '', challan_date: '', vehicle_no: '', received_date: todayLocal(), notes: '' });
 // Summary figures (20 Oct 2026): accepted quantity (purchase unit; fabric = its rolls), rolls, metres, value at the PO rate.
 const money = (v) => `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -110,7 +112,8 @@ function LineForm({ l, value, onChange }) {
         if (!/[\t\n]/.test(t.trim())) return;
         e.preventDefault();
         const parsed = t.replace(/\r/g, '').split('\n').map(x => x.split('\t')).filter(c => c[0]?.trim())
-            .map(c => ({ roll_no: c[0].trim(), dye_lot: (c[1] || '').trim(), qty: (c[2] || '').replace(/[^\d.]/g, ''), width: (c[3] || '').replace(/[^\d.]/g, '') || (l.width ? String(l.width) : ''), location: (c[4] || '').trim() }));
+            .map(c => ({ roll_no: c[0].trim(), dye_lot: (c[1] || '').trim(), qty: (c[2] || '').replace(/[^\d.]/g, ''), width: (c[3] || '').replace(/[^\d.]/g, '') || (l.width ? String(l.width) : ''), location: (c[4] || '').trim(),
+                shade_group: (c[5] || '').trim() ? bandOf(c[5]) : bandOf(c[1]), bandAuto: !(c[5] || '').trim() }));
         set({ rolls: [...rolls.filter(r => r.roll_no || r.qty), ...parsed] });
     };
     const rollTotal = rolls.reduce((s, r) => s + (Number(r.qty) || 0), 0);
@@ -144,14 +147,15 @@ function LineForm({ l, value, onChange }) {
                                 <Field label="Rejection reason"><input className={inputCls} value={v.rejection_reason || ''} onChange={e => set({ rejection_reason: e.target.value })} disabled={!Number(v.rejected_qty)} /></Field>
                             </div>
                             <div>
-                                <p className="text-xs font-bold text-slate-600 mb-1">Accepted rolls — {rolls.filter(r => Number(r.qty) > 0).length} roll(s), {fmt(rollTotal)} {l.uom} <span className="font-normal text-slate-500">(paste from Excel: roll no. ⇥ dye lot ⇥ qty ⇥ width ⇥ location)</span></p>
+                                <p className="text-xs font-bold text-slate-600 mb-1">Accepted rolls — {rolls.filter(r => Number(r.qty) > 0).length} roll(s), {fmt(rollTotal)} {l.uom} <span className="font-normal text-slate-500">(paste from Excel: roll no. ⇥ dye lot ⇥ qty ⇥ width ⇥ location ⇥ shade band)</span></p>
                                 <table className="w-full text-sm">
-                                    <thead className="text-left text-xs text-slate-500"><tr><th className="py-1">Roll no. *</th><th>Dye lot</th><th>Qty ({l.uom}) *</th><th title={l.width ? `The fabric's width is ${l.width} ${l.width_unit || 'in'} — change it where the roll measures different` : 'The usable width measured on the roll'}>Width ({l.width_unit || 'in'}) *</th><th>Location</th><th /></tr></thead>
+                                    <thead className="text-left text-xs text-slate-500"><tr><th className="py-1">Roll no. *</th><th>Dye lot</th><th title="The shade band from the light box. Filled from the dye lot — change it where the roll looks different. The cutting planner and the issue to cutting need a band on every roll.">Shade band</th><th>Qty ({l.uom}) *</th><th title={l.width ? `The fabric's width is ${l.width} ${l.width_unit || 'in'} — change it where the roll measures different` : 'The usable width measured on the roll'}>Width ({l.width_unit || 'in'}) *</th><th>Location</th><th /></tr></thead>
                                     <tbody>
                                         {rolls.map((r, i) => (
                                             <tr key={i}>
                                                 <td className="pr-1 py-0.5"><input className={inputCls} value={r.roll_no} onPaste={paste} onChange={e => setRoll(i, { roll_no: e.target.value })} aria-label={`Roll ${i + 1} number`} /></td>
-                                                <td className="pr-1"><input className={inputCls} value={r.dye_lot} onChange={e => setRoll(i, { dye_lot: e.target.value })} aria-label={`Roll ${i + 1} dye lot`} /></td>
+                                                <td className="pr-1"><input className={inputCls} value={r.dye_lot} onChange={e => setRoll(i, r.bandAuto !== false ? { dye_lot: e.target.value, shade_group: bandOf(e.target.value) } : { dye_lot: e.target.value })} aria-label={`Roll ${i + 1} dye lot`} /></td>
+                                                <td className="pr-1 w-24"><input className={`${inputCls} uppercase ${r.bandAuto !== false && r.shade_group ? 'text-indigo-700' : ''}`} maxLength={10} value={r.shade_group || ''} onChange={e => setRoll(i, { shade_group: e.target.value.toUpperCase(), bandAuto: e.target.value === '' })} title={r.bandAuto !== false ? 'From the dye lot' : 'Entered'} aria-label={`Roll ${i + 1} shade band`} /></td>
                                                 <td className="pr-1"><input className={`${inputCls} text-right`} type="number" min="0" step="any" value={r.qty} onChange={e => setRoll(i, { qty: e.target.value })} aria-label={`Roll ${i + 1} quantity`} /></td>
                                                 <td className="pr-1"><input className={`${inputCls} text-right ${(r.roll_no || r.qty) && !(Number(r.width) > 0) ? 'border-rose-400 bg-rose-50' : ''}`} type="number" min="0" step="any" value={r.width} onChange={e => setRoll(i, { width: e.target.value })} aria-label={`Roll ${i + 1} width`} /></td>
                                                 <td className="pr-1"><input className={inputCls} value={r.location} list="v3-store-locations" onChange={e => setRoll(i, { location: e.target.value })} aria-label={`Roll ${i + 1} location`} /></td>
@@ -161,7 +165,7 @@ function LineForm({ l, value, onChange }) {
                                     </tbody>
                                     <tfoot className="border-t-2 border-slate-200 bg-slate-50 font-bold text-xs">
                                         <tr>
-                                            <td className="py-1.5 px-1" colSpan={2}>Total · {rollsOf(v).length} roll{rollsOf(v).length === 1 ? '' : 's'}</td>
+                                            <td className="py-1.5 px-1" colSpan={3}>Total · {rollsOf(v).length} roll{rollsOf(v).length === 1 ? '' : 's'}</td>
                                             <td className="py-1.5 pr-3 text-right tabular-nums whitespace-nowrap">{fmt(rollTotal)} {l.uom}{metresText(rollTotal, l.uom)}</td>
                                             <td className="py-1.5 text-right tabular-nums whitespace-nowrap" colSpan={3}>{l.rate ? <>{money(rollTotal * l.rate)} <span className="font-normal text-slate-500">at {money(l.rate)}/{l.purchase_uom}</span></> : ''}</td>
                                         </tr>
@@ -310,7 +314,7 @@ export default function ReceiveGoodsPage() {
             const base = { po_line_id: l.id, rejected_qty: v.rejected_qty || 0, rejection_reason: v.rejection_reason };
             return l.kind !== 'FABRIC'
                 ? { ...base, label_code: v.label_code, accepted_qty: v.accepted_qty || 0 }
-                : { ...base, label_article: v.label_article, label_shade: v.label_shade, rolls: (v.rolls || []).filter(r => r.roll_no || r.qty).map(r => ({ ...r, qty: Number(r.qty), width: r.width ? Number(r.width) : null, width_unit: l.width_unit || 'in' })) };
+                : { ...base, label_article: v.label_article, label_shade: v.label_shade, rolls: (v.rolls || []).filter(r => r.roll_no || r.qty).map(({ bandAuto, ...r }) => ({ ...r, shade_group: r.shade_group || '', qty: Number(r.qty), width: r.width ? Number(r.width) : null, width_unit: l.width_unit || 'in' })) };
         });
         try {
             const res = await purchasingApi.createGrn({ po_id: po.id, ...header, lines, ...(confirmed ? { same_delivery: true, copy_documents_from: copyFrom || null } : {}) });

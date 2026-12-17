@@ -140,12 +140,15 @@ export default function GrnPage() {
                         </div>
                         {l.rolls.length > 0 && (
                             <table className="w-full text-xs mt-2">
-                                <thead className="text-slate-500 text-left"><tr><th className="py-1">Roll</th><th>Dye lot</th><th className="text-right">Qty</th><th className="text-right">Width</th><th className="pl-4">Location</th><th>In stock</th></tr></thead>
+                                <thead className="text-slate-500 text-left"><tr><th className="py-1">Roll</th><th>Dye lot</th><th>Shade band</th><th className="text-right">Qty</th><th className="text-right">Width</th><th className="pl-4">Location</th><th>In stock</th></tr></thead>
                                 <tbody>
                                     {l.rolls.map(r => (
-                                        <tr key={r.id} className="border-t border-slate-100"><td className="py-1 font-semibold">{r.roll_no}</td><td>{r.dye_lot || '—'}</td><td className="text-right">{fmt(r.qty)} {l.uom}</td><td className="text-right">{r.width ? `${r.width} ${r.width_unit}` : '—'}</td><td className="pl-4">{r.location || '—'}</td><td>{r.fabric_roll_id ? 'yes' : 'not yet'}</td></tr>
+                                        <tr key={r.id} className="border-t border-slate-100"><td className="py-1 font-semibold">{r.roll_no}</td><td>{r.dye_lot || '—'}</td><td className="font-semibold">{r.shade_group || '—'}</td><td className="text-right">{fmt(r.qty)} {l.uom}</td><td className="text-right">{r.width ? `${r.width} ${r.width_unit}` : '—'}</td><td className="pl-4">{r.location || '—'}</td><td>{r.fabric_roll_id ? 'yes' : 'not yet'}</td></tr>
                                     ))}
                                 </tbody>
+                                <tfoot className="border-t-2 border-slate-200 bg-slate-50 font-bold">
+                                    <tr><td className="py-1">Total · {l.rolls.length} roll{l.rolls.length === 1 ? '' : 's'}</td><td /><td>{(() => { const n = l.rolls.filter(r => r.shade_group).length; return n === l.rolls.length ? 'all banded' : `${l.rolls.length - n} without a band`; })()}</td><td className="text-right">{fmt(l.rolls.reduce((s2, r) => s2 + Number(r.qty || 0), 0))} {l.uom}</td><td colSpan={3} /></tr>
+                                </tfoot>
                             </table>
                         )}
                     </div>

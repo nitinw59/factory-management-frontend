@@ -176,9 +176,12 @@ function rollFit(rolls, lays, minUsableIn, trace = false, budget = 6000, extraCm
     const main = lays.map((l, i) => ({ l, i })).filter(({ l }) => !l.optional && l.ply_in > 0 && l.plies > 0)
         .map(({ l, i }) => ({ key: l.key, ply_in: l.ply_in, plies: l.plies, label: l.label ?? l.key, i, pin: l.group ?? null, mk: l.mk ?? null }))
         .sort((a, b) => b.ply_in - a.ply_in || a.i - b.i);
-    const opts = lays.filter(x => x.optional && x.ply_in > 0 && x.plies > 0).map(l => ({ key: l.key, ply_in: l.ply_in, cap: l.plies, commit: Boolean(l.commit), label: l.label ?? l.key, pin: l.group ?? null })).sort((a, b) => b.ply_in - a.ply_in);
+    // ends: an end-bit lay the planner gave its ends (migration 128) — spread only from those (keys: pool pick), and before the
+    // end-bit lays that take any end
+    const opts = lays.filter(x => x.optional && x.ply_in > 0 && x.plies > 0).map(l => ({ key: l.key, ply_in: l.ply_in, cap: l.plies, commit: Boolean(l.commit), label: l.label ?? l.key, pin: l.group ?? null,
+        ends: Array.isArray(l.ends) && l.ends.length ? new Set(l.ends.map(String)) : null })).sort((a, b) => (b.ends ? 1 : 0) - (a.ends ? 1 : 0) || b.ply_in - a.ply_in);
     const pool = rolls.map(r => ({ in: Number(r.in) || 0, label: r.label, kind: r.kind, group: r.group ?? 0, group_label: r.group_label ?? null, ticket_in: r.ticket_in ?? null,
-        width: r.width ?? null, width_unit: r.width_unit ?? null, width_src: r.width_src ?? null, roll_id: r.roll_id ?? null, shade: r.shade_group ?? null,
+        width: r.width ?? null, width_unit: r.width_unit ?? null, width_src: r.width_src ?? null, roll_id: r.roll_id ?? null, pick: r.pick ?? null, shade: r.shade_group ?? null,
         wcm: widthCm(r.width, r.width_unit || 'in') })).filter(x => x.in > 0).sort((a, b) => b.in - a.in);
     const n = pool.length;
     const K = main.length;
@@ -237,6 +240,21 @@ function rollFit(rolls, lays, minUsableIn, trace = false, budget = 6000, extraCm
             for (let j = 0; j < n; j += 1) if (oldEnd[j] && !used[j]) stock.push({ j, in: pool[j].in, stock: true });
             const avail = [...pieces, ...stock];
             opts.forEach((o, x) => {
+                if (o.ends) {
+                    // the planner's ends, in their order of fit; the lay's width group is theirs
+                    const mine = avail.filter(p => o.ends.has(String(pool[p.j].pick)) && fits(p.in, o.ply_in) > 0).sort((a, b) => remOf(a.in, o.ply_in) - remOf(b.in, o.ply_in) || b.in - a.in || a.j - b.j);
+                    const firstPick = pool.findIndex(r => o.ends.has(String(r.pick)));
+                    optG[x] = o.pin != null ? o.pin : firstPick >= 0 ? pool[firstPick].group : null;
+                    for (const p of mine) {
+                        const q = Math.min(o.cap - placed[x], fits(p.in, o.ply_in));
+                        if (q <= 0) break;
+                        placed[x] += q; p.in -= q * o.ply_in;
+                        if (p.stock) { used[p.j] = 1; p.cut = true; }
+                        if (parts) parts[p.j].push({ o: x, plies: q });
+                    }
+                    if (o.commit && placed[x] < o.cap) shortIn += (o.cap - placed[x]) * o.ply_in;
+                    return;
+                }
                 let g = o.pin != null ? o.pin : gids[0];
                 if (o.pin == null && gids.length > 1) {
                     let most = -1;
@@ -402,7 +420,7 @@ function rollFit(rolls, lays, minUsableIn, trace = false, budget = 6000, extraCm
         const seen = new Set();
         const map = [];
         const widthOf = (j) => ({ width: pool[j].width, width_unit: pool[j].width_unit, width_src: pool[j].width_src, group: pool[j].group, group_label: pool[j].group_label,
-            roll_id: pool[j].roll_id, shade_group: pool[j].shade, ticket_in: pool[j].ticket_in != null ? r2(pool[j].ticket_in) : null });
+            roll_id: pool[j].roll_id, pick: pool[j].pick, shade_group: pool[j].shade, ticket_in: pool[j].ticket_in != null ? r2(pool[j].ticket_in) : null });
         const glabel = (g) => (pool.find(p => p.group === g) || {}).group_label ?? null;
         const entry = (j) => {
             const parts = best.parts[j].map(p => (p.o != null
@@ -427,7 +445,7 @@ function rollFit(rolls, lays, minUsableIn, trace = false, budget = 6000, extraCm
         out.map = map;
         out.lays = main.map((L, k) => ({ key: L.key, label: L.label, lay: k + 1, ply_in: L.ply_in, plies: L.plies, short: best.short[k], group: G[k], group_label: glabel(G[k]), pinned: L.pin != null,
             rolls: map.filter(r => r.parts.some(p => p.lay === k + 1)).length }));
-        out.end_bit_lays = opts.map((o, x) => ({ key: o.key, label: o.label, ply_in: o.ply_in, plies: o.cap, placed: best.placed[x], commit: o.commit, group: optG[x], group_label: glabel(optG[x]),
+        out.end_bit_lays = opts.map((o, x) => ({ key: o.key, label: o.label, ply_in: o.ply_in, plies: o.cap, placed: best.placed[x], commit: o.commit, group: optG[x], group_label: glabel(optG[x]), picked: o.ends ? [...o.ends] : null,
             pieces: map.filter(r => r.parts.some(p => p.end_bit && p.key === o.key)).length }));
     }
     // the width groups: rolls, length, the rolls with no width of their own (assumed: the fabric's width, or none), the lays each takes
@@ -515,7 +533,7 @@ function evaluate(ctx, version, settings) {
         if (open.length && per && rolls.length && lens.every(Boolean)) {
             // an end-bit lay (from a suggestion) is spread from the roll ends, never a fresh roll — its plies count on them
             const f = rollFit(rolls, open.map((l, i) => ({ key: String(i), ply_in: lens[i].in + eloss, plies: Number(l.plies) || 0, group: groupOfWidth(rolls, layWidthCm(l), settings.width_tol_cm),
-                mk: ratioKey(l.ratio), ...(isEndBitLay(l) ? { optional: true, commit: true } : {}) })), minIn, true, 6000, extraCm);
+                mk: ratioKey(l.ratio), ...(isEndBitLay(l) ? { optional: true, commit: true, ends: l.end_roll_ids || null } : {}) })), minIn, true, 6000, extraCm);
             const u = (x) => r2(x * per);
             const shortIn = Object.entries(f.short_by_key).reduce((t, [k, n]) => t + n * (lens[Number(k)].in + eloss), 0);
             const glabel = Object.fromEntries((f.groups || []).map(g => [g.group, g.label]));

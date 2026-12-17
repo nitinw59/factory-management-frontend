@@ -11,7 +11,7 @@
 // Send → the cutting manager approves or returns it with a reason; new cut batches start from the approved lays.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { Plus, Trash2, Wand2, Copy, FilePlus2, Send, Undo2, Check, X, GitCompare, History, Eye, Map as MapIcon, Ruler, RefreshCw } from 'lucide-react';
+import { Plus, Trash2, Wand2, Copy, FilePlus2, Send, Undo2, Check, X, GitCompare, History, Eye, Map as MapIcon, Ruler, RefreshCw, Layers } from 'lucide-react';
 import { cuttingApi } from '../../api/cuttingApi';
 import { rollChecksApi } from '../../api/rollChecksApi';
 import { apiError } from '../../api/mastersApi';
@@ -22,6 +22,7 @@ import { fmt } from '../cutShared';
 import { evaluate, piecesOf, lengthFor, layFabricIn, consInOf, minEndBitIn, isEndBitLay, widthGroupList, LEN_PER_IN } from './plannerMath';
 import { StageBadge, lenText } from './plannerShared';
 import RollMap from './RollMap';
+import RollList from './RollList';
 import ExactPanel from './exact/ExactPanel';
 
 let uid = 0;
@@ -65,6 +66,8 @@ const cadOf = (rows) => {
     }
     return out;
 };
+
+const END_BIT_NOTE = 'End-bit lay — spread from the roll ends';   // the note that marks an end-bit lay (plannerMath.isEndBitLay)
 
 const forEval = (draft) => ({
     ...draft,
@@ -142,7 +145,8 @@ export default function PlannerLinePage() {
         consumption: draft.consumption, extra_width_in: num(draft.extra_width_in), ticket_minus_pct: num(draft.ticket_minus_pct), base_updated_at: version.updated_at,
         lays: draft.lays.map(l => ({ garment_colour_id: l.garment_colour_id, marker_code: l.marker_code || null, ratio: Object.fromEntries(Object.entries(l.ratio).filter(([, n]) => num(n) > 0).map(([s, n]) => [s, num(n)])),
             plies: num(l.plies), marker_length_in: num(l.marker_length_in) || null,
-            marker_width: num(l.marker_width) || null, marker_width_unit: num(l.marker_width) > 0 ? (l.marker_width_unit || 'in') : null, length_source: 'TYPED', suggested: Boolean(l.suggested), notes: l.notes || null })),
+            marker_width: num(l.marker_width) || null, marker_width_unit: num(l.marker_width) > 0 ? (l.marker_width_unit || 'in') : null, length_source: 'TYPED', suggested: Boolean(l.suggested), notes: l.notes || null,
+            end_roll_ids: isEndBitLay(l) && Array.isArray(l.end_roll_ids) && l.end_roll_ids.length ? l.end_roll_ids : null })),
     });
     const save = () => run(() => cuttingApi.saveVersion(selId, payload()), 'Saved.');
     // the rolls again (widths and shade bands the store / cutting entered) and the roll check requests — the draft on screen stays
@@ -385,7 +389,13 @@ function ColourLays({ d, sizes, colourId, draft, editable, change, version, ev, 
             return { ...l, ratio, suggested: false };
         }),
     }));
-    const addLay = (copy = null) => change(x => ({ ...x, lays: [...x.lays, { key: key(), garment_colour_id: colourId, marker_code: copy?.marker_code || '', ratio: copy ? { ...copy.ratio } : {}, plies: '', marker_length_in: copy?.marker_length_in ?? '', marker_width: copy?.marker_width ?? '', marker_width_unit: copy?.marker_width_unit ?? '', length_source: 'TYPED', notes: '' }] }));
+    const addLay = (copy = null) => change(x => ({ ...x, lays: [...x.lays, { key: key(), garment_colour_id: colourId, marker_code: copy?.marker_code || '', ratio: copy ? { ...copy.ratio } : {}, plies: '', marker_length_in: copy?.marker_length_in ?? '', marker_width: copy?.marker_width ?? '', marker_width_unit: copy?.marker_width_unit ?? '', length_source: 'TYPED', notes: copy && isEndBitLay(copy) ? END_BIT_NOTE : '' }] }));
+    // an end-bit lay the planner adds or changes (owner, 17 Dec 2026: "let planner modify size to cut in endbits … decide number
+    // of lays … add endbit lay"; then "endbit lay can be of 2 or more pieces"): any ratio, spread from the roll ends; a single
+    // size needs no CAD marker, a mixed one may carry CAD's length
+    const addEndBitLay = () => change(x => ({ ...x, lays: [...x.lays, { key: key(), garment_colour_id: colourId, marker_code: '', ratio: {}, plies: '', marker_length_in: '', marker_width: '', marker_width_unit: '', length_source: 'TYPED', notes: END_BIT_NOTE }] }));
+    // a one-piece lay typed as an ordinary lay is spread on fresh rolls; one click makes it an end-bit lay (and back)
+    const setEndBit = (i, on) => setLay(i, on ? { notes: END_BIT_NOTE } : { notes: '', end_roll_ids: null });
     const copyToColour = (lay, cid) => change(x => ({ ...x, lays: [...x.lays, { key: key(), garment_colour_id: cid, marker_code: lay.marker_code || '', ratio: { ...lay.ratio }, plies: '', marker_length_in: lay.marker_length_in, length_source: 'TYPED', notes: '' }] }));
     const remove = (i) => change(x => ({ ...x, lays: x.lays.filter((_, j) => j !== i) }));
     // Enter moves down the column; on the last row's plies it adds a lay.
@@ -416,8 +426,22 @@ function ColourLays({ d, sizes, colourId, draft, editable, change, version, ev, 
     const widthOpts = widthGroupList(colour?.rolls || []).filter(w => w.width > 0).map(w => ({ value: `${w.width}|${w.width_unit}`, label: w.label, title: `${w.rolls} roll${w.rolls === 1 ? '' : 's'} of ${w.label}` }));
     const showWidth = widthOpts.length > 0 || lays.some(({ l }) => num(l.marker_width) > 0);
     const [mapOf, setMapOf] = useState(null);   // { title, lays } — the roll map open
-    const openLays = forEval({ lays: draft.lays.filter(l => l.garment_colour_id === colourId && !l.batch) }).lays;
-    const openMap = (title, extra = null) => setMapOf({ title, lays: extra ? [...forEval({ lays: extra.keep }).lays.filter(l => l.garment_colour_id === colourId && !l.batch), ...extra.rows] : openLays });
+    const [listOpen, setListOpen] = useState(false);   // the colour's reserved rolls, lays or not (17 Dec 2026)
+    // _i: the lay's place in the draft, _row: its row number on the plan (the roll map moves plies on them, 17 Dec 2026)
+    const openLays = forEval({ lays: lays.map(({ l, i }, row) => ({ ...l, _i: i, _row: row + 1 })).filter(l => !l.batch) }).lays;
+    const openMap = (title, extra = null) => setMapOf({ title, movable: !extra && editable, lays: extra ? [...forEval({ lays: extra.keep }).lays.filter(l => l.garment_colour_id === colourId && !l.batch), ...extra.rows] : openLays });
+    // the roll map of the version on screen edits the plan's lays (17 Dec 2026): it reads them live (openLays), so a change
+    // there or here shows in both — keep a split roll whole (plies moved between two lays), end-bit lays (size, plies, add,
+    // remove), a usable end bit put into an end-bit lay
+    const moveOnMap = (changes) => { for (const c of changes) setLay(c.lay._i, { plies: String(c.plies) }); };
+    const mapEdit = {
+        setPlies: (lay, plies) => setLay(lay._i, { plies: String(plies) }),
+        setRatio: (lay, ratio) => setLay(lay._i, { ratio, marker_length_in: '' }),
+        setEndBit: (lay, on) => setEndBit(lay._i, on),
+        remove: (lay) => remove(lay._i),
+        setEnds: (lay, ends, plies) => setLay(lay._i, { end_roll_ids: ends, plies: String(plies) }),
+        addEndBit: ({ ratio, plies, ends = null, marker_width = '', marker_width_unit = '' }) => change(x => ({ ...x, lays: [...x.lays, { key: key(), garment_colour_id: colourId, marker_code: '', ratio, plies: String(plies), marker_length_in: '', marker_width, marker_width_unit, length_source: 'TYPED', notes: END_BIT_NOTE, end_roll_ids: ends }] })),
+    };
     const fabricTot = lays.reduce((a, { l }) => a + (fabricOf(l)?.m || 0), 0);
     const fabricEst = lays.some(({ l }) => fabricOf(l)?.estimated);
     return (
@@ -438,13 +462,15 @@ function ColourLays({ d, sizes, colourId, draft, editable, change, version, ev, 
                         {hint.history && hint.bom ? ' · ' : ''}{hint.bom && <button type="button" disabled={!editable} title="The BOM's consumption is all-in (end loss and lay losses), above a marker's own" onClick={() => setCons(String(hint.bom))} className="text-indigo-700 hover:underline disabled:text-slate-500 disabled:no-underline">BOM {hint.bom} (all-in)</button>}</span>}
                 </div>
                 <div className="ml-auto text-xs text-slate-600 pb-1 text-right">
-                    {colour?.rolls?.length ? <>Reserved for {d.line.order_no}: <b>{rc.cutting || 0}</b> roll{rc.cutting === 1 ? '' : 's'} at cutting · <b>{rc.store || 0}</b> in the store · <b>{rc.end_bits || 0}</b> end bit{rc.end_bits === 1 ? '' : 's'} = <b>{fmt(num(colour.at_cutting) + num(colour.in_store), 2)} {colour.uom}</b></>
+                    {colour?.rolls?.length ? <><button type="button" onClick={() => setListOpen(true)} className="mr-2 inline-flex items-center gap-1 font-semibold text-indigo-700 hover:underline"><Layers size={13} /> Rolls ({colour.rolls.length})</button>Reserved for {d.line.order_no}: <b>{rc.cutting || 0}</b> roll{rc.cutting === 1 ? '' : 's'} at cutting · <b>{rc.store || 0}</b> in the store · <b>{rc.end_bits || 0}</b> end bit{rc.end_bits === 1 ? '' : 's'} = <b>{fmt(num(colour.at_cutting) + num(colour.in_store), 2)} {colour.uom}</b></>
                         : colour?.uom ? <span className="text-rose-700 font-semibold">Fabric not reserved for this order — ask the store to reserve rolls.</span> : null}
                     {(colour?.shared_with || []).length > 0 && <div className="text-amber-700">shared with {colour.shared_with.map(x => `line ${x.line_no}`).join(', ')}</div>}
                 </div>
             </div>
             {suggestOpen && editable && <SuggestPanel d={d} colourId={colourId} draft={draft} change={change} version={version} sizes={sizes} busy={busy} setError={setError} openMap={openMap} />}
-            {mapOf && colour && <RollMap title={mapOf.title} colour={colour} lays={mapOf.lays} sizes={d.sizes} consIn={consIn} settings={d.settings} minIn={minEndBitIn(forEval(draft), d.settings, consIn)} allow={forEval(draft)} onClose={() => setMapOf(null)}
+            {listOpen && colour && <RollList colour={colour} orderNo={d.line.order_no} onClose={() => setListOpen(false)} />}
+            {mapOf && colour && <RollMap title={mapOf.title} colour={colour} lays={mapOf.movable ? openLays : mapOf.lays} edit={mapOf.movable ? mapEdit : null} band={cEv?.cells || null} sizes={d.sizes} consIn={consIn} settings={d.settings} minIn={minEndBitIn(forEval(draft), d.settings, consIn)} allow={forEval(draft)} onClose={() => setMapOf(null)}
+                onMove={mapOf.movable ? moveOnMap : null}
                 onRefresh={async () => (await cuttingApi.plannerLine(d.line.id)).data.colours.find(c => c.id === colourId)} />}
             <div className="overflow-x-auto" ref={grid}>
                 <table className="w-full text-sm">
@@ -468,6 +494,7 @@ function ColourLays({ d, sizes, colourId, draft, editable, change, version, ev, 
                             const plies = num(l.plies);
                             const tooMany = plies > d.settings.max_plies; const tooFew = plies && plies < d.settings.min_plies && !isEndBitLay(l);   // an end-bit lay takes what the roll ends give
                             const locked = !editable || Boolean(l.batch);
+                            const endBit = isEndBitLay(l);
                             const f = fabricOf(l);
                             return (
                                 <tr key={l.key} className="align-middle">
@@ -476,7 +503,7 @@ function ColourLays({ d, sizes, colourId, draft, editable, change, version, ev, 
                                     {sizes.map(s => (
                                         <td key={s.id} className="px-1 py-1.5 text-center">
                                             <input data-row={row} data-col={s.id} onKeyDown={e => onKey(e, row, s.id)} inputMode="numeric" disabled={locked}
-                                                className={`w-12 px-1 py-1 border rounded text-center disabled:bg-slate-50 ${num(l.ratio[s.id]) ? 'border-violet-400 font-bold' : 'border-slate-200 text-slate-400'}`}
+                                                className={`w-12 px-1 py-1 border rounded text-center disabled:bg-slate-50 ${num(l.ratio[s.id]) ? `border-violet-400 font-bold${endBit ? ' bg-violet-50 text-violet-800' : ''}` : `${endBit ? 'border-dashed ' : ''}border-slate-200 text-slate-400`}`}
                                                 value={l.ratio[s.id] ?? ''} onChange={e => setRatio(i, s.id, e.target.value)} />
                                         </td>
                                     ))}
@@ -505,13 +532,33 @@ function ColourLays({ d, sizes, colourId, draft, editable, change, version, ev, 
                                         </td>
                                     )}
                                     <td className="px-2 py-1.5 whitespace-nowrap">
-                                        <input inputMode="decimal" disabled={locked} placeholder="CAD" title="The marker length from CAD, once the marker is made (the factory end loss a ply comes on top)"
-                                            className="w-20 px-1.5 py-1 border border-slate-300 rounded text-right disabled:bg-slate-50 placeholder:text-slate-300"
-                                            value={l.marker_length_in} onChange={e => setLay(i, { marker_length_in: e.target.value.replace(/[^0-9.]/g, ''), length_source: 'TYPED' })} />
-                                        {num(l.marker_length_in) > 0 ? <div className="text-[11px] text-slate-400">{lenText(num(l.marker_length_in))}</div>
-                                            : consIn && pcs ? <div className="text-[11px] text-slate-400" title={`${pcs} pieces × ${draft.consumption[colourId]} ${colour.uom}`}>≈ {fmt(consIn * pcs, 1)} in</div>
-                                                : pcs ? <div className="text-[11px] text-amber-600">enter the consumption</div> : null}
-                                        {l.notes && <div className="text-[11px] text-violet-600">{l.notes}</div>}
+                                        {(() => {
+                                            const multi = Object.keys(l.ratio).filter(k => num(l.ratio[k]) > 0).length > 1;
+                                            const picks = Array.isArray(l.end_roll_ids) ? l.end_roll_ids.length : 0;
+                                            return (<>
+                                                {(!endBit || multi) && (
+                                                    <input inputMode="decimal" disabled={locked} placeholder="CAD" title={endBit ? 'A mixed end-bit lay can carry CAD\'s marker length (optional; else pieces × the consumption)' : 'The marker length from CAD, once the marker is made (the factory end loss a ply comes on top)'}
+                                                        className="w-20 px-1.5 py-1 border border-slate-300 rounded text-right disabled:bg-slate-50 placeholder:text-slate-300"
+                                                        value={l.marker_length_in} onChange={e => setLay(i, { marker_length_in: e.target.value.replace(/[^0-9.]/g, ''), length_source: 'TYPED' })} />
+                                                )}
+                                                {num(l.marker_length_in) > 0 ? <div className="text-[11px] text-slate-400">{lenText(num(l.marker_length_in))}</div>
+                                                    : consIn && pcs ? <div className="text-[11px] text-slate-400" title={`${pcs} piece${pcs === 1 ? '' : 's'} × ${draft.consumption[colourId]} ${colour.uom}`}>≈ {fmt(consIn * pcs, 1)} in{endBit ? ' a ply' : ''}</div>
+                                                        : pcs ? <div className="text-[11px] text-amber-600">enter the consumption</div> : endBit ? <div className="text-[11px] text-amber-600">enter the sizes to cut</div> : null}
+                                                {endBit ? (<>
+                                                    <div className="text-[11px] font-semibold text-violet-700">End-bit lay — from the roll ends{multi ? '' : ', no CAD marker'}</div>
+                                                    {picks > 0 && <div className="text-[11px] text-violet-700" title="Picked on the roll map">from {picks} picked end{picks === 1 ? '' : 's'}</div>}
+                                                    {!locked && <button type="button" onClick={() => setEndBit(i, false)} className="text-[11px] text-slate-400 hover:text-indigo-700 hover:underline">make it an ordinary lay</button>}
+                                                </>) : (<>
+                                                    {l.notes && <div className="text-[11px] text-violet-600">{l.notes}</div>}
+                                                    {!locked && pcs === 1 && !(num(l.marker_length_in) > 0) ? (
+                                                        <div className="text-[11px] text-amber-700">one piece a ply on fresh rolls —{' '}
+                                                            <button type="button" onClick={() => setEndBit(i, true)} className="font-semibold text-violet-700 hover:underline">cut it from the roll ends</button></div>
+                                                    ) : !locked && pcs > 0 && (
+                                                        <button type="button" onClick={() => setEndBit(i, true)} className="text-[11px] text-slate-400 hover:text-violet-700 hover:underline">cut it from the roll ends</button>
+                                                    )}
+                                                </>)}
+                                            </>);
+                                        })()}
                                     </td>
                                     <td className="px-2 py-1.5 text-right whitespace-nowrap" title={f?.estimated ? 'On the estimated marker length' : ''}>{f ? `${f.estimated ? '≈ ' : ''}${fmt(f.m, 2)} ${colour.uom}` : '—'}</td>
                                     <td className="px-2 py-1.5 whitespace-nowrap text-right">
@@ -566,7 +613,7 @@ function ColourLays({ d, sizes, colourId, draft, editable, change, version, ev, 
                     <button type="button" onClick={() => openMap(`v${version.version_no} as on screen`)} className="ml-auto inline-flex items-center gap-1 font-semibold text-indigo-700 hover:underline"><MapIcon size={14} /> Roll map</button>
                 </div>
             )}
-            {editable && <div className="px-4 py-2 border-t border-slate-100"><button type="button" onClick={() => addLay()} className="inline-flex items-center gap-1 text-sm font-semibold text-indigo-700 hover:underline"><Plus size={14} /> Add lay</button><span className="ml-3 text-xs text-slate-400">Enter moves down a column; Enter on the last plies adds a lay.</span></div>}
+            {editable && <div className="px-4 py-2 border-t border-slate-100"><button type="button" onClick={() => addLay()} className="inline-flex items-center gap-1 text-sm font-semibold text-indigo-700 hover:underline"><Plus size={14} /> Add lay</button><button type="button" onClick={addEndBitLay} title="A lay spread from the roll ends — any sizes; a single size needs no CAD marker" className="ml-4 inline-flex items-center gap-1 text-sm font-semibold text-violet-700 hover:underline"><Plus size={14} /> Add end-bit lay</button><span className="ml-3 text-xs text-slate-400">Enter moves down a column; Enter on the last plies adds a lay.</span></div>}
         </Section>
     );
 }

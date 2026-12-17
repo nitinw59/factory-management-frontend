@@ -119,7 +119,7 @@ export function exportLaySheet(b, company = null, assets = {}) {
         body,
         styles: { ...GRID.styles, fontSize: 7, cellPadding: 1.4, halign: 'center', valign: 'middle', minCellHeight: 7 },
         headStyles: { ...GRID.headStyles, fontSize: 6.5 },
-        columnStyles: { 0: { cellWidth: 6 }, 1: { cellWidth: 14, halign: 'left', fontStyle: 'bold' }, 2: { cellWidth: 11 }, 3: { halign: 'left' }, 4: { halign: 'right', fontStyle: 'bold' } },
+        columnStyles: { 0: { cellWidth: 9 }, 1: { cellWidth: 14, halign: 'left', fontStyle: 'bold' }, 2: { cellWidth: 11 }, 3: { halign: 'left' }, 4: { halign: 'right', fontStyle: 'bold' } },
         didParseCell: (d) => { if (d.section === 'body' && d.row.index === body.length - 1) d.cell.styles.fontStyle = 'bold'; },
     });
     // Fabric names under the table (the roll table stays narrow enough for A5).
