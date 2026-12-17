@@ -15,5 +15,7 @@ export const materialIssueApi = {
     recall: (id) => api.post(`/v3/material-issue/issues/${id}/recall`, {}),
     cancel: (id, reason) => api.post(`/v3/material-issue/issues/${id}/cancel`, { reason }),
     receive: (id, data) => api.post(`/v3/material-issue/issues/${id}/receive`, data),
+    saveReceiveDraft: (id, rolls) => api.put(`/v3/material-issue/issues/${id}/receive-draft`, { rolls }),   // the checking so far (17 Dec 2026)
+    refusedRolls: (params) => api.get('/v3/material-issue/refused-rolls', { params }),
     returnMaterial: (id, data) => api.post(`/v3/material-issue/issues/${id}/returns`, data),
 };

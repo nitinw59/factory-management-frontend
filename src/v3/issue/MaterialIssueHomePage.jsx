@@ -258,6 +258,71 @@ function ReceiveTab({ setError, canReceive }) {
     );
 }
 
+// Refused rolls (17 Dec 2026, migration 129): what cutting refused and why — by reason, fabric and supplier — so the store and
+// purchasing can take it up with the mill. Rolls refused before migration 129 have their text only ("no category").
+function RefusedRolls({ setError }) {
+    const [from, setFrom] = useState(() => { const d = new Date(); d.setDate(d.getDate() - 30); return d.toISOString().slice(0, 10); });
+    const [to, setTo] = useState(todayLocal());
+    const [code, setCode] = useState('');
+    const [d, setD] = useState(null);
+    useEffect(() => {
+        materialIssueApi.refusedRolls({ from, to, reason_code: code || undefined }).then(res => { setD(res.data); setError(''); })
+            .catch(err => setError(apiError(err, 'Failed to load the refused rolls.')));
+    }, [from, to, code, setError]);
+    const label = (c) => d?.reasons.find(r => r.code === c)?.label || 'No category';
+    const summary = useMemo(() => {
+        const m = new Map();
+        for (const r of d?.rows || []) {
+            const k = `${r.reason_code || ''}|${r.fabric}|${r.supplier_name || ''}`;
+            const x = m.get(k) || { key: k, reason_code: r.reason_code, fabric: r.fabric, supplier: r.supplier_name, rolls: 0, list: [] };
+            x.rolls += 1; x.list.push(r); m.set(k, x);
+        }
+        return [...m.values()].sort((a, b) => b.rolls - a.rolls);
+    }, [d]);
+    return (
+        <section className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+            <div className="px-4 pt-3 flex flex-wrap items-end gap-2">
+                <div className="mr-auto"><p className="font-black text-slate-800">Rolls cutting refused</p><p className="text-xs text-slate-500">Why, which fabric, which supplier. A refused roll stays in the store, held for its order.</p></div>
+                <label className="text-xs font-semibold text-slate-600">From <input type="date" className={`${inputCls} !w-auto`} value={from} onChange={e => setFrom(e.target.value)} /></label>
+                <label className="text-xs font-semibold text-slate-600">To <input type="date" className={`${inputCls} !w-auto`} value={to} onChange={e => setTo(e.target.value)} /></label>
+                <label className="text-xs font-semibold text-slate-600">Reason <select className={`${inputCls} !w-auto`} value={code} onChange={e => setCode(e.target.value)}><option value="">All</option>{(d?.reasons || []).map(r => <option key={r.code} value={r.code}>{r.label}</option>)}<option value="NONE">No category (older)</option></select></label>
+            </div>
+            {!d ? <Loading /> : (
+                <>
+                    <table className="w-full text-sm min-w-[760px] mt-3">
+                        <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider"><tr><Th>Reason</Th><Th>Fabric</Th><Th>Supplier</Th><Th right>Rolls</Th><Th right>Quantity</Th></tr></thead>
+                        <tbody>
+                            {summary.length === 0 && <tr><td colSpan={5} className="px-4 py-6 text-center text-slate-400">No roll refused in these dates.</td></tr>}
+                            {summary.map(x => <tr key={x.key} className="border-t border-slate-100"><td className={`${TH} font-semibold text-rose-800`}>{label(x.reason_code)}</td><td className={TH}>{x.fabric}</td><td className={TH}>{x.supplier || '—'}</td><td className={`${TH} text-right tabular-nums font-bold`}>{x.rolls}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{unitsText(x.list)}</td></tr>)}
+                        </tbody>
+                        {summary.length > 0 && <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-black"><tr><td className={TH} colSpan={3}>Total · {summary.length} group{summary.length === 1 ? '' : 's'}</td><td className={`${TH} text-right tabular-nums`}>{d.rows.length}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{unitsText(d.rows)}</td></tr></tfoot>}
+                    </table>
+                    {d.rows.length > 0 && (
+                        <table className="w-full text-sm min-w-[1100px] mt-4 border-t-2 border-slate-200">
+                            <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider"><tr><Th>When</Th><Th>Slip</Th><Th>Order</Th><Th>Fabric</Th><Th>Roll</Th><Th>Lot · band</Th><Th>Reason</Th><Th>Supplier · GRN</Th><Th>Now</Th><Th right>Quantity</Th></tr></thead>
+                            <tbody>
+                                {d.rows.map(r => <tr key={r.id} className="border-t border-slate-100">
+                                    <td className={`${TH} text-xs whitespace-nowrap`}>{when(r.decided_at)}<span className="block text-slate-500">{r.decided_by_name || ''}</span></td>
+                                    <td className={TH}><Link to={`/v3/material-issue/issues/${r.issue_id}`} className="font-semibold text-indigo-700 hover:underline">{r.issue_no}</Link></td>
+                                    <td className={TH}>{r.order_no}</td>
+                                    <td className={`${TH} text-xs`}>{r.fabric}</td>
+                                    <td className={`${TH} font-semibold`}>{r.roll_no}</td>
+                                    <td className={`${TH} text-xs`}>{r.dye_lot || '—'}{r.shade_group ? ` · band ${r.shade_group}` : ''}</td>
+                                    <td className={`${TH} text-xs`}><b className="text-rose-800">{label(r.reason_code)}</b><span className="block text-slate-600">{r.reason || ''}</span></td>
+                                    <td className={`${TH} text-xs`}>{r.supplier_name || '—'}<span className="block text-slate-500">{r.grn_no || ''}</span></td>
+                                    <td className={`${TH} text-xs`}>{r.roll_status === 'IN_STOCK' ? (r.held_for ? `in store, held for ${r.held_for}` : 'in store, free') : (r.roll_status || '').toLowerCase()}</td>
+                                    <td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{fmtN(r.qty)} {r.uom}</td>
+                                </tr>)}
+                            </tbody>
+                            <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-black"><tr><td className={TH} colSpan={9}>Total · {d.rows.length} roll{d.rows.length === 1 ? '' : 's'}{d.rows.length >= 1000 ? ' (first 1,000 — narrow the dates)' : ''}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{unitsText(d.rows)}</td></tr></tfoot>
+                        </table>
+                    )}
+                </>
+            )}
+        </section>
+    );
+}
+
 function ReportsTab({ setError }) {
     const [d, setD] = useState(null);
     useEffect(() => { materialIssueApi.report().then(res => { setD(res.data); setError(''); }).catch(err => setError(apiError(err, 'Failed to load the report.'))); }, [setError]);
@@ -290,6 +355,7 @@ function ReportsTab({ setError }) {
                     {d.at_cutting.length > 0 && <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-black"><tr><td className={TH} colSpan={5}>Total · {d.at_cutting.length} roll{d.at_cutting.length === 1 ? '' : 's'}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{unitsText(d.at_cutting)}</td><td className={TH} /></tr></tfoot>}
                 </table>
             </section>
+            <RefusedRolls setError={setError} />
         </div>
     );
 }

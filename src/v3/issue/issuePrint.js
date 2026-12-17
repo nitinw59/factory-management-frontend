@@ -80,86 +80,220 @@ function pageNumbers(doc) {
 }
 const TABLE = { theme: 'grid', styles: { fontSize: 8, cellPadding: 1.3, lineColor: [200, 200, 200], lineWidth: 0.1, textColor: 20 }, headStyles: { fillColor: [226, 232, 240], textColor: 20, fontStyle: 'bold' }, footStyles: { fillColor: [241, 245, 249], textColor: 20, fontStyle: 'bold' }, margin: { left: 8, right: 8, bottom: 12 }, showFoot: 'lastPage' };
 
-export function exportIssueSlip(s, lh) {
+// Width range of some rolls: "142cm", "141–144cm"; '' when none has a width.
+export const widthText = (list) => {
+    const ws = list.filter(p => p.width).map(p => Number(p.width));
+    if (!ws.length) return '';
+    const lo = Math.min(...ws), hi = Math.max(...ws), u = list.find(p => p.width)?.width_unit || '';
+    return lo === hi ? `${fmtN(lo)}${u}` : `${fmtN(lo)}–${fmtN(hi)}${u}`;
+};
+const lotOf = (r) => (r.dye_lot || '').trim();
+const lotText = (lot, band) => (lot ? `Lot ${lot}${band ? ` · band ${band}` : ''}` : band ? `Band ${band}` : 'No dye lot');
+const byRollNo = (a, b) => String(a.roll_no || '').localeCompare(String(b.roll_no || ''), undefined, { numeric: true });
+// A fabric's rows by dye lot × shade band, lots in order.
+const lotsOf = (rows) => {
+    const m = new Map();
+    for (const r of rows) { const k = `${lotOf(r)}|${r.shade_group || ''}`; if (!m.has(k)) m.set(k, { lot: lotOf(r), band: r.shade_group || '', rows: [] }); m.get(k).rows.push(r); }
+    return [...m.values()].sort((a, b) => (!a.lot) - (!b.lot) || a.lot.localeCompare(b.lot, undefined, { numeric: true }) || a.band.localeCompare(b.band));
+};
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+// The slip on paper (17 Dec 2026, owner: "the issue slip pdf is very bad ui"): a header box (who issued, who received, when) with the
+// slip's barcode; fabric slips: a summary by fabric × dye lot × band with widths, then the rolls four to a row under each fabric and
+// lot (the fabric repeats as "continued" on a new page), refused rolls on their own with the reason, signatures with names and times.
+export async function exportIssueSlip(s, lh) {
     const trim = s.series === 'TI' || s.lines?.some(l => l.kind === 'TRIM');
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-    const W = doc.internal.pageSize.getWidth();
+    const W = doc.internal.pageSize.getWidth(); const H = doc.internal.pageSize.getHeight();
     let y = heading(doc, lh, trim ? 'TRIM ISSUE SLIP' : 'FABRIC ISSUE SLIP', trim ? 'Trim store to line' : 'Fabric store to cutting');
-    doc.setFontSize(10); doc.setFont(undefined, 'bold'); doc.text(s.issue_no, 8, y);
-    doc.text(`Status: ${(STATUS[s.status] || {}).label || s.status}`, W - 8, y, { align: 'right' }); doc.setFont(undefined, 'normal'); y += 5;
-    doc.setFontSize(9);
-    const lines = [
-        `Order ${s.order_no} · ${s.customer_name}${s.cut_batch_code ? ` · batch ${s.cut_batch_code}` : ''} · to ${s.stage} · date ${s.issue_date.split('-').reverse().join('/')}`,
-        `Prepared by ${s.issued_by_name || '—'}${s.submitted_at ? ` · submitted by ${s.submitted_by_name || '—'} on ${when(s.submitted_at)}` : ''}`,
-        s.status === 'RECEIVED' || s.status === 'REJECTED' ? `${s.status === 'REJECTED' ? 'Refused' : 'Received'} by ${s.received_by_name || s.received_by}${s.received_at ? ` on ${when(s.received_at)}` : ''}` : null,
+    const right = { halign: 'right' };
+    const grey = [100, 116, 139];
+
+    // Slip number, status, barcode
+    const code = await barcode(s.issue_no).catch(() => null);
+    doc.setFont(undefined, 'bold'); doc.setFontSize(14); doc.text(s.issue_no, 8, y + 5);
+    doc.setFontSize(9); doc.setTextColor(...grey); doc.text(`Status: ${(STATUS[s.status] || {}).label || s.status}`, 8, y + 10); doc.setTextColor(0); doc.setFont(undefined, 'normal');
+    if (code) { const h = 13; const w = Math.min(h * code.ratio, 70); doc.addImage(code.data, 'PNG', W - 8 - w, y, w, h); }
+    y += 15;
+
+    // Who and when
+    const date = s.issue_date ? s.issue_date.split('-').reverse().join('/') : '—';
+    const issuer = s.submitted_by_name || s.issued_by_name || '—';
+    const issuedAt = s.submitted_at ? when(s.submitted_at) : 'not sent yet';
+    const done = s.status === 'RECEIVED' || s.status === 'REJECTED';
+    const receiver = done ? `${s.received_by_name || s.received_by || '—'}${s.received_at ? ` · ${when(s.received_at)}` : ''}` : '—';
+    const lab = { textColor: grey, fontSize: 7.5, fillColor: [248, 250, 252] };
+    const prepared = s.issued_by_name && s.issued_by_name !== issuer ? ` (prepared by ${s.issued_by_name})` : '';
+    autoTable(doc, {
+        ...TABLE, startY: y, theme: 'grid',
+        styles: { ...TABLE.styles, fontSize: 9, cellPadding: 1.5 },
+        body: [
+            [{ content: 'Order', styles: lab }, { content: `${s.order_no} · ${s.customer_name || ''}`, styles: { fontStyle: 'bold' } }, { content: 'Goes to', styles: lab }, `${s.stage}${s.cut_batch_code ? ` · batch ${s.cut_batch_code}` : ''} · slip date ${date}`],
+            [{ content: 'Issued by', styles: lab }, `${issuer} · ${issuedAt}${prepared}`, { content: s.status === 'REJECTED' ? 'Refused by' : 'Received by', styles: lab }, receiver],
+        ],
+        columnStyles: { 0: { cellWidth: 19 }, 1: { cellWidth: 92 }, 2: { cellWidth: 21 } },
+    });
+    y = doc.lastAutoTable.finalY + 4;
+
+    // Exceptions only
+    const notes = [
         s.status === 'CANCELLED' ? `Cancelled by ${s.cancelled_by_name || '—'} on ${when(s.cancelled_at)}: ${s.cancel_reason}` : null,
-        s.gate_override ? `Cutting gate: released${s.gate_released_by ? ` by ${s.gate_released_by}` : ''}${s.gate_release_reason ? `: ${s.gate_release_reason}` : ''}` : null,
+        s.gate_override ? `Cutting gate released${s.gate_released_by ? ` by ${s.gate_released_by}` : ''}${s.gate_release_reason ? `: ${s.gate_release_reason}` : ''}` : null,
         s.mixed_lots ? `Mixed dye lots: ${s.lot_reason || '—'}${s.lots_accepted_by_name ? ` · accepted by ${s.lots_accepted_by_name}` : ''}` : null,
         s.backdate_reason ? `Dated in the past: ${s.backdate_reason}` : null,
         s.notes ? `Note: ${s.notes}` : null,
     ].filter(Boolean);
-    for (const l of lines) for (const part of doc.splitTextToSize(l, W - 16)) { doc.text(part, 8, y); y += 4.2; }
+    doc.setFontSize(8.5);
+    for (const l of notes) for (const part of doc.splitTextToSize(l, W - 16)) { doc.text(part, 8, y); y += 4; }
+    if (notes.length) y += 1;
+
     const rows = slipRows(s);
-    const right = { halign: 'right' };
-    const stateOf = (r) => `${STATE[r.status] || r.status}${r.reason ? `: ${r.reason}` : ''}${r.returned_qty ? ` · ${fmtN(r.returned_qty)} returned` : ''}`;
     const live = (list) => list.filter(r => r.status !== 'REJECTED');
+    const room = (need) => { if (y + need > H - 14) { doc.addPage(); y = 12; } };
     if (trim) {
+        const stateOf = (r) => `${STATE[r.status] || r.status}${r.reason ? `: ${r.reason}` : ''}${r.returned_qty ? ` · ${fmtN(r.returned_qty)} returned` : ''}`;
         autoTable(doc, {
-            ...TABLE, startY: y + 1,
+            ...TABLE, startY: y,
             head: [['#', 'Item', 'Roll', 'Lot', { content: 'Qty', styles: right }, 'Status']],
             body: rows.map((r, i) => [i + 1, r.label, r.roll_no || '—', r.dye_lot || '—', `${fmtN(r.qty)} ${r.uom}`, stateOf(r)]),
             foot: [[{ content: `Total · ${rows.length} line${rows.length === 1 ? '' : 's'}`, colSpan: 4 }, { content: unitsText(live(rows)), styles: right }, '']],
             columnStyles: { 0: { cellWidth: 8 }, 4: right },
         });
+        y = doc.lastAutoTable.finalY;
     } else {
-        // Fabric (23 Nov 2026, as the slip page): a summary by fabric type (shell, pocketing …) with each fabric in it, then the
-        // rolls under each type and fabric, with subtotals.
         const types = groupByType(s, rows);
         const nFabrics = types.reduce((a, t) => a + t.fabrics.length, 0);
-        const lotsOf = (list) => [...new Set(list.map(r => r.dye_lot || '—'))].join(', ');
-        // No status per roll (owner, 23 Nov 2026: "not needed and confusing"): the slip's status is in the header; a roll shows a
-        // note only when it is an exception — refused (with the reason) or partly returned.
-        const noteOf = (r) => [r.status === 'REJECTED' ? `Refused${r.reason ? `: ${r.reason}` : ''}` : '', r.returned_qty ? `${fmtN(r.returned_qty)} returned` : ''].filter(Boolean).join(' · ');
-        const anyNote = rows.some(r => noteOf(r));
-        const refusedText = (list) => { const out = list.filter(r => r.status === 'REJECTED').length; return out ? `${out} refused` : ''; };
+        const refused = rows.filter(r => r.status === 'REJECTED');
+        const anyRefused = refused.length > 0;
         const typeFill = { fontStyle: 'bold', fillColor: [226, 232, 240] };
-        doc.setFont(undefined, 'bold'); doc.text('Summary by fabric type', 8, y + 3); doc.setFont(undefined, 'normal');
+
+        // 1. Summary: fabric × lot × band
+        doc.setFont(undefined, 'bold'); doc.setFontSize(10); doc.text('Summary', 8, y + 2); doc.setFont(undefined, 'normal');
         const sum = [];
+        let nLots = 0;
         for (const t of types) {
-            sum.push([{ content: `${t.label} · ${t.fabrics.length} fabric${t.fabrics.length === 1 ? '' : 's'}`, colSpan: 3, styles: typeFill }, { content: live(t.rows).length, styles: { ...right, ...typeFill } }, { content: unitsText(live(t.rows)), styles: { ...right, ...typeFill } }, ...(anyNote ? [{ content: refusedText(t.rows), styles: typeFill }] : [])]);
-            for (const g of t.fabrics) sum.push([g.label, coloursText(g), lotsOf(g.rows), live(g.rows).length, unitsText(live(g.rows)), ...(anyNote ? [refusedText(g.rows)] : [])]);
-        }
-        autoTable(doc, {
-            ...TABLE, startY: y + 5,
-            head: [['Fabric', 'Garment colours', 'Dye lots', { content: 'Rolls', styles: right }, { content: 'Qty', styles: right }, ...(anyNote ? ['Refused'] : [])]],
-            body: sum,
-            foot: [[{ content: `Total · ${nFabrics} fabric${nFabrics === 1 ? '' : 's'} in ${types.length} type${types.length === 1 ? '' : 's'}`, colSpan: 2 }, `${new Set(rows.map(r => `${r.item_id}|${r.dye_lot || '—'}`)).size} lot(s)`,
-                { content: live(rows).length, styles: right }, { content: unitsText(live(rows)), styles: right }, ...(anyNote ? [refusedText(rows)] : [])]],
-            columnStyles: { 3: right, 4: right },
-        });
-        let n = 0;
-        const body = [];
-        for (const t of types) {
-            const span = anyNote ? 5 : 4;
-            body.push([{ content: t.label.toUpperCase(), colSpan: span, styles: { ...typeFill, textColor: 20 } }]);
+            const tl = live(t.rows);
+            sum.push([{ content: `${t.label} · ${plural(t.fabrics.length, 'fabric')}`, colSpan: 3, styles: typeFill }, { content: tl.length, styles: { ...right, ...typeFill } }, { content: '', styles: typeFill }, { content: unitsText(tl), styles: { ...right, ...typeFill } }, ...(anyRefused ? [{ content: t.rows.length - tl.length || '', styles: { ...right, ...typeFill } }] : [])]);
             for (const g of t.fabrics) {
-                body.push([{ content: `${g.label}   ·   ${coloursText(g)}`, colSpan: span, styles: { fontStyle: 'bold', fillColor: [238, 242, 255] } }]);
-                for (const r of g.rows) body.push([++n, r.roll_no || '—', r.dye_lot || '—', { content: `${fmtN(r.qty)} ${r.uom}`, styles: right }, ...(anyNote ? [noteOf(r)] : [])]);
-                if (nFabrics > 1) body.push([{ content: `${g.label} · ${live(g.rows).length} roll${live(g.rows).length === 1 ? '' : 's'}`, colSpan: 3, styles: { fontStyle: 'bold', textColor: 80 } }, { content: unitsText(live(g.rows)), styles: { ...right, fontStyle: 'bold', textColor: 80 } }, ...(anyNote ? [''] : [])]);
+                const lots = lotsOf(g.rows);
+                nLots += lots.filter(L => L.lot).length;
+                const gl = live(g.rows);
+                const fab = `${g.label}${lots.length > 1 ? `\n${plural(gl.length, 'roll')} · ${unitsText(gl)}` : ''}`;
+                lots.forEach((L, i) => {
+                    const ll = live(L.rows);
+                    sum.push([
+                        ...(i === 0 ? [{ content: fab, rowSpan: lots.length }, { content: coloursText(g), rowSpan: lots.length }] : []),
+                        lotText(L.lot, L.band), { content: ll.length, styles: right }, widthText(L.rows) || '—', { content: unitsText(ll), styles: right },
+                        ...(anyRefused ? [{ content: L.rows.length - ll.length || '', styles: right }] : []),
+                    ]);
+                });
             }
-            if (types.length > 1) body.push([{ content: `${t.label} · ${live(t.rows).length} roll${live(t.rows).length === 1 ? '' : 's'}`, colSpan: 3, styles: typeFill }, { content: unitsText(live(t.rows)), styles: { ...right, ...typeFill } }, ...(anyNote ? [{ content: '', styles: typeFill }] : [])]);
         }
         autoTable(doc, {
-            ...TABLE, startY: doc.lastAutoTable.finalY + 5,
-            head: [['#', 'Roll', 'Lot', { content: 'Qty', styles: right }, ...(anyNote ? ['Note'] : [])]],
-            body,
-            foot: [[{ content: `Total · ${live(rows).length} roll${live(rows).length === 1 ? '' : 's'}${rows.length > live(rows).length ? ` (${rows.length - live(rows).length} refused, not counted)` : ''}`, colSpan: 3 }, { content: unitsText(live(rows)), styles: right }, ...(anyNote ? [''] : [])]],
-            columnStyles: { 0: { cellWidth: 8 } },
+            ...TABLE, startY: y + 4,
+            styles: { ...TABLE.styles, cellPadding: { top: 1, bottom: 1, left: 1.3, right: 1.3 } },
+            head: [['Fabric', 'Garment colours', 'Lot · band', { content: 'Rolls', styles: right }, 'Width', { content: 'Qty', styles: right }, ...(anyRefused ? [{ content: 'Refused', styles: right }] : [])]],
+            body: sum,
+            foot: [[{ content: `Total · ${plural(nFabrics, 'fabric')}`, colSpan: 2 }, nLots ? plural(nLots, 'dye lot') : 'no dye lots', { content: live(rows).length, styles: right }, '',
+                { content: unitsText(live(rows)), styles: right }, ...(anyRefused ? [{ content: refused.length, styles: right }] : [])]],
+            columnStyles: { 0: { cellWidth: 62 }, 1: { cellWidth: 40 }, 3: { cellWidth: 13 }, 5: { cellWidth: 24 } },
         });
+        y = doc.lastAutoTable.finalY + 7;
+
+        // 2. Rolls: four to a row under each fabric and lot
+        for (const t of types) {
+            const tl = live(t.rows);
+            if (!tl.length) continue;
+            if (t !== types[0]) y += 3;
+            room(30);
+            doc.setFont(undefined, 'bold'); doc.setFontSize(10);
+            doc.text(`${t.label.toUpperCase()} · ${plural(tl.length, 'roll')} · ${unitsText(tl)}`, 8, y); doc.setFont(undefined, 'normal');
+            y += 2;
+            for (const g of t.fabrics) {
+                const gl = live(g.rows);
+                if (!gl.length) continue;
+                const uom = gl[0].uom || '';
+                const wu = gl.find(r => r.width)?.width_unit || '';
+                // With widths: roll · width · qty, four rolls a row; without any width: roll · qty, five a row.
+                const hasW = gl.some(r => r.width);
+                const C = hasW ? 3 : 2; const PER = hasW ? 4 : 5;
+                const colW = hasW ? [21.5, 11, 16] : [22, 16.8];
+                const lots = lotsOf(gl);
+                const title = `${g.label}   ·   ${coloursText(g)}`;
+                const body = [];
+                for (const L of lots) {
+                    // The lot row only when it says something: a lot or band known, or more than one on this fabric.
+                    if (lots.length > 1 || L.lot || L.band) body.push([{ content: `${lotText(L.lot, L.band)} · ${plural(L.rows.length, 'roll')}${widthText(L.rows) ? ` · ${widthText(L.rows)}` : ''} · ${unitsText(L.rows)}`, colSpan: PER * C, styles: { fontStyle: 'bold', fillColor: [241, 245, 249] } }]);
+                    const rs = [...L.rows].sort(byRollNo);
+                    for (let i = 0; i < rs.length; i += PER) {
+                        const row = [];
+                        for (let j = 0; j < PER; j++) {
+                            const r = rs[i + j];
+                            row.push(r ? (r.roll_no || '—') : '', ...(hasW ? [r?.width ? fmtN(r.width) : ''] : []), { content: r ? `${fmtN(r.qty)}${r.returned_qty ? ` (${fmtN(r.returned_qty)} ret.)` : ''}` : '', styles: right });
+                        }
+                        body.push(row);
+                    }
+                }
+                room(22);
+                autoTable(doc, {
+                    ...TABLE, startY: y, showHead: 'everyPage', rowPageBreak: 'avoid',
+                    styles: { ...TABLE.styles, cellPadding: { top: 0.9, bottom: 0.9, left: 1.3, right: 1.3 } },
+                    head: [
+                        [{ content: title, colSpan: PER * C, styles: { fillColor: [224, 231, 255], fontSize: 8.5 } }],
+                        Array.from({ length: PER }, () => ['Roll', ...(hasW ? [`W ${wu}`] : []), { content: `Qty ${uom}`, styles: right }]).flat(),
+                    ],
+                    body,
+                    foot: [[{ content: `Total · ${plural(gl.length, 'roll')} · ${unitsText(gl)}`, colSpan: PER * C, styles: right }]],
+                    columnStyles: Object.fromEntries(Array.from({ length: PER * C }, (_, i) => [i, { cellWidth: colW[i % C] }])),
+                    didParseCell: (c) => {
+                        if (c.section === 'head' && c.row.index === 0 && c.pageNumber > 1) c.cell.text = [`${title}   (continued)`];
+                        if (c.cell.colSpan !== 1) return;
+                        if (c.section === 'body' && Math.floor(c.column.index / C) % 2) c.cell.styles.fillColor = [248, 250, 252];
+                        if (c.column.index % C === 0 && c.column.index > 0) c.cell.styles.lineWidth = { top: 0.1, right: 0.1, bottom: 0.1, left: 0.5 };
+                    },
+                });
+                y = doc.lastAutoTable.finalY + 4;
+            }
+        }
+        if (types.length > 1 || nFabrics > 1) {
+            room(10);
+            doc.setFont(undefined, 'bold'); doc.setFontSize(10);
+            doc.text(`${s.status === 'RECEIVED' ? 'Received' : 'On this slip'}: ${plural(live(rows).length, 'roll')} · ${unitsText(live(rows))}${anyRefused ? ` · ${refused.length} refused (below)` : ''}`, 8, y + 1);
+            doc.setFont(undefined, 'normal'); y += 6;
+        }
+
+        // 3. Refused rolls, with the reason
+        if (anyRefused) {
+            const m = new Map();
+            for (const r of refused) {
+                const k = `${r.item_id}|${lotOf(r)}|${r.shade_group || ''}|${r.reason || ''}`;
+                if (!m.has(k)) m.set(k, { label: r.label, lot: lotOf(r), band: r.shade_group || '', reason: r.reason || '—', rows: [] });
+                m.get(k).rows.push(r);
+            }
+            room(24);
+            doc.setFont(undefined, 'bold'); doc.setFontSize(10); doc.setTextColor(159, 18, 57);
+            doc.text(`Refused by cutting: stayed in the store · ${plural(refused.length, 'roll')}`, 8, y + 2); doc.setTextColor(0); doc.setFont(undefined, 'normal');
+            autoTable(doc, {
+                ...TABLE, startY: y + 4,
+                head: [['Fabric', 'Lot · band', 'Rolls', { content: 'Qty', styles: right }, 'Reason']],
+                body: [...m.values()].map(x => [x.label, lotText(x.lot, x.band), x.rows.sort(byRollNo).map(r => r.roll_no).join(', '), { content: unitsText(x.rows), styles: right }, x.reason]),
+                foot: [[{ content: `Total refused · ${plural(refused.length, 'roll')}`, colSpan: 3 }, { content: unitsText(refused), styles: right }, '']],
+                columnStyles: { 0: { cellWidth: 52 }, 1: { cellWidth: 26 }, 3: { cellWidth: 24 } },
+                headStyles: { ...TABLE.headStyles, fillColor: [255, 228, 230] },
+            });
+            y = doc.lastAutoTable.finalY;
+        }
     }
-    const by = doc.lastAutoTable.finalY + 24;
+
+    // Signatures, with who the system recorded
+    y += 2; room(20);
+    const by = y + 11;
     doc.setFontSize(9); doc.setDrawColor(120);
-    [['Issued by', 8], ['Received by', W / 2 + 4]].forEach(([t, x]) => { doc.line(x, by, x + W / 2 - 16, by); doc.text(t, x, by + 4); });
+    [['Issued by', s.submitted_at ? `${issuer} · ${issuedAt}` : '', 8], [s.status === 'REJECTED' ? 'Refused by' : 'Received by', done ? receiver : '', W / 2 + 4]].forEach(([t, who, x]) => {
+        doc.line(x, by, x + W / 2 - 16, by);
+        doc.setFont(undefined, 'bold'); doc.text(t, x, by + 4.5); doc.setFont(undefined, 'normal');
+        if (who) { doc.setTextColor(...grey); doc.text(who, x, by + 9); doc.setTextColor(0); }
+    });
     pageNumbers(doc);
     doc.save(`${trim ? 'TrimIssue' : 'FabricIssue'}-${fileNo(s)}.pdf`);
 }
