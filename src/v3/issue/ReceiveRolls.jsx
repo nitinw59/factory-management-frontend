@@ -5,11 +5,12 @@
 //     a roll can still be changed on its own;
 //   - one refusal for many rolls: a reason from the list + one note;
 //   - metres against the order's need per fabric: at cutting already + accepting now → short / over;
-//   - mixed dye lots asked only when the rolls accepted, with the lots already at cutting, really mix — named lot by lot;
+//   - no mixed dye lot question (17 Dec 2026, migration 130: fabric at cutting is a pool; lots are kept apart at the lay);
+//   - used only until migration 130 is run — after it the cutting manager picks rolls in visits (PickRolls);
 //   - the checking is saved as it goes (another PC or a reload carries on); scanning accepts, or refuses in refuse mode, and
 //     "Not scanned" lists the rolls not yet scanned; Accept the rest touches only undecided rolls; refusing the whole slip asks first.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCheck, ChevronDown, ChevronRight, PackageCheck, ScanLine, X, Check, AlertTriangle } from 'lucide-react';
+import { CheckCheck, ChevronDown, ChevronRight, PackageCheck, ScanLine, X, Check } from 'lucide-react';
 import Modal from '../../shared/Modal';
 import { materialIssueApi } from '../api/materialIssueApi';
 import { apiError } from '../api/mastersApi';
@@ -65,7 +66,6 @@ export default function ReceiveRolls({ s, onReceived }) {
     const [scanRefuse, setScanRefuse] = useState(null);   // { reason_code, reason } while scanning refuses
     const [ask, setAsk] = useState(null);                 // refuse dialog
     const [confirmAll, setConfirmAll] = useState(false);
-    const [acceptLots, setAcceptLots] = useState(false);
     const [scanMsg, setScanMsg] = useState(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -115,32 +115,18 @@ export default function ReceiveRolls({ s, onReceived }) {
         : c.no === c.n ? <span className="text-xs font-bold text-rose-700">✕ all refused</span>
             : <span className="text-xs text-slate-600">{c.ok ? <b className="text-emerald-700">{c.ok} accepted</b> : null}{c.ok && c.no ? ' · ' : ''}{c.no ? <b className="text-rose-700">{c.no} refused</b> : null}{(c.ok || c.no) && c.n - c.ok - c.no ? ' · ' : ''}{c.n - c.ok - c.no ? `${c.n - c.ok - c.no} to check` : ''}</span>);
 
-    // mixed dye lots: per fabric, lots accepted now with the lots already at cutting
-    const mixed = useMemo(() => {
-        const out = [];
-        for (const t of types) for (const g of t.fabrics) {
-            const taken = g.rows.filter(p => decide[p.roll_id]?.status === 'RECEIVED');
-            if (!taken.length) continue;
-            const lots = new Map();
-            for (const p of taken) { const l = lotName(p); const x = lots.get(l) || { lot: l, now: 0, cutting: 0 }; x.now += Number(p.qty) || 0; lots.set(l, x); }
-            for (const c of ctx.fabrics?.[g.key]?.lots_at_cutting || []) { const x = lots.get(c.lot) || { lot: c.lot, now: 0, cutting: 0 }; x.cutting += c.qty; lots.set(c.lot, x); }
-            if (lots.size > 1) out.push({ label: g.label, uom: taken[0].uom, lots: [...lots.values()] });
-        }
-        return out;
-    }, [types, decide, ctx.fabrics]);
 
     const all = pending.map(p => p.roll_id);
     const decidedN = all.filter(id => decide[id]?.status).length;
     const refusedIds = all.filter(id => decide[id]?.status === 'REJECTED');
     const acceptedIds = all.filter(id => decide[id]?.status === 'RECEIVED');
     const noReason = refusedIds.filter(id => { const d = decide[id]; const note = (d.reason || '').trim(); return (!d.reason_code && !note) || (d.reason_code === 'OTHER' && !note); });
-    const ready = decidedN === all.length && !noReason.length && (!mixed.length || acceptLots);
-    useEffect(() => { if (!mixed.length) setAcceptLots(false); }, [mixed.length]);
+    const ready = decidedN === all.length && !noReason.length;
 
     const receive = async () => {
         setBusy(true); setError('');
         try {
-            const res = await materialIssueApi.receive(s.id, { rolls: all.map(id => ({ roll_id: id, ...decide[id] })), accept_mixed_lots: mixed.length > 0 && acceptLots });
+            const res = await materialIssueApi.receive(s.id, { rolls: all.map(id => ({ roll_id: id, ...decide[id] })) });
             setConfirmAll(false); onReceived(res.data);
         } catch (err) { setError(apiError(err, 'Failed to receive the slip.')); setConfirmAll(false); } finally { setBusy(false); }
     };
@@ -252,14 +238,6 @@ export default function ReceiveRolls({ s, onReceived }) {
             {/* decide and receive — stays at the bottom of the screen */}
             <div className="sticky bottom-0 z-10 bg-white/95 backdrop-blur border border-indigo-200 rounded-xl p-3 shadow-lg space-y-2">
                 {error && <p className="text-sm font-semibold text-rose-700">{error}</p>}
-                {mixed.length > 0 && (
-                    <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                        <p className="font-bold flex items-center gap-1"><AlertTriangle size={15} /> The rolls you are accepting mix dye lots</p>
-                        {mixed.map(m => <p key={m.label} className="text-xs mt-0.5">{m.label}: {m.lots.map(l => `lot ${l.lot} — ${[l.now ? `${fmtN(l.now)} ${m.uom} now` : '', l.cutting ? `${fmtN(l.cutting)} ${m.uom} at cutting` : ''].filter(Boolean).join(', ')}`).join(' · ')}</p>)}
-                        <label className="mt-1.5 flex items-center gap-2 font-semibold"><input type="checkbox" checked={acceptLots} onChange={e => setAcceptLots(e.target.checked)} /> I accept these lots together and will keep them apart in the lay.</label>
-                        <p className="text-[11px] mt-0.5">Or refuse the other lot — then nothing is asked.</p>
-                    </div>
-                )}
                 <div className="flex flex-wrap items-center gap-3">
                     <p className="text-sm tabular-nums"><b>{decidedN}</b> of {all.length} checked · <span className="text-emerald-700 font-semibold">{acceptedIds.length} accepted{acceptedIds.length ? ` (${unitsText(acceptedIds.map(id => byId.get(id)))})` : ''}</span>{refusedIds.length > 0 && <span className="text-rose-700 font-semibold"> · {refusedIds.length} refused</span>}
                         {decidedN < all.length && <button type="button" onClick={() => setFilter('open')} className="ml-2 text-xs font-semibold text-indigo-700 underline">show the {all.length - decidedN} to check</button>}

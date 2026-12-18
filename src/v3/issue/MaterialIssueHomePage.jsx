@@ -2,7 +2,7 @@
 // cutting gate, with the fabric still to send; an order leaves once its fabric report is approved and acknowledged. Fabric slips by status, grouped per sales
 // order (collapsed, with its summary; its slips open under it), with filters, totals and Excel / PDF. To receive: the cutting manager's slips. Reports: fabric at cutting, time to receive.
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { FileSpreadsheet, FileText, AlertTriangle, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
 import { materialIssueApi } from '../api/materialIssueApi';
 import { apiError } from '../api/mastersApi';
@@ -239,21 +239,40 @@ function OrdersTab({ setError }) {
     );
 }
 
+// To receive (17 Dec 2026, migration 130; owner: "Fabric issued is like pool which cutting manager choose and take for cutting"): one
+// row per order cutting may still get fabric for — rolls waiting on the store's slips, at cutting, still to come from the store, the
+// last pickup and the last ping. The order opens its page: pick rolls, what is yet to receive, what was issued so far.
 function ReceiveTab({ setError, canReceive }) {
-    const navigate = useNavigate();
     const [rows, setRows] = useState(null);
-    useEffect(() => { materialIssueApi.issues({ status: 'SUBMITTED' }).then(res => { setRows(res.data); setError(''); }).catch(err => setError(apiError(err, 'Failed to load the slips.'))); }, [setError]);
+    const [q, setQ] = useState('');
+    useEffect(() => { materialIssueApi.receiveOrders().then(res => { setRows(res.data); setError(''); }).catch(err => setError(apiError(err, 'Failed to load the orders.'))); }, [setError]);
     if (!rows) return <Loading />;
+    const t = q.trim().toLowerCase();
+    const shown = t ? rows.filter(o => `${o.order_no} ${o.customer_name}`.toLowerCase().includes(t)) : rows;
     return (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
-            <table className="w-full text-sm min-w-[980px]">
-                <SlipHead />
-                <tbody>
-                    {rows.length === 0 && <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-400">No fabric is waiting for cutting.</td></tr>}
-                    {[...rows].reverse().map(s => <SlipRow key={s.id} s={s} action={canReceive ? <button type="button" className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold whitespace-nowrap" onClick={() => navigate(`/v3/material-issue/issues/${s.id}`)}>Check and receive</button> : undefined} />)}
-                </tbody>
-                {rows.length > 0 && <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-black"><tr><td className={TH} colSpan={3}>Total · {rows.length} slip{rows.length === 1 ? '' : 's'}</td><td className={`${TH} text-right tabular-nums`}>{rows.reduce((a, s) => a + s.rolls, 0)}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{unitsText(rows.flatMap(s => s.totals))}</td><td className={TH} colSpan={2} /></tr></tfoot>}
-            </table>
+        <div>
+            <div className="mb-2 flex flex-wrap items-center gap-2"><div className="w-72"><SearchInput value={q} onChange={setQ} placeholder="Order or customer" /></div><span className="text-xs text-slate-500">{rows.filter(o => o.pending_rolls).length} order{rows.filter(o => o.pending_rolls).length === 1 ? '' : 's'} with rolls waiting at the store</span></div>
+            <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+                <table className="w-full text-sm min-w-[1080px]">
+                    <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider"><tr><Th>Order</Th><Th right>Rolls waiting</Th><Th right>On slips</Th><Th right>At cutting</Th><Th right>Still to come</Th><Th>Last pickup</Th><Th>Last ping</Th><Th /></tr></thead>
+                    <tbody>
+                        {shown.length === 0 && <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-400">{rows.length ? 'No order matches.' : 'No order is waiting for fabric.'}</td></tr>}
+                        {shown.map(o => (
+                            <tr key={o.id} className={`border-t border-slate-100 align-top ${o.pending_rolls ? '' : 'text-slate-600'}`}>
+                                <td className={TH}><Link to={`/v3/material-issue/receive/${o.id}`} className="font-bold text-indigo-700 hover:underline">{o.order_no}</Link><span className="block text-xs text-slate-500">{o.customer_name}{o.ship_date ? ` · ships ${fmtDate(o.ship_date)}` : ''}</span></td>
+                                <td className={`${TH} text-right tabular-nums`}>{o.pending_rolls ? <><b>{o.pending_rolls}</b><span className="block text-[11px] text-slate-500">{o.open_slips} slip{o.open_slips === 1 ? '' : 's'}</span></> : '—'}</td>
+                                <td className={`${TH} text-right tabular-nums font-bold whitespace-nowrap`}>{o.pending.length ? unitsText(o.pending) : '—'}</td>
+                                <td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{o.taken.length ? unitsText(o.taken) : '—'}</td>
+                                <td className={`${TH} text-right tabular-nums whitespace-nowrap ${o.still_to_come.length ? 'font-bold text-amber-700' : 'text-emerald-700'}`}>{o.still_to_come.length ? unitsText(o.still_to_come) : '✓'}</td>
+                                <td className={`${TH} text-xs`}>{o.last_pickup ? <><span className="font-semibold text-slate-700">{o.last_pickup.pickup_no}</span><span className="block text-slate-500">{o.last_pickup.picked_by_name || ''} · {when2(o.last_pickup.picked_at)}</span></> : <span className="text-slate-400">—</span>}</td>
+                                <td className={`${TH} text-xs`}>{o.last_ping ? <><span className="text-slate-700">{o.last_ping.user_name || '—'}</span><span className="block text-slate-500">{when2(o.last_ping.created_at)}</span></> : <span className="text-slate-400">—</span>}</td>
+                                <td className={`${TH} text-right`}><Link to={`/v3/material-issue/receive/${o.id}`} className={`inline-block px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${o.pending_rolls && canReceive ? 'bg-indigo-600 text-white' : 'border border-slate-300 text-slate-700 hover:bg-slate-50'}`}>{o.pending_rolls && canReceive ? 'Pick rolls' : 'Open'}</Link></td>
+                            </tr>
+                        ))}
+                    </tbody>
+                    {shown.length > 0 && <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-black"><tr><td className={TH}>Total · {shown.length} order{shown.length === 1 ? '' : 's'}</td><td className={`${TH} text-right tabular-nums`}>{shown.reduce((a, o) => a + o.pending_rolls, 0)}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{unitsText(shown.flatMap(o => o.pending))}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{unitsText(shown.flatMap(o => o.taken))}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{unitsText(shown.flatMap(o => o.still_to_come))}</td><td className={TH} colSpan={3} /></tr></tfoot>}
+                </table>
+            </div>
         </div>
     );
 }
@@ -367,12 +386,12 @@ export default function MaterialIssueHomePage() {
     const stableSetError = useCallback((v) => setError(v), []);
     useEffect(() => { materialIssueApi.permissions().then(res => setPerm(res.data)).catch(() => setPerm({ issue: false, receive: false })); }, []);
     if (!perm) return <Loading />;
-    const tabs = [...(perm.issue || !perm.receive ? [['orders', 'Orders to issue']] : []), ['receive', 'To receive'], ['slips', 'Fabric slips'], ['reports', 'Reports']];
+    const tabs = [...(perm.issue || !perm.receive ? [['orders', 'Orders to issue']] : []), ['receive', 'Fabric to receive'], ['slips', 'Fabric slips'], ['reports', 'Reports']];
     const asked = params.get('tab');
     const tab = tabs.some(([k]) => k === asked) ? asked : tabs[0][0];
     return (
         <div>
-            <PageHeader title="Issue fabric" subtitle="Fabric goes to cutting against what is allocated to the order. The store submits a slip; the stock moves when the cutting manager receives it. Trims go out on Trim kits." />
+            <PageHeader title="Issue fabric" subtitle="Fabric goes to cutting against what is allocated to the order. The store sets rolls aside on a slip; the cutting manager picks them in visits and the stock moves for the rolls picked. Trims go out on Trim kits." />
             <div className="flex flex-wrap gap-1 mb-3 border-b border-slate-200">
                 {tabs.map(([k, v]) => <button key={k} type="button" onClick={() => { setError(''); setParams({ tab: k }); }} className={`px-3 py-2 text-sm font-semibold border-b-2 -mb-px ${tab === k ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500'}`}>{v}</button>)}
             </div>

@@ -94,7 +94,7 @@ export const NAV = [
     { to: '/v3/supervisor', label: 'Override password', icon: KeyRound, key: 'production.supervisor', text: 'Your supervisor password for checkers\' screens' },
     { to: '/v3/cutting', label: 'Cutting', icon: Scissors, key: 'production.cutting', text: 'Cut batches, lays and pieces' },
     { to: '/v3/cutting/planner', label: 'Cut planner', icon: Layers, key: 'production.cutPlanner', text: 'Lay plans and markers per order line; the cutting manager approves' },
-    { to: '/v3/material-issue?tab=receive', label: 'Fabric to receive', icon: PackageCheck, key: 'production.fabricReceive', text: 'Fabric slips from the store: check each roll, receive or refuse' },
+    { to: '/v3/material-issue?tab=receive', label: 'Fabric to receive', icon: PackageCheck, key: 'production.fabricReceive', text: 'Orders with fabric for cutting: pick rolls from the store\'s slips, what is still to come, ping the store' },
     { to: '/v3/cutting/end-bits', label: 'End bits', icon: Scissors, key: 'production.endBits', text: 'Reserve and lay pieces left at the end of rolls, per order' },
     { to: '/v3/material-returns?status=DRAFT', label: 'Return slips', icon: Undo2, key: 'production.materialReturns', text: 'Left-out fabric back to the fabric store — draft, submit, the store receives' },
     { to: '/v3/cutting/pocketing', label: 'Pocketing & lining', icon: Scissors, key: 'production.pocketing', text: 'Pocketing / lining lays per order, pocket stock per size, handed with each batch' },

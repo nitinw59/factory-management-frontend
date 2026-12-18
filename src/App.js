@@ -267,6 +267,7 @@ const V3PurchasingReportsPage = lazyPage(() => import('./v3/purchasing/Purchasin
 const V3MaterialIssueHomePage = lazyPage(() => import('./v3/issue/MaterialIssueHomePage'));
 const V3IssueForOrderPage = lazyPage(() => import('./v3/issue/IssueForOrderPage'));
 const V3MaterialIssueSlipPage = lazyPage(() => import('./v3/issue/MaterialIssueSlipPage'));
+const V3ReceiveOrderPage = lazyPage(() => import('./v3/issue/ReceiveOrderPage'));
 const V3CuttingHomePage = lazyPage(() => import('./v3/cutting/CuttingHomePage'));
 const V3NewCutBatchPage = lazyPage(() => import('./v3/cutting/NewCutBatchPage'));
 const V3CutBatchPage = lazyPage(() => import('./v3/cutting/CutBatchPage'));
@@ -441,6 +442,7 @@ const appRoutes = (
           <Route path="material-issue" element={<V3MaterialIssueHomePage />} />
           <Route path="material-issue/orders/:orderId" element={<V3IssueForOrderPage />} />
           <Route path="material-issue/issues/:id" element={<V3MaterialIssueSlipPage />} />
+          <Route path="material-issue/receive/:orderId" element={<V3ReceiveOrderPage />} />
           <Route path="cutting" element={<V3CuttingHomePage />} />
           <Route path="cutting/lines/:lineId/new" element={<V3NewCutBatchPage />} />
           <Route path="cutting/lines/:lineId/plan" element={<Navigate to="/v3/cutting/planner" replace />} />

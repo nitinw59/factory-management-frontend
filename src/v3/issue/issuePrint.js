@@ -15,6 +15,14 @@ export const STATUS = {
     REJECTED: { label: 'Refused', cls: 'bg-rose-50 text-rose-800 border-rose-300' },
     CANCELLED: { label: 'Cancelled', cls: 'bg-slate-50 text-slate-500 border-slate-200' },
 };
+// A slip's status in words: a slip cutting has started taking from reads "Partly taken (3 of 10)" (17 Dec 2026, migration 130).
+export const statusOf = (s) => {
+    if (s.status === 'SUBMITTED' && s.taken_rolls > 0) {
+        const all = (s.planned || []).filter(p => p.status === 'PENDING' || p.status === 'RECEIVED').length;
+        return { label: `Partly taken (${s.taken_rolls} of ${all})`, cls: 'bg-sky-50 text-sky-800 border-sky-300' };
+    }
+    return STATUS[s.status] || { label: s.status, cls: '' };
+};
 // Quantities per unit, as yards and metres can't be added together: [{ uom, qty }] → "1,200 m + 340 yd".
 export const unitsText = (list) => {
     const sums = new Map();
@@ -31,7 +39,7 @@ export const tookText = (from, to) => {
 
 // A slip's rolls: what is planned until cutting decides, then what it decided; older and trim slips from their lines.
 export const slipRows = (s) => {
-    if (s.planned?.length) return s.planned.map(p => ({ item_id: p.item_id, label: p.label, roll_no: p.roll_no, code: p.code, dye_lot: p.dye_lot, width: p.width, width_unit: p.width_unit, location: p.location, qty: p.qty, uom: p.uom, status: p.status, reason: p.reason, shade_group: p.shade_group, shade_needed: p.shade_needed }));
+    if (s.planned?.length) return s.planned.map(p => ({ item_id: p.item_id, label: p.label, roll_no: p.roll_no, code: p.code, dye_lot: p.dye_lot, width: p.width, width_unit: p.width_unit, location: p.location, qty: p.qty, uom: p.uom, status: p.status, reason: p.reason, shade_group: p.shade_group, shade_needed: p.shade_needed, pickup_no: p.pickup_no || null, issue_no: p.issue_no }));
     return (s.lines || []).flatMap(l => (l.rolls?.length
         ? l.rolls.map(r => ({ item_id: l.item_id, label: l.label, roll_no: r.roll_no, code: `R${r.roll_id}`, dye_lot: r.dye_lot, qty: r.qty, uom: l.uom, returned_qty: r.returned_qty, status: 'RECEIVED' }))
         : [{ item_id: l.item_id, label: l.label, type_name: l.type_name, line_no: l.line_no, qty: l.qty, uom: l.uom, returned_qty: l.returned_qty, status: 'RECEIVED' }]));
@@ -63,7 +71,7 @@ export const groupByType = (s, rows) => {
         .map(t => ({ ...t, fabrics: t.fabrics.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true })) }));
 };
 export const coloursText = (g) => (!g.colours.length ? '—' : g.colours.length <= 3 ? g.colours.join(', ') : `${g.colours.length} colours`);
-const STATE = { PENDING: 'Waiting', RECEIVED: 'Received', REJECTED: 'Refused' };
+const STATE = { PENDING: 'Waiting', RECEIVED: 'Received', REJECTED: 'Refused', LEFT: 'Left in the store' };
 const fileNo = (s) => s.issue_no.replace(/[^\w-]+/g, '-');
 
 function heading(doc, lh, title, note) {
@@ -98,6 +106,80 @@ const lotsOf = (rows) => {
 };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
+// The rolls under each fabric and lot, four (with widths) or five to a row; the fabric repeats as "continued" on a new page. Used by
+// the slip and the pickup note. Returns where the next thing starts.
+function drawRollGrid(doc, y0, types) {
+    const H = doc.internal.pageSize.getHeight();
+    const right = { halign: 'right' };
+    let y = y0;
+    const room = (need) => { if (y + need > H - 14) { doc.addPage(); y = 12; } };
+    for (const t of types) {
+        if (!t.rows.length) continue;
+        if (t !== types[0]) y += 3;
+        room(30);
+        doc.setFont(undefined, 'bold'); doc.setFontSize(10);
+        doc.text(`${t.label.toUpperCase()} · ${plural(t.rows.length, 'roll')} · ${unitsText(t.rows)}`, 8, y); doc.setFont(undefined, 'normal');
+        y += 2;
+        for (const g of t.fabrics) {
+            const gl = g.rows;
+            if (!gl.length) continue;
+            const uom = gl[0].uom || '';
+            const wu = gl.find(r => r.width)?.width_unit || '';
+            const hasW = gl.some(r => r.width);
+            const C = hasW ? 3 : 2; const PER = hasW ? 4 : 5;
+            const colW = hasW ? [21.5, 11, 16] : [22, 16.8];
+            const lots = lotsOf(gl);
+            const title = `${g.label}   ·   ${coloursText(g)}`;
+            const body = [];
+            for (const L of lots) {
+                // The lot row only when it says something: a lot or band known, or more than one on this fabric.
+                if (lots.length > 1 || L.lot || L.band) body.push([{ content: `${lotText(L.lot, L.band)} · ${plural(L.rows.length, 'roll')}${widthText(L.rows) ? ` · ${widthText(L.rows)}` : ''} · ${unitsText(L.rows)}`, colSpan: PER * C, styles: { fontStyle: 'bold', fillColor: [241, 245, 249] } }]);
+                const rs = [...L.rows].sort(byRollNo);
+                for (let i = 0; i < rs.length; i += PER) {
+                    const row = [];
+                    for (let j = 0; j < PER; j++) {
+                        const r = rs[i + j];
+                        row.push(r ? (r.roll_no || '—') : '', ...(hasW ? [r?.width ? fmtN(r.width) : ''] : []), { content: r ? `${fmtN(r.qty)}${r.returned_qty ? ` (${fmtN(r.returned_qty)} ret.)` : ''}` : '', styles: right });
+                    }
+                    body.push(row);
+                }
+            }
+            room(22);
+            autoTable(doc, {
+                ...TABLE, startY: y, showHead: 'everyPage', rowPageBreak: 'avoid',
+                styles: { ...TABLE.styles, cellPadding: { top: 0.9, bottom: 0.9, left: 1.3, right: 1.3 } },
+                head: [
+                    [{ content: title, colSpan: PER * C, styles: { fillColor: [224, 231, 255], fontSize: 8.5 } }],
+                    Array.from({ length: PER }, () => ['Roll', ...(hasW ? [`W ${wu}`] : []), { content: `Qty ${uom}`, styles: right }]).flat(),
+                ],
+                body,
+                foot: [[{ content: `Total · ${plural(gl.length, 'roll')} · ${unitsText(gl)}`, colSpan: PER * C, styles: right }]],
+                columnStyles: Object.fromEntries(Array.from({ length: PER * C }, (_, i) => [i, { cellWidth: colW[i % C] }])),
+                didParseCell: (c) => {
+                    if (c.section === 'head' && c.row.index === 0 && c.pageNumber > 1) c.cell.text = [`${title}   (continued)`];
+                    if (c.cell.colSpan !== 1) return;
+                    if (c.section === 'body' && Math.floor(c.column.index / C) % 2) c.cell.styles.fillColor = [248, 250, 252];
+                    if (c.column.index % C === 0 && c.column.index > 0) c.cell.styles.lineWidth = { top: 0.1, right: 0.1, bottom: 0.1, left: 0.5 };
+                },
+            });
+            y = doc.lastAutoTable.finalY + 4;
+        }
+    }
+    return y;
+}
+// Two signature lines with who the system recorded under each: [[title, who], [title, who]].
+function signatures(doc, y, pair) {
+    const W = doc.internal.pageSize.getWidth();
+    const by = y + 11;
+    doc.setFontSize(9); doc.setDrawColor(120);
+    pair.forEach(([t, who], i) => {
+        const x = i ? W / 2 + 4 : 8;
+        doc.line(x, by, x + W / 2 - 16, by);
+        doc.setFont(undefined, 'bold'); doc.text(t, x, by + 4.5); doc.setFont(undefined, 'normal');
+        if (who) { doc.setTextColor(100, 116, 139); doc.text(who, x, by + 9); doc.setTextColor(0); }
+    });
+}
+
 // The slip on paper (17 Dec 2026, owner: "the issue slip pdf is very bad ui"): a header box (who issued, who received, when) with the
 // slip's barcode; fabric slips: a summary by fabric × dye lot × band with widths, then the rolls four to a row under each fabric and
 // lot (the fabric repeats as "continued" on a new page), refused rolls on their own with the reason, signatures with names and times.
@@ -112,7 +194,7 @@ export async function exportIssueSlip(s, lh) {
     // Slip number, status, barcode
     const code = await barcode(s.issue_no).catch(() => null);
     doc.setFont(undefined, 'bold'); doc.setFontSize(14); doc.text(s.issue_no, 8, y + 5);
-    doc.setFontSize(9); doc.setTextColor(...grey); doc.text(`Status: ${(STATUS[s.status] || {}).label || s.status}`, 8, y + 10); doc.setTextColor(0); doc.setFont(undefined, 'normal');
+    doc.setFontSize(9); doc.setTextColor(...grey); doc.text(`Status: ${statusOf(s).label}`, 8, y + 10); doc.setTextColor(0); doc.setFont(undefined, 'normal');
     if (code) { const h = 13; const w = Math.min(h * code.ratio, 70); doc.addImage(code.data, 'PNG', W - 8 - w, y, w, h); }
     y += 15;
 
@@ -137,7 +219,8 @@ export async function exportIssueSlip(s, lh) {
 
     // Exceptions only
     const notes = [
-        s.status === 'CANCELLED' ? `Cancelled by ${s.cancelled_by_name || '—'} on ${when(s.cancelled_at)}: ${s.cancel_reason}` : null,
+        s.close_reason ? `Closed by ${s.closed_by_name || '—'} on ${when(s.closed_at)}: ${s.close_reason}` : null,
+        s.status === 'CANCELLED' && !s.close_reason ? `Cancelled by ${s.cancelled_by_name || '—'} on ${when(s.cancelled_at)}: ${s.cancel_reason}` : null,
         s.gate_override ? `Cutting gate released${s.gate_released_by ? ` by ${s.gate_released_by}` : ''}${s.gate_release_reason ? `: ${s.gate_release_reason}` : ''}` : null,
         s.mixed_lots ? `Mixed dye lots: ${s.lot_reason || '—'}${s.lots_accepted_by_name ? ` · accepted by ${s.lots_accepted_by_name}` : ''}` : null,
         s.backdate_reason ? `Dated in the past: ${s.backdate_reason}` : null,
@@ -148,7 +231,7 @@ export async function exportIssueSlip(s, lh) {
     if (notes.length) y += 1;
 
     const rows = slipRows(s);
-    const live = (list) => list.filter(r => r.status !== 'REJECTED');
+    const live = (list) => list.filter(r => r.status !== 'REJECTED' && r.status !== 'LEFT');
     const room = (need) => { if (y + need > H - 14) { doc.addPage(); y = 12; } };
     if (trim) {
         const stateOf = (r) => `${STATE[r.status] || r.status}${r.reason ? `: ${r.reason}` : ''}${r.returned_qty ? ` · ${fmtN(r.returned_qty)} returned` : ''}`;
@@ -164,7 +247,9 @@ export async function exportIssueSlip(s, lh) {
         const types = groupByType(s, rows);
         const nFabrics = types.reduce((a, t) => a + t.fabrics.length, 0);
         const refused = rows.filter(r => r.status === 'REJECTED');
-        const anyRefused = refused.length > 0;
+        const out = rows.filter(r => r.status === 'REJECTED' || r.status === 'LEFT');
+        const anyRefused = out.length > 0;   // a column for the rolls not taken: refused, or left in the store on closing
+        const outHead = refused.length && refused.length < out.length ? 'Not taken' : refused.length ? 'Refused' : 'Left';
         const typeFill = { fontStyle: 'bold', fillColor: [226, 232, 240] };
 
         // 1. Summary: fabric × lot × band
@@ -192,108 +277,71 @@ export async function exportIssueSlip(s, lh) {
         autoTable(doc, {
             ...TABLE, startY: y + 4,
             styles: { ...TABLE.styles, cellPadding: { top: 1, bottom: 1, left: 1.3, right: 1.3 } },
-            head: [['Fabric', 'Garment colours', 'Lot · band', { content: 'Rolls', styles: right }, 'Width', { content: 'Qty', styles: right }, ...(anyRefused ? [{ content: 'Refused', styles: right }] : [])]],
+            head: [['Fabric', 'Garment colours', 'Lot · band', { content: 'Rolls', styles: right }, 'Width', { content: 'Qty', styles: right }, ...(anyRefused ? [{ content: outHead, styles: right }] : [])]],
             body: sum,
             foot: [[{ content: `Total · ${plural(nFabrics, 'fabric')}`, colSpan: 2 }, nLots ? plural(nLots, 'dye lot') : 'no dye lots', { content: live(rows).length, styles: right }, '',
-                { content: unitsText(live(rows)), styles: right }, ...(anyRefused ? [{ content: refused.length, styles: right }] : [])]],
+                { content: unitsText(live(rows)), styles: right }, ...(anyRefused ? [{ content: out.length, styles: right }] : [])]],
             columnStyles: { 0: { cellWidth: 62 }, 1: { cellWidth: 40 }, 3: { cellWidth: 13 }, 5: { cellWidth: 24 } },
         });
         y = doc.lastAutoTable.finalY + 7;
 
-        // 2. Rolls: four to a row under each fabric and lot
-        for (const t of types) {
-            const tl = live(t.rows);
-            if (!tl.length) continue;
-            if (t !== types[0]) y += 3;
-            room(30);
-            doc.setFont(undefined, 'bold'); doc.setFontSize(10);
-            doc.text(`${t.label.toUpperCase()} · ${plural(tl.length, 'roll')} · ${unitsText(tl)}`, 8, y); doc.setFont(undefined, 'normal');
-            y += 2;
-            for (const g of t.fabrics) {
-                const gl = live(g.rows);
-                if (!gl.length) continue;
-                const uom = gl[0].uom || '';
-                const wu = gl.find(r => r.width)?.width_unit || '';
-                // With widths: roll · width · qty, four rolls a row; without any width: roll · qty, five a row.
-                const hasW = gl.some(r => r.width);
-                const C = hasW ? 3 : 2; const PER = hasW ? 4 : 5;
-                const colW = hasW ? [21.5, 11, 16] : [22, 16.8];
-                const lots = lotsOf(gl);
-                const title = `${g.label}   ·   ${coloursText(g)}`;
-                const body = [];
-                for (const L of lots) {
-                    // The lot row only when it says something: a lot or band known, or more than one on this fabric.
-                    if (lots.length > 1 || L.lot || L.band) body.push([{ content: `${lotText(L.lot, L.band)} · ${plural(L.rows.length, 'roll')}${widthText(L.rows) ? ` · ${widthText(L.rows)}` : ''} · ${unitsText(L.rows)}`, colSpan: PER * C, styles: { fontStyle: 'bold', fillColor: [241, 245, 249] } }]);
-                    const rs = [...L.rows].sort(byRollNo);
-                    for (let i = 0; i < rs.length; i += PER) {
-                        const row = [];
-                        for (let j = 0; j < PER; j++) {
-                            const r = rs[i + j];
-                            row.push(r ? (r.roll_no || '—') : '', ...(hasW ? [r?.width ? fmtN(r.width) : ''] : []), { content: r ? `${fmtN(r.qty)}${r.returned_qty ? ` (${fmtN(r.returned_qty)} ret.)` : ''}` : '', styles: right });
-                        }
-                        body.push(row);
-                    }
-                }
-                room(22);
-                autoTable(doc, {
-                    ...TABLE, startY: y, showHead: 'everyPage', rowPageBreak: 'avoid',
-                    styles: { ...TABLE.styles, cellPadding: { top: 0.9, bottom: 0.9, left: 1.3, right: 1.3 } },
-                    head: [
-                        [{ content: title, colSpan: PER * C, styles: { fillColor: [224, 231, 255], fontSize: 8.5 } }],
-                        Array.from({ length: PER }, () => ['Roll', ...(hasW ? [`W ${wu}`] : []), { content: `Qty ${uom}`, styles: right }]).flat(),
-                    ],
-                    body,
-                    foot: [[{ content: `Total · ${plural(gl.length, 'roll')} · ${unitsText(gl)}`, colSpan: PER * C, styles: right }]],
-                    columnStyles: Object.fromEntries(Array.from({ length: PER * C }, (_, i) => [i, { cellWidth: colW[i % C] }])),
-                    didParseCell: (c) => {
-                        if (c.section === 'head' && c.row.index === 0 && c.pageNumber > 1) c.cell.text = [`${title}   (continued)`];
-                        if (c.cell.colSpan !== 1) return;
-                        if (c.section === 'body' && Math.floor(c.column.index / C) % 2) c.cell.styles.fillColor = [248, 250, 252];
-                        if (c.column.index % C === 0 && c.column.index > 0) c.cell.styles.lineWidth = { top: 0.1, right: 0.1, bottom: 0.1, left: 0.5 };
-                    },
-                });
-                y = doc.lastAutoTable.finalY + 4;
-            }
-        }
-        if (types.length > 1 || nFabrics > 1) {
+        // 2. Rolls: four to a row under each fabric and lot. A slip cutting has started taking from (17 Dec 2026, migration 130):
+        // the rolls taken here, the ones still waiting at the store listed after.
+        const partly = s.status === 'SUBMITTED' && s.taken_rolls > 0;
+        const gridRows = partly ? rows.filter(r => r.status === 'RECEIVED') : live(rows);
+        y = drawRollGrid(doc, y, groupByType(s, gridRows));
+        if (types.length > 1 || nFabrics > 1 || partly) {
             room(10);
             doc.setFont(undefined, 'bold'); doc.setFontSize(10);
-            doc.text(`${s.status === 'RECEIVED' ? 'Received' : 'On this slip'}: ${plural(live(rows).length, 'roll')} · ${unitsText(live(rows))}${anyRefused ? ` · ${refused.length} refused (below)` : ''}`, 8, y + 1);
+            doc.text(`${s.status === 'RECEIVED' || partly ? 'Taken by cutting' : 'On this slip'}: ${plural(gridRows.length, 'roll')} · ${unitsText(gridRows)}${out.length ? ` · ${out.length} not taken (below)` : ''}`, 8, y + 1);
             doc.setFont(undefined, 'normal'); y += 6;
         }
 
-        // 3. Refused rolls, with the reason
-        if (anyRefused) {
+        // 3. Pickups: cutting took the rolls in visits
+        if (s.pickups?.length) {
+            room(20);
+            doc.setFont(undefined, 'bold'); doc.setFontSize(10); doc.text(`Picked up by cutting · ${plural(s.pickups.length, 'visit')}`, 8, y + 2); doc.setFont(undefined, 'normal');
+            autoTable(doc, {
+                ...TABLE, startY: y + 4,
+                head: [['Pickup', 'When', 'Taken by', { content: 'Rolls', styles: right }, { content: 'Qty', styles: right }, 'Note']],
+                body: s.pickups.map(k => [k.pickup_no, when(k.picked_at), k.picked_by_name || '—', { content: k.rolls, styles: right }, { content: unitsText(k.units), styles: right }, k.note || '']),
+                foot: [[{ content: `Total · ${plural(s.pickups.length, 'pickup')}`, colSpan: 3 }, { content: s.pickups.reduce((t, k) => t + k.rolls, 0), styles: right }, { content: unitsText(s.pickups.flatMap(k => k.units)), styles: right }, '']],
+                columnStyles: { 0: { cellWidth: 30 }, 1: { cellWidth: 36 }, 3: { cellWidth: 13 }, 4: { cellWidth: 26 } },
+            });
+            y = doc.lastAutoTable.finalY + 5;
+        }
+
+        // 4. Rolls not taken: still waiting at the store, left in the store when the slip was closed, refused — with the reason
+        const listOut = (list, title, colour, fill, reasonHead) => {
+            if (!list.length) return;
             const m = new Map();
-            for (const r of refused) {
+            for (const r of list) {
                 const k = `${r.item_id}|${lotOf(r)}|${r.shade_group || ''}|${r.reason || ''}`;
                 if (!m.has(k)) m.set(k, { label: r.label, lot: lotOf(r), band: r.shade_group || '', reason: r.reason || '—', rows: [] });
                 m.get(k).rows.push(r);
             }
             room(24);
-            doc.setFont(undefined, 'bold'); doc.setFontSize(10); doc.setTextColor(159, 18, 57);
-            doc.text(`Refused by cutting: stayed in the store · ${plural(refused.length, 'roll')}`, 8, y + 2); doc.setTextColor(0); doc.setFont(undefined, 'normal');
+            doc.setFont(undefined, 'bold'); doc.setFontSize(10); doc.setTextColor(...colour);
+            doc.text(`${title} · ${plural(list.length, 'roll')}`, 8, y + 2); doc.setTextColor(0); doc.setFont(undefined, 'normal');
             autoTable(doc, {
                 ...TABLE, startY: y + 4,
-                head: [['Fabric', 'Lot · band', 'Rolls', { content: 'Qty', styles: right }, 'Reason']],
-                body: [...m.values()].map(x => [x.label, lotText(x.lot, x.band), x.rows.sort(byRollNo).map(r => r.roll_no).join(', '), { content: unitsText(x.rows), styles: right }, x.reason]),
-                foot: [[{ content: `Total refused · ${plural(refused.length, 'roll')}`, colSpan: 3 }, { content: unitsText(refused), styles: right }, '']],
+                head: [['Fabric', 'Lot · band', 'Rolls', { content: 'Qty', styles: right }, ...(reasonHead ? [reasonHead] : [])]],
+                body: [...m.values()].map(x => [x.label, lotText(x.lot, x.band), x.rows.sort(byRollNo).map(r => r.roll_no).join(', '), { content: unitsText(x.rows), styles: right }, ...(reasonHead ? [x.reason] : [])]),
+                foot: [[{ content: `Total · ${plural(list.length, 'roll')}`, colSpan: 3 }, { content: unitsText(list), styles: right }, ...(reasonHead ? [''] : [])]],
                 columnStyles: { 0: { cellWidth: 52 }, 1: { cellWidth: 26 }, 3: { cellWidth: 24 } },
-                headStyles: { ...TABLE.headStyles, fillColor: [255, 228, 230] },
+                headStyles: { ...TABLE.headStyles, fillColor: fill },
             });
-            y = doc.lastAutoTable.finalY;
-        }
+            y = doc.lastAutoTable.finalY + 5;
+        };
+        if (partly) listOut(rows.filter(r => r.status === 'PENDING'), 'Still at the store, waiting for pickup', [146, 64, 14], [254, 243, 199], null);
+        listOut(rows.filter(r => r.status === 'LEFT'), `Left in the store when the slip was closed${s.closed_by_name ? ` by ${s.closed_by_name}` : ''}`, [71, 85, 105], [226, 232, 240], 'Why');
+        listOut(refused, 'Refused by cutting: stayed in the store', [159, 18, 57], [255, 228, 230], 'Reason');
+        y -= 3;
     }
 
     // Signatures, with who the system recorded
     y += 2; room(20);
-    const by = y + 11;
-    doc.setFontSize(9); doc.setDrawColor(120);
-    [['Issued by', s.submitted_at ? `${issuer} · ${issuedAt}` : '', 8], [s.status === 'REJECTED' ? 'Refused by' : 'Received by', done ? receiver : '', W / 2 + 4]].forEach(([t, who, x]) => {
-        doc.line(x, by, x + W / 2 - 16, by);
-        doc.setFont(undefined, 'bold'); doc.text(t, x, by + 4.5); doc.setFont(undefined, 'normal');
-        if (who) { doc.setTextColor(...grey); doc.text(who, x, by + 9); doc.setTextColor(0); }
-    });
+    signatures(doc, y, [['Issued by', s.submitted_at ? `${issuer} · ${issuedAt}` : ''], [s.status === 'REJECTED' ? 'Refused by' : 'Received by', done ? receiver : '']]);
     pageNumbers(doc);
     doc.save(`${trim ? 'TrimIssue' : 'FabricIssue'}-${fileNo(s)}.pdf`);
 }
@@ -311,7 +359,8 @@ export async function exportPickList(s, lh) {
     let y = heading(doc, lh, 'PICK LIST', 'Fabric store');
     doc.setFontSize(9);
     doc.text(`${s.issue_no} · order ${s.order_no} · ${s.customer_name}${s.notes ? ` · ${s.notes}` : ''}`, 8, y); y += 3;
-    const rows = slipRows(s).filter(r => r.status !== 'REJECTED').sort((a, b) => (a.location ? 0 : 1) - (b.location ? 0 : 1) || String(a.location || '').localeCompare(String(b.location || ''), undefined, { numeric: true }) || String(a.roll_no).localeCompare(String(b.roll_no), undefined, { numeric: true }));
+    // only the rolls still to hand over (17 Dec 2026, migration 130): taken, left and refused rolls are not picked again
+    const rows = slipRows(s).filter(r => (s.planned?.length ? r.status === 'PENDING' : r.status !== 'REJECTED')).sort((a, b) => (a.location ? 0 : 1) - (b.location ? 0 : 1) || String(a.location || '').localeCompare(String(b.location || ''), undefined, { numeric: true }) || String(a.roll_no).localeCompare(String(b.roll_no), undefined, { numeric: true }));
     // 23 Nov 2026 (owner: "pick list button doesnt work"): a row that met a page break was split by autotable, and the split
     // piece comes with row index −1 — the barcode lookup by index found nothing and the export threw. Rows now never split
     // (a barcode must not be cut in half) and each row carries its own barcode, found by the row, not its position.
@@ -334,6 +383,37 @@ export async function exportPickList(s, lh) {
     });
     pageNumbers(doc);
     doc.save(`PickList-${fileNo(s)}.pdf`);
+}
+
+// The pickup note (17 Dec 2026, migration 130): one visit of the cutting manager to the store — the rolls taken, from which slips,
+// by fabric and lot, signed by the store handing over and cutting taking. pk: GET /material-issue/pickups/:id.
+export async function exportPickupNote(pk, lh) {
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const W = doc.internal.pageSize.getWidth();
+    let y = heading(doc, lh, 'PICKUP NOTE', 'Fabric store to cutting');
+    const grey = [100, 116, 139];
+    const code = await barcode(pk.pickup_no).catch(() => null);
+    doc.setFont(undefined, 'bold'); doc.setFontSize(14); doc.text(pk.pickup_no, 8, y + 5);
+    doc.setFontSize(9); doc.setTextColor(...grey); doc.text(`${plural(pk.rolls.length, 'roll')} · ${unitsText(pk.rolls)}`, 8, y + 10); doc.setTextColor(0); doc.setFont(undefined, 'normal');
+    if (code) { const h = 13; const w = Math.min(h * code.ratio, 70); doc.addImage(code.data, 'PNG', W - 8 - w, y, w, h); }
+    y += 15;
+    const lab = { textColor: grey, fontSize: 7.5, fillColor: [248, 250, 252] };
+    autoTable(doc, {
+        ...TABLE, startY: y,
+        styles: { ...TABLE.styles, fontSize: 9, cellPadding: 1.5 },
+        body: [
+            [{ content: 'Order', styles: lab }, { content: `${pk.order_no} · ${pk.customer_name || ''}`, styles: { fontStyle: 'bold' } }, { content: 'From slips', styles: lab }, pk.slips.join(', ')],
+            [{ content: 'Taken by', styles: lab }, `${pk.picked_by_name || '—'} · ${when(pk.picked_at)}`, { content: 'Note', styles: lab }, pk.note || '—'],
+        ],
+        columnStyles: { 0: { cellWidth: 19 }, 1: { cellWidth: 92 }, 2: { cellWidth: 21 } },
+    });
+    y = doc.lastAutoTable.finalY + 6;
+    y = drawRollGrid(doc, y, groupByType(pk, pk.rolls));
+    const H = doc.internal.pageSize.getHeight();
+    if (y + 22 > H - 14) { doc.addPage(); y = 12; }
+    signatures(doc, y, [['Handed over by (fabric store)', ''], ['Taken by (cutting)', `${pk.picked_by_name || ''} · ${when(pk.picked_at)}`]]);
+    pageNumbers(doc);
+    doc.save(`Pickup-${pk.pickup_no.replace(/[^\w-]+/g, '-')}.pdf`);
 }
 
 // One label per roll: stick it on the roll once, then every scan finds it. rows: { label, roll_no, code, dye_lot, width, width_unit, location }.

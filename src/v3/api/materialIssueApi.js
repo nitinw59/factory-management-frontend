@@ -17,5 +17,14 @@ export const materialIssueApi = {
     receive: (id, data) => api.post(`/v3/material-issue/issues/${id}/receive`, data),
     saveReceiveDraft: (id, rolls) => api.put(`/v3/material-issue/issues/${id}/receive-draft`, { rolls }),   // the checking so far (17 Dec 2026)
     refusedRolls: (params) => api.get('/v3/material-issue/refused-rolls', { params }),
+    // Cutting picks from the slips in visits (17 Dec 2026, migration 130): orders to receive, one order, the picking saved as it goes,
+    // a pickup (the hand-over), a ping to the fabric store on the order chat, closing a slip with rolls left in the store.
+    receiveOrders: () => api.get('/v3/material-issue/receive-orders'),
+    receiveOrder: (orderId) => api.get(`/v3/material-issue/receive-orders/${orderId}`),
+    savePicks: (orderId, rollIds, issueId) => api.put(`/v3/material-issue/receive-orders/${orderId}/picks`, { roll_ids: rollIds, issue_id: issueId || undefined }),
+    pingStore: (orderId) => api.post(`/v3/material-issue/receive-orders/${orderId}/ping`, {}),
+    pickup: (data) => api.post('/v3/material-issue/pickups', data),
+    getPickup: (id) => api.get(`/v3/material-issue/pickups/${id}`),
+    closeSlip: (id, reason) => api.post(`/v3/material-issue/issues/${id}/close`, { reason }),
     returnMaterial: (id, data) => api.post(`/v3/material-issue/issues/${id}/returns`, data),
 };
