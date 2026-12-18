@@ -16,6 +16,7 @@ import { loadLetterhead } from '../components/letterhead';
 import ReceiveRolls from './ReceiveRolls';
 import PickRolls from './PickRolls';
 import CloseSlipDialog from './CloseSlipDialog';
+import SlipRolls from './SlipRolls';
 import { statusOf, slipRows, groupByType, coloursText, unitsText, when, fmtN, tookText, exportIssueSlip, exportPickList, exportRollLabels, exportPickupNote } from './issuePrint';
 
 // a roll the slip still counts: not refused, not left in the store when the slip was closed
@@ -75,6 +76,8 @@ export default function MaterialIssueSlipPage() {
     const mine = Boolean(perm.issue) && !isTrim;
     const b = statusOf(s);
     const taken = s.taken_rolls || 0;
+    const gateShut = s.status === 'DRAFT' && s.cutting_gate && !s.cutting_gate.allowed;   // a draft that can't go to cutting says so first (18 Dec 2026)
+    const cov = new Map((s.coverage || []).map(c => [c.item_id, c]));
     const canClose = !isTrim && s.status === 'SUBMITTED' && (perm.receive || perm.issue) && Boolean(s.receive_context?.pickups) && (s.pending_rolls || 0) > 0;
     const pendingRows = (s.planned || []).filter(p => p.status === 'PENDING').map(p => ({ ...p, issue_no: s.issue_no }));
     const need = Object.fromEntries(Object.entries(s.receive_context?.fabrics || {}).map(([k, f]) => [k, { required: f.required, taken: f.at_cutting, lots_at_cutting: f.lots_at_cutting }]));
@@ -93,8 +96,8 @@ export default function MaterialIssueSlipPage() {
             <div className="bg-white border border-slate-200 rounded-xl p-4 mb-3 grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
                 <div><p className="text-xs font-bold text-slate-500">Order</p><Link to={`/v3/planning/orders/${s.order_id}`} className="font-semibold text-indigo-700 hover:underline">{s.order_no}</Link><span className="block text-xs text-slate-500">{s.customer_name}{s.cut_batch_code ? ` · batch ${s.cut_batch_code}` : ''}</span></div>
                 <div><p className="text-xs font-bold text-slate-500">Goes to</p><span className="font-semibold">{s.stage}</span>{s.sample_request_id && <Link to={`/v3/samples/${s.sample_request_id}`} className="block text-xs font-bold text-violet-700 hover:underline">sample {s.sample_request_no} — handed over by the store</Link>}<span className="block text-xs text-slate-500">dated {fmtDate(s.issue_date)}</span></div>
-                <div><p className="text-xs font-bold text-slate-500">Sent by</p><span className="font-semibold">{s.submitted_by_name || s.issued_by_name || '—'}</span><span className="block text-xs text-slate-500">{s.submitted_at ? when(s.submitted_at) : s.status === 'DRAFT' ? 'not sent yet' : ''}</span></div>
-                <div><p className="text-xs font-bold text-slate-500">Received by</p><span className="font-semibold">{s.status === 'RECEIVED' || s.status === 'REJECTED' ? (s.received_by_name || s.received_by) : taken ? `${taken} roll${taken === 1 ? '' : 's'} taken so far` : '—'}</span><span className="block text-xs text-slate-500">{s.received_at ? `${when(s.received_at)} · took ${tookText(s.submitted_at, s.received_at)}` : taken ? `${s.pending_rolls} still waiting at the store` : ''}</span></div>
+                <div><p className="text-xs font-bold text-slate-500">{s.submitted_at ? 'Submitted by' : 'Prepared by'}</p><span className="font-semibold">{s.submitted_by_name || s.issued_by_name || '—'}</span><span className="block text-xs text-slate-500">{s.submitted_at ? when(s.submitted_at) : `${when(s.created_at)} · not sent yet`}</span></div>
+                <div><p className="text-xs font-bold text-slate-500">{s.status === 'DRAFT' ? 'Cutting' : s.pickups?.length ? 'Taken by cutting' : s.status === 'REJECTED' ? 'Refused by' : 'Received by'}</p><span className="font-semibold">{s.status === 'DRAFT' ? '—' : s.pickups?.length ? [...new Set(s.pickups.map(k => k.picked_by_name).filter(Boolean))].join(', ') || '—' : s.status === 'RECEIVED' || s.status === 'REJECTED' ? (s.received_by_name || s.received_by) : '—'}</span><span className="block text-xs text-slate-500">{s.status === 'DRAFT' ? 'told when the slip is submitted' : s.pickups?.length ? `${taken} roll${taken === 1 ? '' : 's'} in ${s.pickups.length} pickup${s.pickups.length === 1 ? '' : 's'}${s.pending_rolls ? ` · ${s.pending_rolls} still waiting` : ''}${s.received_at ? ` · last ${when(s.received_at)}` : ''}` : s.received_at ? `${when(s.received_at)} · took ${tookText(s.submitted_at, s.received_at)}` : ''}</span></div>
             </div>
             {s.gate_override && <p className="mb-2 text-sm rounded-lg border border-rose-200 bg-rose-50 text-rose-800 px-3 py-2"><b>Cutting gate released</b>{s.gate_released_by ? ` by ${s.gate_released_by}` : ''}{s.gate_release_reason ? `: ${s.gate_release_reason}` : ' (order not fully allocated)'}.</p>}
             {s.mixed_lots && <p className="mb-2 text-sm rounded-lg border border-amber-200 bg-amber-50 text-amber-900 px-3 py-2">{s.status === 'SUBMITTED' ? <><b>The store's note on dye lots:</b> {s.lot_reason || '—'}. Keep lots apart in the lay.</> : <><b>Mixed dye lots:</b> {s.lot_reason || 'the rolls taken mix lots'}{s.lots_accepted_by_name ? ` · accepted by ${s.lots_accepted_by_name}` : ''}. Keep lots apart in the lay.</>}</p>}
@@ -102,6 +105,35 @@ export default function MaterialIssueSlipPage() {
             {s.notes && <p className="mb-2 text-sm rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"><b>Note:</b> {s.notes}</p>}
             {s.close_reason && <p className="mb-2 text-sm rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"><b>Closed</b> by {s.closed_by_name || '—'} on {when(s.closed_at)}: {s.close_reason}{s.left_rolls ? ` · ${s.left_rolls} roll${s.left_rolls === 1 ? '' : 's'} left in the store, held for the order` : ''}.</p>}
             {s.status === 'CANCELLED' && !s.close_reason && <p className="mb-2 text-sm rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"><b>Cancelled</b> by {s.cancelled_by_name || '—'} on {when(s.cancelled_at)}: {s.cancel_reason}</p>}
+            {mine && (s.status === 'DRAFT' || s.status === 'SUBMITTED') && (
+                <div className={`bg-white border rounded-xl p-4 mb-3 ${s.status === 'DRAFT' ? 'border-indigo-200' : 'border-slate-200'}`}>
+                    {gateShut && (
+                        <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900">
+                            <p><b>Cutting gate closed — this slip can't go to cutting yet.</b> {s.cutting_gate.reason}{s.cutting_gate.fabric_short || s.cutting_gate.trims_short ? ` (${[s.cutting_gate.fabric_short ? `${s.cutting_gate.fabric_short} fabric` : '', s.cutting_gate.trims_short ? `${s.cutting_gate.trims_short} trim` : ''].filter(Boolean).join(', ')} not allocated)` : ''}</p>
+                            <p className="text-xs mt-0.5">Allocate the missing materials, or ask the merchandiser / factory admin to release the order for cutting. <Link to={`/v3/planning/orders/${s.order_id}`} className="font-semibold underline">Order readiness →</Link></p>
+                        </div>
+                    )}
+                    {s.status === 'DRAFT' && s.cutting_gate?.allowed && !s.cutting_gate.ready && <p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"><b>Cutting gate released</b>{s.cutting_gate.override?.by_name ? ` by ${s.cutting_gate.override.by_name}` : ''}: {s.cutting_gate.override?.reason || s.cutting_gate.reason} — the slip can be submitted; it will say so.</p>}
+                    <div className="flex flex-wrap items-center gap-2">
+                        {s.status === 'DRAFT' && <PrimaryButton onClick={() => act(() => materialIssueApi.submit(id, {}))} busy={busy} disabled={busy || noBand.length > 0 || gateShut} title={gateShut ? 'The cutting gate is closed' : noBand.length ? 'Enter the shade bands first' : ''}><Send size={15} /> Submit to cutting</PrimaryButton>}
+                        {s.status === 'DRAFT' && noBand.length > 0 && <span className="text-sm text-amber-800">{noBand.length} roll{noBand.length === 1 ? '' : 's'} without a shade band ({noBand.slice(0, 8).map(p => p.roll_no).join(', ')}{noBand.length > 8 ? ' …' : ''}) — <Link to={`/v3/material-issue/orders/${s.order_id}`} className="font-semibold underline">enter the bands</Link>; the slip goes to cutting once every roll has one.</span>}
+                        {s.status === 'DRAFT' && <Link to={`/v3/material-issue/orders/${s.order_id}`} className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg"><Pencil size={14} /> Change rolls</Link>}
+                        {s.status === 'SUBMITTED' && !taken && <SecondaryButton onClick={() => act(() => materialIssueApi.recall(id))} disabled={busy}><Undo2 size={14} /> Recall to draft</SecondaryButton>}
+                        {!taken && <SecondaryButton onClick={() => { setReason(''); setAsk('cancel'); }} disabled={busy}><Ban size={14} /> Cancel slip</SecondaryButton>}
+                        {canClose && !receiving && <SecondaryButton onClick={() => setClosing(true)} disabled={busy}><Lock size={14} /> Close slip…</SecondaryButton>}
+                    </div>
+                    <p className="mt-2 text-xs text-slate-500">{s.status === 'DRAFT' ? 'Check the rolls below — take any off here, or Change rolls to add. Once submitted they are set aside for cutting and the cutting manager is told; a roll leaves the store only when cutting picks it.' : taken ? `Cutting has taken ${taken} roll${taken === 1 ? '' : 's'}; ${s.pending_rolls} still wait. Close the slip to leave them in the store.` : 'Set aside and waiting for the cutting manager. Recall it to change it.'}</p>
+                    {ask && (
+                        <div className="mt-3 border-t border-slate-100 pt-3 space-y-2">
+                            <Field label="Reason for cancelling *" hint="The number stays, marked cancelled."><input className={inputCls} value={reason} onChange={e => setReason(e.target.value)} autoFocus /></Field>
+                            <div className="flex gap-2">
+                                <PrimaryButton busy={busy} disabled={busy || !reason.trim()} onClick={() => act(() => materialIssueApi.cancel(id, reason))}>Cancel the slip</PrimaryButton>
+                                <SecondaryButton onClick={() => setAsk(null)}>Back</SecondaryButton>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            )}
             <ErrorBox text={error} />
             {canClose && receiving && (
                 <div className="my-2 flex flex-wrap items-center gap-2 text-sm">
@@ -122,7 +154,7 @@ export default function MaterialIssueSlipPage() {
                 <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto mb-3 mt-2">
                     <p className="px-3 pt-2.5 pb-1 text-xs font-black uppercase tracking-wider text-slate-500">Summary by fabric type</p>
                     <table className="w-full text-sm min-w-[720px]">
-                        <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider"><tr><th className="px-3 py-2">Fabric</th><th className="px-3 py-2">Garment colours</th><th className="px-3 py-2">Dye lots</th><th className="px-3 py-2 text-right">Rolls</th><th className="px-3 py-2 text-right">Quantity</th>{showState && <th className="px-3 py-2">{canReceive ? 'Checked' : 'Not taken'}</th>}</tr></thead>
+                        <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider"><tr><th className="px-3 py-2">Fabric</th><th className="px-3 py-2">Garment colours</th><th className="px-3 py-2">Dye lots</th><th className="px-3 py-2 text-right">Rolls</th><th className="px-3 py-2 text-right">Quantity</th>{cov.size > 0 && <><th className="px-3 py-2 text-right">Order needs</th><th className="px-3 py-2 text-right">After this slip</th></>}{showState && <th className="px-3 py-2">{canReceive ? 'Checked' : 'Not taken'}</th>}</tr></thead>
                         {types.map(t => {
                             const tl = t.rows.filter(isLive);
                             return (
@@ -131,18 +163,26 @@ export default function MaterialIssueSlipPage() {
                                         <td className="px-3 py-2" colSpan={3}>{t.label} <span className="text-xs font-semibold text-slate-500">· {t.fabrics.length} fabric{t.fabrics.length === 1 ? '' : 's'}</span></td>
                                         <td className="px-3 py-2 text-right tabular-nums">{tl.length}</td>
                                         <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">{unitsText(tl)}</td>
+                                        {cov.size > 0 && <><td /><td /></>}
                                         {showState && <td className="px-3 py-2 text-xs">{stateText(t.rows)}</td>}
                                     </tr>
                                     {t.fabrics.map(g => {
                                         const gl = g.rows.filter(isLive);
                                         const lots = [...new Set(g.rows.map(r => r.dye_lot || '—'))];
+                                        const c = cov.get(String(g.key));
+                                        const uom = g.rows[0]?.uom || '';
+                                        const sent = c ? c.at_cutting + c.other_slips : 0;
                                         return (
                                             <tr key={g.key} className="border-t border-slate-100">
                                                 <td className="px-3 py-2 pl-6 font-semibold text-slate-800">{g.label}</td>
                                                 <td className="px-3 py-2 text-xs text-slate-600">{coloursText(g)}</td>
-                                                <td className={`px-3 py-2 text-xs ${lots.length > 1 ? 'font-bold text-amber-800' : ''}`}>{lots.join(', ')}</td>
+                                                <td className="px-3 py-2 text-xs" title={lots.length > 1 ? 'Cutting keeps the lots apart at the lay' : undefined}>{lots.join(', ')}{lots.length > 1 && <span className="block text-[11px] text-slate-500">{lots.length} lots · kept apart at the lay</span>}</td>
                                                 <td className="px-3 py-2 text-right tabular-nums">{gl.length}</td>
                                                 <td className="px-3 py-2 text-right tabular-nums font-bold whitespace-nowrap">{unitsText(gl)}</td>
+                                                {cov.size > 0 && (c ? <>
+                                                    <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">{c.required ? `${fmtN(c.required)} ${uom}` : '—'}{sent > 0.0005 && <span className="block text-[11px] text-slate-500">{c.at_cutting ? `${fmtN(c.at_cutting)} at cutting` : ''}{c.at_cutting && c.other_slips ? ' · ' : ''}{c.other_slips ? `${fmtN(c.other_slips)} on ${c.other_slip_nos}` : ''}</span>}</td>
+                                                    <td className={`px-3 py-2 text-right tabular-nums font-bold whitespace-nowrap ${c.gap == null ? 'text-slate-400' : c.gap < -0.0005 ? 'text-amber-700' : 'text-emerald-700'}`}>{c.gap == null ? '—' : c.gap < -0.0005 ? `${fmtN(-c.gap)} ${uom} short` : c.gap > 0.0005 ? `${fmtN(c.gap)} ${uom} over` : 'covers the need'}</td>
+                                                </> : <><td /><td /></>)}
                                                 {showState && <td className="px-3 py-2 text-xs">{stateText(g.rows)}</td>}
                                             </tr>
                                         );
@@ -150,13 +190,19 @@ export default function MaterialIssueSlipPage() {
                                 </tbody>
                             );
                         })}
-                        <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-black"><tr><td className="px-3 py-2" colSpan={2}>Total · {groups.length} fabric{groups.length === 1 ? '' : 's'} in {nTypes} type{nTypes === 1 ? '' : 's'}</td><td className="px-3 py-2 text-xs">{new Set(rows.map(r => `${r.item_id}|${r.dye_lot || '—'}`)).size} lot(s)</td><td className="px-3 py-2 text-right tabular-nums">{live.length}</td><td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">{unitsText(live)}</td>{showState && <td className="px-3 py-2 text-xs">{stateText(rows)}</td>}</tr></tfoot>
+                        <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-black"><tr><td className="px-3 py-2" colSpan={2}>Total · {groups.length} fabric{groups.length === 1 ? '' : 's'} in {nTypes} type{nTypes === 1 ? '' : 's'}</td><td className="px-3 py-2 text-xs">{new Set(rows.map(r => `${r.item_id}|${r.dye_lot || '—'}`)).size} lot(s)</td><td className="px-3 py-2 text-right tabular-nums">{live.length}</td><td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">{unitsText(live)}</td>{cov.size > 0 && (() => {
+                            const uomOf = (fid) => rows.find(r => String(r.item_id) === fid)?.uom || 'm';
+                            const list = [...cov.values()];
+                            const short = list.filter(c => c.gap != null && c.gap < -0.0005);
+                            return <><td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">{unitsText(list.map(c => ({ uom: uomOf(c.item_id), qty: c.required })))}</td><td className={`px-3 py-2 text-right tabular-nums whitespace-nowrap ${short.length ? 'text-amber-700' : 'text-emerald-700'}`}>{short.length ? `${unitsText(short.map(c => ({ uom: uomOf(c.item_id), qty: -c.gap })))} short` : 'covers the need'}</td></>;
+                        })()}{showState && <td className="px-3 py-2 text-xs">{stateText(rows)}</td>}</tr></tfoot>
                     </table>
                 </div>
             )}
             {isTrim && <div className="mt-2"><ItemFilter q={fq} setQ={setFq} type={ftype} setType={setFtype} types={[...new Set(allRows.map(r => r.type_name).filter(Boolean))].sort((a, b) => a.localeCompare(b))} shown={rows.length} total={allRows.length} /></div>}
             {picking && rows.length > 0 && <p className="mt-3 text-xs font-black uppercase tracking-wider text-slate-500">Taken so far</p>}
-            {(!receiving || (picking && rows.length > 0)) && <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto mb-3 mt-2">
+            {!isTrim && (!receiving || (picking && rows.length > 0)) && <SlipRolls key={`${s.id}|${s.planned?.length || 0}`} s={s} rows={rows} noteOf={noteOf} canEdit={mine && s.status === 'DRAFT'} onChanged={(d) => { setS(d); setError(''); }} />}
+            {isTrim && <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto mb-3 mt-2">
                 <table className="w-full text-sm min-w-[720px]">
                     <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider"><tr>{isTrim ? <><th className="px-3 py-2 w-10">#</th><th className="px-3 py-2">Trim type</th><th className="px-3 py-2">Item</th></> : <><th className="px-3 py-2">Roll</th><th className="px-3 py-2">Lot · shade band</th><th className="px-3 py-2">Location</th></>}<th className="px-3 py-2 text-right">Quantity</th>{showNote && <th className="px-3 py-2">{canReceive ? 'Decision' : 'Note'}</th>}</tr></thead>
                     {(groups || [{ key: 'all', rows }]).map(g => <tbody key={g.key}>
@@ -198,28 +244,6 @@ export default function MaterialIssueSlipPage() {
                     <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-black"><tr><td className="px-3 py-2" colSpan={3}>{tFiltering ? <span className="text-indigo-700">Showing {rows.length} of {allRows.length} · </span> : null}Total · {live.length} {isTrim ? 'item' : 'roll'}{live.length === 1 ? '' : 's'}{rows.length > live.length ? ` (${rows.length - live.length} not taken, not counted)` : ''}</td><td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">{unitsText(live)}</td>{showNote && <td />}</tr></tfoot>
                 </table>
             </div>}
-            {mine && (s.status === 'DRAFT' || s.status === 'SUBMITTED') && (
-                <div className="bg-white border border-slate-200 rounded-xl p-4 mb-3">
-                    <div className="flex flex-wrap gap-2">
-                        {s.status === 'DRAFT' && <PrimaryButton onClick={() => act(() => materialIssueApi.submit(id, {}))} busy={busy} disabled={busy || noBand.length > 0} title={noBand.length ? 'Enter the shade bands first' : ''}><Send size={15} /> Submit to cutting</PrimaryButton>}
-                        {s.status === 'DRAFT' && noBand.length > 0 && <span className="text-sm text-amber-800">{noBand.length} roll{noBand.length === 1 ? '' : 's'} without a shade band ({noBand.slice(0, 8).map(p => p.roll_no).join(', ')}{noBand.length > 8 ? ' …' : ''}) — <Link to={`/v3/material-issue/orders/${s.order_id}`} className="font-semibold underline">enter the bands</Link>; the slip goes to cutting once every roll has one.</span>}
-                        {s.status === 'DRAFT' && <Link to={`/v3/material-issue/orders/${s.order_id}`} className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg"><Pencil size={14} /> Change rolls</Link>}
-                        {s.status === 'SUBMITTED' && !taken && <SecondaryButton onClick={() => act(() => materialIssueApi.recall(id))} disabled={busy}><Undo2 size={14} /> Recall to draft</SecondaryButton>}
-                        {!taken && <SecondaryButton onClick={() => { setReason(''); setAsk('cancel'); }} disabled={busy}><Ban size={14} /> Cancel slip</SecondaryButton>}
-                        {canClose && !receiving && <SecondaryButton onClick={() => setClosing(true)} disabled={busy}><Lock size={14} /> Close slip…</SecondaryButton>}
-                    </div>
-                    <p className="mt-2 text-xs text-slate-500">{s.status === 'DRAFT' ? 'Check the rolls above. Once submitted they are set aside for cutting and the cutting manager is told; a roll leaves the store only when cutting picks it.' : taken ? `Cutting has taken ${taken} roll${taken === 1 ? '' : 's'}; ${s.pending_rolls} still wait. Close the slip to leave them in the store.` : 'Set aside and waiting for the cutting manager. Recall it to change it.'}</p>
-                    {ask && (
-                        <div className="mt-3 border-t border-slate-100 pt-3 space-y-2">
-                            <Field label="Reason for cancelling *" hint="The number stays, marked cancelled."><input className={inputCls} value={reason} onChange={e => setReason(e.target.value)} autoFocus /></Field>
-                            <div className="flex gap-2">
-                                <PrimaryButton busy={busy} disabled={busy || !reason.trim()} onClick={() => act(() => materialIssueApi.cancel(id, reason))}>Cancel the slip</PrimaryButton>
-                                <SecondaryButton onClick={() => setAsk(null)}>Back</SecondaryButton>
-                            </div>
-                        </div>
-                    )}
-                </div>
-            )}
             {!isTrim && s.status === 'RECEIVED' && <p className="mb-3 text-xs text-slate-500">Fabric left over comes back on a <Link to="/v3/material-returns" className="font-semibold text-indigo-700 hover:underline">return slip</Link>: the cutting manager drafts it, the fabric store receives it.</p>}
             {s.pickups?.length > 0 && (
                 <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto mb-3">
