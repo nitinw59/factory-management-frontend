@@ -21,6 +21,7 @@ import { PageHeader, SearchInput, Field, inputCls, PrimaryButton, SecondaryButto
 import { fmtDate, todayLocal } from '../salesOrders/SalesOrderStatusBadge';
 import { useAuth } from '../../context/AuthContext';
 import { readDraft, writeDraft, dropDraft, draftPoIds } from './grnShared';
+import { WHOLE_UNITS } from '../store/storeShared';
 
 const fmt = (v) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 });
 // a roll's width is required (owner, 11 Dec 2026: rolls are grouped by width for cutting — "build phase 2"); a new roll
@@ -35,6 +36,24 @@ const TO_M = { m: 1, yd: 0.9144 };
 const rollsOf = (v) => (v.rolls || []).filter(r => Number(r.qty) > 0);
 const acceptedOf = (l, v) => (l.kind === 'FABRIC' ? rollsOf(v).reduce((s, r) => s + Number(r.qty), 0) : Number(v.accepted_qty || 0));
 const metresText = (qty, uom) => (uom === 'yd' && qty ? ` (= ${fmt(qty * TO_M.yd)} m)` : '');
+// Whole units (19 Dec 2026, owner: "let user type 10.8 and as user switch focus … change 10.8 to nearest whole number
+// example 10.75"): the server takes an accepted quantity only when it makes whole stock units (pieces, or a store item's
+// set / pair / box / pkt / roll) and has at most 3 decimals — 10.8 GROSS = 1,555.2 pcs is refused. On leaving the box the
+// quantity moves to the nearest one that works (ties go down: never more in stock than counted).
+const r3 = (n) => Math.round(Number(n) * 1000) / 1000;
+const wholeLine = (l) => l.kind !== 'FABRIC' && (l.uom === 'pcs' || (l.kind === 'STORE' && WHOLE_UNITS.includes(l.uom)));
+const makesWhole = (q, factor) => Number.isInteger(r3(q * factor));
+function nearestWhole(qty, factor) {
+    const k0 = Math.round(qty * 1000);
+    for (let d = 0; d <= 5000; d += 1) {
+        for (const k of d ? [k0 - d, k0 + d] : [k0]) {
+            if (k <= 0) continue;   // never down to 0 — something was counted
+            const q = Number((k / 1000).toFixed(3));
+            if (makesWhole(q, factor)) return q;
+        }
+    }
+    return null;
+}
 
 // Nothing typed yet (only the default received date): no draft to keep.
 const isBlank = (header, vals) => !Object.values(vals).some(v => v.on)
@@ -134,7 +153,17 @@ function LineForm({ l, value, onChange }) {
                     {l.kind !== 'FABRIC' ? (
                         <div className="grid sm:grid-cols-4 gap-3">
                             <Field label={l.kind === 'STORE' ? 'Part no. / code on the label *' : 'Code on the label *'} hint={l.po_code ? <>PO: <b className="font-mono">{l.po_code}</b> <button type="button" className="ml-1 font-bold text-indigo-700 underline" onClick={() => set({ label_code: l.po_code })}>Copy</button> — check it matches the label</> : 'Type it from the supplier\'s label / box.'}><input className={`${inputCls} font-mono uppercase`} value={v.label_code || ''} onChange={e => set({ label_code: e.target.value })} /></Field>
-                            <Field label={`Accepted (${l.purchase_uom})`} hint={accepted ? `= ${fmt(accepted * l.factor)} ${l.uom}` : ' '}><input className={inputCls} type="number" min="0" step="any" value={v.accepted_qty ?? ''} onChange={e => set({ accepted_qty: e.target.value })} /></Field>
+                            <Field label={`Accepted (${l.purchase_uom})`}
+                                hint={v.snapped ? <span className="font-semibold text-amber-700">{fmt(v.snapped.from)} {l.purchase_uom} = {fmt(v.snapped.from * l.factor)} {l.uom} (not whole) — changed to {fmt(v.snapped.to)} = {fmt(v.snapped.to * l.factor)} {l.uom}</span>
+                                    : accepted ? `= ${fmt(accepted * l.factor)} ${l.uom}` : ' '}>
+                                <input className={`${inputCls} ${v.snapped ? 'border-amber-400 bg-amber-50' : ''}`} type="number" min="0" step="any" value={v.accepted_qty ?? ''}
+                                    onChange={e => set({ accepted_qty: e.target.value, snapped: null })}
+                                    onBlur={() => {
+                                        const q = Number(v.accepted_qty);
+                                        if (!wholeLine(l) || !(q > 0) || !(Number(l.factor) > 0) || (r3(q) === q && makesWhole(q, l.factor))) return;
+                                        const to = nearestWhole(q, Number(l.factor));
+                                        if (to != null && to !== q) set({ accepted_qty: String(to), snapped: { from: q, to } });
+                                    }} /></Field>
                             <Field label={`Rejected (${l.purchase_uom})`}><input className={inputCls} type="number" min="0" step="any" value={v.rejected_qty ?? ''} onChange={e => set({ rejected_qty: e.target.value })} /></Field>
                             <Field label="Rejection reason"><input className={inputCls} value={v.rejection_reason || ''} onChange={e => set({ rejection_reason: e.target.value })} disabled={!Number(v.rejected_qty)} /></Field>
                         </div>
