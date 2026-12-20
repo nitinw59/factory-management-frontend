@@ -5,6 +5,7 @@ export const cuttingApi = {
     permissions: () => api.get('/v3/cutting/permissions'),
     orders: () => api.get('/v3/cutting/orders'),
     orderLine: (lineId) => api.get(`/v3/cutting/order-lines/${lineId}`),
+    lineSummary: (lineId) => api.get(`/v3/cutting/order-lines/${lineId}/summary`),
     batches: (params) => api.get('/v3/cutting/batches', { params }),
     batch: (id) => api.get(`/v3/cutting/batches/${id}`),
     create: (data) => api.post('/v3/cutting/batches', data),
