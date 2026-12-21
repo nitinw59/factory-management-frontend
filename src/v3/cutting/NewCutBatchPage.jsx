@@ -18,13 +18,14 @@ import { cuttingApi } from '../api/cuttingApi';
 import { apiError } from '../api/mastersApi';
 import { PageHeader, Field, inputCls, PrimaryButton, ErrorBox, Loading, SearchInput } from '../components/ui';
 import { fmtDate } from '../salesOrders/SalesOrderStatusBadge';
-import { OrderGrid, perLay, fmt, LengthField } from './cutShared';
+import { OrderGrid, perLay, fmt, LengthField, CakeToggle } from './cutShared';
 
 export default function NewCutBatchPage() {
     const { lineId } = useParams();
     const navigate = useNavigate();
     const [d, setD] = useState(null);
     const [mode, setMode] = useState('MODE_1');
+    const [cakes, setCakes] = useState(true);     // mode 2: number each cake separately (default on, 21 Dec 2026)
     const [length, setLength] = useState('');
     const [ratio, setRatio] = useState({});
     const [picks, setPicks] = useState({});      // roll id → { colour, metres }
@@ -108,7 +109,7 @@ export default function NewCutBatchPage() {
     const save = async () => {
         setBusy(true); setError('');
         try {
-            const res = await cuttingApi.create({ order_line_id: lineId, numbering_mode: mode, layer_length_in: Number(length), notes, planner_lay_id: layId || undefined,
+            const res = await cuttingApi.create({ order_line_id: lineId, numbering_mode: mode, cake_numbering: mode === 'MODE_2' ? cakes : undefined, layer_length_in: Number(length), notes, planner_lay_id: layId || undefined,
                 ratios: Object.entries(ratio).filter(([, v]) => Number(v) > 0).map(([size_id, v]) => ({ size_id, ratio: Number(v) })),
                 rolls: [...Object.entries(picks).map(([fabric_roll_id, p]) => ({ fabric_roll_id, garment_colour_id: p.colour || undefined })), ...ebPicks.map(end_bit_id => ({ end_bit_id }))] });   // whole rolls + lay pieces (19 Oct 2026)
             navigate(`/v3/cutting/batches/${res.data.id}`);
@@ -130,6 +131,7 @@ export default function NewCutBatchPage() {
                     <LengthField required value={length} onChange={(v) => { setLength(v); setLayId(null); }} />
                     <Field label="Notes"><input className={inputCls} value={notes} onChange={e => setNotes(e.target.value)} /></Field>
                 </div>
+                <CakeToggle mode={mode} value={cakes} onChange={setCakes} ratios={d.grid.sizes.map(s => ({ name: s.name, ratio: ratio[s.id] }))} />
                 <div>
                     <p className="text-xs font-bold text-slate-600 mb-1">Size ratio * <span className="font-normal text-slate-500">({ratioSum} garments per lay)</span></p>
                     <div className="flex flex-wrap gap-2">{d.grid.sizes.map(s => (

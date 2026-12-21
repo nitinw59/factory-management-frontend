@@ -27,7 +27,7 @@ import Modal from '../../shared/Modal';
 import { cuttingApi } from '../api/cuttingApi';
 import { apiError } from '../api/mastersApi';
 import { Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading } from '../components/ui';
-import { CUT_STATUS, OrderGrid, perLay, layerLabel, LengthField, fmt, useCuttingPermissions, PriorityBadge, PRIORITY, Section, TONE } from './cutShared';
+import { CUT_STATUS, OrderGrid, perLay, layerLabel, LengthField, fmt, useCuttingPermissions, PriorityBadge, PRIORITY, Section, TONE, CakeToggle, cakeText } from './cutShared';
 import { exportCutSheet, exportLaySheet, endBitText } from './cutPrint';
 import { loadLetterhead } from '../components/letterhead';
 import { OverCutPanel, OverCutCells } from './overCutShared';
@@ -138,7 +138,9 @@ function BatchPieces({ rows, sizeOrder }) {
     const [openColour, setOpenColour] = useState(null);
     if (!rows.length) return <div className="px-4 py-6 text-center text-sm text-slate-400">Nothing cut yet.</div>;
     const t0 = TONE.amber;
-    const sizes = [...new Set([...sizeOrder.filter(s => rows.some(p => p.size === s)), ...rows.map(p => p.size)])];
+    // a cake (21 Dec 2026) reads 34A / 34B: it sits where its size does, cake A before B
+    const rank = (x) => { const i = sizeOrder.findIndex(z => x === z || (x.startsWith(z) && /^[A-Z]$/.test(x.slice(z.length)))); return i < 0 ? 9999 : i; };
+    const sizes = [...new Set(rows.map(p => p.size))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
     const colours = [...new Set(rows.map(p => p.colour))];
     const garmentsOf = (c, s) => {   // = the MAIN parts' count (every MAIN part is cut once per garment)
         const list = rows.filter(p => p.colour === c && p.size === s);
@@ -297,7 +299,7 @@ export default function CutBatchPage() {
                 {perms.priority && b.status !== 'CANCELLED' && <button type="button" className="text-xs font-semibold text-indigo-700 hover:underline" onClick={() => { setFormError(''); setPrio({ priority: String(b.priority), note: b.priority_note || '' }); }}>Set priority</button>}
                 {b.priority_note && <span className="text-xs text-slate-500">— {b.priority_note}</span>}
             </div>
-            <p className="text-sm text-slate-500 mb-1">{b.line.customer_name} · {b.line.style_code} {b.line.style_name} · {b.numbering_mode === 'MODE_2' ? 'numbering continuous across rolls (mode 2)' : 'numbering per roll, running on through the sizes (mode 1)'} · layer {layerLabel(b.layer_length_in)} · ratio {b.ratios.map(r => `${r.size}:${r.ratio}`).join('  ')} ({b.ratio_sum}/lay)</p>
+            <p className="text-sm text-slate-500 mb-1">{b.line.customer_name} · {b.line.style_code} {b.line.style_name} · {b.numbering_mode === 'MODE_2' ? `numbering continuous across rolls (mode 2)${b.cake_numbering && cakeText(b.ratios.map(r => ({ name: r.size, ratio: r.ratio }))) ? `, each cake separately (${cakeText(b.ratios.map(r => ({ name: r.size, ratio: r.ratio })))})` : ''}` : 'numbering per roll, running on through the sizes (mode 1)'} · layer {layerLabel(b.layer_length_in)} · ratio {b.ratios.map(r => `${r.size}:${r.ratio}`).join('  ')} ({b.ratio_sum}/lay)</p>
             {b.gate_override && <p className="text-sm text-rose-700 mb-1">Created under a release for cutting (order not fully allocated).</p>}
             {b.fabric_warnings?.length > 0 && (
                 <div className="my-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -307,9 +309,9 @@ export default function CutBatchPage() {
             )}
             {b.status === 'CANCELLED' && <p className="text-sm text-slate-600 mb-1"><b>Cancelled:</b> {b.cancelled_reason}</p>}
             <div className="flex flex-wrap gap-2 my-3">
-                {perms.manage && b.status === 'DRAFT' && <SecondaryButton onClick={() => { setFormError(''); setEdit({ layer_length_in: String(b.layer_length_in), numbering_mode: b.numbering_mode, ratio: Object.fromEntries(b.ratios.map(r => [r.size_id, String(r.ratio)])) }); }}><Pencil size={14} /> Ratio / length</SecondaryButton>}
+                {perms.manage && b.status === 'DRAFT' && <SecondaryButton onClick={() => { setFormError(''); setEdit({ layer_length_in: String(b.layer_length_in), numbering_mode: b.numbering_mode, cake_numbering: b.numbering_mode === 'MODE_2' ? Boolean(b.cake_numbering) : true, ratio: Object.fromEntries(b.ratios.map(r => [r.size_id, String(r.ratio)])) }); }}><Pencil size={14} /> Ratio / length</SecondaryButton>}
                 {perms.manage && b.status === 'CUTTING' && <SecondaryButton onClick={() => { setFormError(''); setFixLen({ inches: String(b.layer_length_in), reason: '' }); }}><Pencil size={14} /> Layer length</SecondaryButton>}
-                {perms.manage && b.status === 'CUTTING' && <SecondaryButton onClick={() => { setFormError(''); setMode({ numbering_mode: b.numbering_mode === 'MODE_2' ? 'MODE_1' : 'MODE_2', reason: '' }); }}><ListOrdered size={14} /> Numbering</SecondaryButton>}
+                {perms.manage && b.status === 'CUTTING' && <SecondaryButton onClick={() => { setFormError(''); setMode({ numbering_mode: b.numbering_mode, cake_numbering: b.numbering_mode === 'MODE_2' ? Boolean(b.cake_numbering) : true, reason: '' }); }}><ListOrdered size={14} /> Numbering</SecondaryButton>}
                 {perms.manage && open && <SecondaryButton onClick={openAdd}><Plus size={14} /> Add rolls</SecondaryButton>}
                 {perms.manage && b.status === 'CUTTING' && <PrimaryButton onClick={async () => {
                     setFormError(''); setFin({ reason: '', pockets: null, put: false });
@@ -507,9 +509,10 @@ export default function CutBatchPage() {
                             <Field label="Numbering"><select className={inputCls} value={edit.numbering_mode} onChange={e => setEdit({ ...edit, numbering_mode: e.target.value })}><option value="MODE_1">Mode 1 — per roll, through the sizes</option><option value="MODE_2">Mode 2 — per size, across rolls</option></select></Field>
                         </div>
                         <div className="flex flex-wrap gap-2">{b.grid.sizes.map(s => <label key={s.id} className="text-center text-sm"><span className="block text-xs font-bold">{s.name}</span><input className={`${inputCls} !w-16 text-center`} type="number" min="0" value={edit.ratio[s.id] || ''} onChange={e => setEdit({ ...edit, ratio: { ...edit.ratio, [s.id]: e.target.value } })} aria-label={`Ratio ${s.name}`} /></label>)}</div>
+                        <CakeToggle mode={edit.numbering_mode} value={edit.cake_numbering} onChange={v => setEdit({ ...edit, cake_numbering: v })} ratios={b.grid.sizes.map(s => ({ name: s.name, ratio: edit.ratio[s.id] }))} />
                         <ErrorBox text={formError} />
                         <div className="flex justify-end gap-2"><SecondaryButton onClick={() => setEdit(null)}>Back</SecondaryButton>
-                            <PrimaryButton onClick={() => run(() => cuttingApi.update(id, { layer_length_in: Number(edit.layer_length_in), numbering_mode: edit.numbering_mode, ratios: Object.entries(edit.ratio).filter(([, v]) => Number(v) > 0).map(([size_id, v]) => ({ size_id, ratio: Number(v) })) }), () => setEdit(null))} busy={busy} disabled={busy}>Save</PrimaryButton></div>
+                            <PrimaryButton onClick={() => run(() => cuttingApi.update(id, { layer_length_in: Number(edit.layer_length_in), numbering_mode: edit.numbering_mode, cake_numbering: edit.numbering_mode === 'MODE_2' ? edit.cake_numbering : undefined, ratios: Object.entries(edit.ratio).filter(([, v]) => Number(v) > 0).map(([size_id, v]) => ({ size_id, ratio: Number(v) })) }), () => setEdit(null))} busy={busy} disabled={busy}>Save</PrimaryButton></div>
                     </div>
                 </Modal>
             )}
@@ -540,14 +543,15 @@ export default function CutBatchPage() {
                 <Modal title="Change numbering while cutting" onClose={() => setMode(null)}>
                     <div className="space-y-3 w-[min(480px,88vw)]">
                         <Field label="Numbering"><select className={inputCls} value={mode.numbering_mode} onChange={e => setMode({ ...mode, numbering_mode: e.target.value })}><option value="MODE_1">Mode 1 — per roll, through the sizes</option><option value="MODE_2">Mode 2 — per size, across rolls</option></select></Field>
-                        {mode.numbering_mode !== b.numbering_mode && b.totals.pieces > 0 && (
+                        <CakeToggle mode={mode.numbering_mode} value={mode.cake_numbering} onChange={v => setMode({ ...mode, cake_numbering: v })} ratios={b.ratios.map(r => ({ name: r.size, ratio: r.ratio }))} />
+                        {(mode.numbering_mode !== b.numbering_mode || (mode.numbering_mode === 'MODE_2' && mode.cake_numbering !== Boolean(b.cake_numbering))) && b.totals.pieces > 0 && (
                             <p className="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 flex gap-1.5"><AlertTriangle size={15} className="shrink-0 mt-0.5" />
                                 <span>The <b>{fmt(b.totals.pieces)} piece(s)</b> already cut on {b.totals.rolls_cut} roll(s) get new numbers. Numbers already written on them change — re-mark them before they leave cutting (print the cut sheet again).</span></p>
                         )}
                         <Field label="Reason *"><input className={inputCls} value={mode.reason} onChange={e => setMode({ ...mode, reason: e.target.value })} placeholder="wrong mode chosen…" /></Field>
                         <ErrorBox text={formError} />
                         <div className="flex justify-end gap-2"><SecondaryButton onClick={() => setMode(null)}>Back</SecondaryButton>
-                            <PrimaryButton onClick={() => run(() => cuttingApi.update(id, { numbering_mode: mode.numbering_mode, reason: mode.reason.trim() }), () => setMode(null))} busy={busy} disabled={busy || mode.numbering_mode === b.numbering_mode || !mode.reason.trim()}>Change numbering</PrimaryButton></div>
+                            <PrimaryButton onClick={() => run(() => cuttingApi.update(id, { numbering_mode: mode.numbering_mode, cake_numbering: mode.numbering_mode === 'MODE_2' ? mode.cake_numbering : undefined, reason: mode.reason.trim() }), () => setMode(null))} busy={busy} disabled={busy || (mode.numbering_mode === b.numbering_mode && (mode.numbering_mode !== 'MODE_2' || mode.cake_numbering === Boolean(b.cake_numbering))) || !mode.reason.trim()}>Change numbering</PrimaryButton></div>
                     </div>
                 </Modal>
             )}

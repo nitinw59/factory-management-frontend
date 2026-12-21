@@ -22,6 +22,16 @@ const layerLine = (b) => {
     return `${num(inches * LEN_PER_IN.m, 3)} m  (${num(inches)} in = ${num(inches * LEN_PER_IN.yd, 3)} yd)`;   // metres first (12 Dec 2026)
 };
 const ratioLine = (b, sep = ' / ') => b.ratios.map(r => `${r.size}-${r.ratio}`).join(sep);
+// Cakes numbered separately (21 Dec 2026, migration 131): "34A / 34B" for each size cut more than once to a lay.
+const cakeLine = (b) => (b.numbering_mode === 'MODE_2' && b.cake_numbering
+    ? b.ratios.filter(r => r.ratio > 1).map(r => Array.from({ length: Math.min(r.ratio, 26) }, (_, i) => `${r.size}${String.fromCharCode(65 + i)}`).join(' / ')).join(', ') : '');
+const modeText = (b, short = false) => {
+    if (b.numbering_mode !== 'MODE_2') return 'Per roll (mode 1)';
+    const c = cakeLine(b);
+    return `${short ? 'Continuous (mode 2)' : 'Continuous across rolls (mode 2)'}${c ? ` · each cake separately: ${c}, each from 1 by layer` : ''}`;
+};
+// a cake (34A) sorts where its size (34) does
+const sizeRank = (b, x) => { const i = b.ratios.findIndex(r => x === r.size || (x.startsWith(r.size) && /^[A-Z]$/.test(x.slice(r.size.length)))); return i < 0 ? 9999 : i; };
 const companyName = (c) => (c?.trade_name || c?.legal_name || '').toUpperCase();
 const sizeGarments = (b, r) => Object.fromEntries(b.ratios.map(x => [x.size, r.lays && r.garments ? r.lays * x.ratio : 0]));
 // Fabric used by the lays (in the roll's unit) and what is not accounted for: taken − used − end bit.
@@ -94,7 +104,7 @@ export function exportLaySheet(b, company = null, assets = {}) {
             ['Batch no.', { content: `${batchNo(b)}   ${b.batch_code}`, styles: { fontStyle: 'bold', fontSize: 9, fillColor: [255, 236, 153] } }, 'Date', dmy(b.finalized_at || b.created_at)],
             ['Order', `${b.line.order_no} · line ${b.line.line_no}`, 'Ship', dmy(b.line.ship_date)],
             ['Customer', b.line.customer_name, 'Style', `${b.line.style_code} ${b.line.style_name || ''}`],
-            ['Layer length', layerLine(b), 'Numbering', b.numbering_mode === 'MODE_2' ? 'Continuous (mode 2)' : 'Per roll (mode 1)'],
+            ['Layer length', layerLine(b), 'Numbering', modeText(b, true)],
             ['Size ratio', `${ratioLine(b)}   = ${b.ratio_sum} garments per lay`, '', ''],
         ],
         styles: { ...GRID.styles, fontSize: 7, cellPadding: 1.2 },
@@ -179,7 +189,7 @@ export function exportCutSheet(b, company = null, assets = {}) {
         body: [
             [L('Order'), `${b.line.order_no} · line ${b.line.line_no}`, L('Customer'), b.line.customer_name, L('Style'), `${b.line.style_code} ${b.line.style_name || ''}`, L('Ship'), dmy(b.line.ship_date)],
             [L('Layer length'), layerLine(b), L('Size ratio'), { content: ratioLine(b, '   '), colSpan: 3 }, L('Per lay'), `${b.ratio_sum} garments`],
-            [L('Numbering'), b.numbering_mode === 'MODE_2' ? 'Continuous across rolls (mode 2)' : 'Per roll (mode 1)', L('Status'), b.status === 'CUT' ? 'Cut' : b.status.charAt(0) + b.status.slice(1).toLowerCase(),
+            [L('Numbering'), modeText(b), L('Status'), b.status === 'CUT' ? 'Cut' : b.status.charAt(0) + b.status.slice(1).toLowerCase(),
                 L('Finalised'), who(b.finalized_at, b.finalized_by_name) || '—', L('Created'), who(b.created_at, b.created_by_name)],
             ...(b.gate_override ? [[L('Note'), { content: 'Released for cutting before all material was allocated.', colSpan: 7, styles: { textColor: [180, 20, 20], fontStyle: 'bold' } }]] : []),
         ],
@@ -289,7 +299,7 @@ export function exportCutSheet(b, company = null, assets = {}) {
     const bundleNote = (b.bundle_ranges || []).length ? ' · one line per bundle' : b.bundle_max ? ` · one line per bundle (max ${b.bundle_max})` : '';
     if (nums.length && b.numbering_mode === 'MODE_2') {
         const seqs = [...new Set(nums.map(n => n.roll_sequence))].sort((a, c) => a - c);
-        const sizeList = [...sizes.filter(s => nums.some(n => n.size === s)), ...new Set(nums.map(n => n.size).filter(s => !sizes.includes(s)))];
+        const sizeList = [...new Set(nums.map(n => n.size))].sort((a, c) => sizeRank(b, a) - sizeRank(b, c) || a.localeCompare(c));
         const range = (part, size, seq) => bundleText(nums.find(z => z.part_name === part && z.size === size && z.roll_sequence === seq), seq);
         const rows = [];   // { size, parts, cells (per roll sequence) }
         for (const size of sizeList) {

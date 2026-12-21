@@ -1,7 +1,8 @@
 // One order line's cutting, opened in place on Cutting → Orders to cut (20 Dec 2026, owner: "is there any way to see line
 // item wise cutting" → "build it"). Read only, for anyone who sees the cutting page:
-//   · colour × size — cut / planned (ordered + the line's cut allowance), tap a colour for its batches and balance;
-//   · the line's batches — rolls cut, lays, garments, pieces, fabric laid, status;
+//   · colour × size — cut / ordered (the cut allowance is permitted extra, not the plan); tap a colour for each batch's
+//     garments and the balance, tap Total for every batch across colours (20 Dec 2026, owner "build both");
+//   · the line's batches — rolls cut, lays, garments, pieces, fabric laid, status; closed until tapped (owner 20 Dec);
 //   · shell fabric — issued to the order = laid by this line + laid by the order's other lines + end bits + left on rolls.
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -9,6 +10,7 @@ import { cuttingApi } from '../api/cuttingApi';
 import { apiError } from '../api/mastersApi';
 import { ErrorBox, Loading } from '../components/ui';
 import { CUT_STATUS, OrderGrid, PriorityBadge, Section, TONE, fmt } from './cutShared';
+import { Caret } from '../components/Section';
 
 const dateText = (v) => (v ? new Date(v).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—');
 export const uomText = (list, key = 'qty') => (list && list.length ? list.filter(x => Number(x[key])).map(x => `${fmt(x[key], 2)} ${x.uom}`).join(' · ') || '—' : '—');
@@ -22,6 +24,7 @@ export const addUom = (lists, key = 'qty') => {
 export default function CuttingLineDetail({ lineId }) {
     const [d, setD] = useState(null);
     const [error, setError] = useState('');
+    const [showBatches, setShowBatches] = useState(false);
     useEffect(() => { cuttingApi.lineSummary(lineId).then(res => setD(res.data)).catch(err => setError(apiError(err, 'Failed to load the line.'))); }, [lineId]);
     if (error) return <ErrorBox text={error} />;
     if (!d) return <Loading />;
@@ -32,12 +35,15 @@ export default function CuttingLineDetail({ lineId }) {
     const th = 'px-3 py-2 text-right';
     return (
         <div className="space-y-4">
-            <Section title="Colour × size" tone="indigo" className="" subtitle={`cut / planned · ${d.grid.allowance_pct}% cut allowance`}>
-                {d.grid.cells.length ? <OrderGrid grid={d.grid} tone="indigo" bare /> : <p className="px-4 py-3 text-sm text-slate-400">No quantities on this line.</p>}
+            <Section title="Colour × size" tone="indigo" className="" subtitle={`cut / ordered${d.grid.allowance_pct > 0 ? ` · up to ${d.grid.allowance_pct}% extra permitted` : ''}`}>
+                {d.grid.cells.length ? <OrderGrid grid={d.grid} tone="indigo" bare basis="ordered" byBatch={d.by_batch || []} /> : <p className="px-4 py-3 text-sm text-slate-400">No quantities on this line.</p>}
             </Section>
 
-            <Section title="Batches" tone="emerald" className="" subtitle={`${live.length} batch${live.length === 1 ? '' : 'es'}${d.batches.length > live.length ? ` · ${d.batches.length - live.length} cancelled` : ''}`}>
-                <div className="overflow-x-auto">
+            <Section tone="emerald" className=""
+                title={<button type="button" onClick={() => setShowBatches(v => !v)} aria-expanded={showBatches} className="inline-flex items-center gap-1.5 uppercase hover:underline"><Caret open={showBatches} />Batches</button>}
+                subtitle={`${live.length} batch${live.length === 1 ? '' : 'es'} · ${fmt(sum('garments'), 0)} garments${d.batches.length > live.length ? ` · ${d.batches.length - live.length} cancelled` : ''}`}
+                right={<button type="button" onClick={() => setShowBatches(v => !v)} className="text-emerald-800 hover:underline">{showBatches ? 'Hide' : 'Show batches'}</button>}>
+                {showBatches && <div className="overflow-x-auto">
                     <table className="w-full text-sm min-w-[760px]">
                         <thead className={`${TONE.emerald.head} text-left text-xs font-bold uppercase tracking-wider`}>
                             <tr><th className="px-3 py-2">Batch</th><th className="px-3 py-2">Status</th><th className={th}>Rolls cut</th><th className={th}>Lays</th><th className={th}>Garments</th><th className={th}>Pieces</th><th className={th} title="Each roll on the batch less its end bit (a roll not cut yet counts whole)">Fabric laid</th><th className="px-3 py-2">Created</th><th className="px-3 py-2">Finalised</th></tr>
@@ -72,7 +78,7 @@ export default function CuttingLineDetail({ lineId }) {
                             </tfoot>
                         )}
                     </table>
-                </div>
+                </div>}
             </Section>
 
             <Section title="Shell fabric" tone="amber" className="" subtitle="issued to the order = laid by this line + laid by other lines + end bits + left on rolls">
