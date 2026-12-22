@@ -39,7 +39,7 @@ export function TrimsSection({ data, prices, assume, detail = null, onOpen = () 
     const [open, setOpen] = useState(new Set());
     const [q, setQ] = useState('');
     const items = useMemo(() => (data?.items || []).filter(i => !q || i.label.toLowerCase().includes(q.toLowerCase())), [data, q]);
-    const m = data.money;
+    const m = data.money || {};   // left out for the stores (22 Dec 2026: the store view crashed on m.garments_good)
     const flip = (id) => setOpen(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
     return (<>
             {data.counts.not_handed > 0 && !assume && <p className="mb-3 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{data.counts.not_handed} of {data.counts.kits} kit(s) were never handed in 3.0 — nothing to measure. Tick <b>Count kits not handed in 3.0 as handed in full</b> to see the order's trims on that basis.</p>}
@@ -117,5 +117,5 @@ function FragmentRows({ x, prices, open, onFlip, detail, onOpen }) {
 }
 
 export function Kpi({ label, value, sub, tone }) {
-    return <div className={`border rounded-xl px-3 py-2 ${tone === 'rose' ? 'border-rose-200 bg-rose-50' : 'border-slate-200 bg-white'}`}><p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{label}</p><p className="text-lg font-black text-slate-900 tabular-nums">{value}</p><p className="text-[11px] text-slate-500 truncate">{sub}</p></div>;
+    return <div className={`border rounded-xl px-3 py-2 ${tone === 'rose' ? 'border-rose-200 bg-rose-50' : tone === 'amber' ? 'border-amber-200 bg-amber-50' : 'border-slate-200 bg-white'}`}><p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{label}</p><p className="text-lg font-black text-slate-900 tabular-nums">{value}</p><p className="text-[11px] text-slate-500 truncate" title={typeof sub === 'string' ? sub : undefined}>{sub}</p></div>;
 }

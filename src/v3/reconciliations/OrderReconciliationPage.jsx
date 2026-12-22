@@ -1,12 +1,21 @@
 // Sales order reconciliation (2 Dec 2026). Owner: "combine both fabric and trims reco report in 1 page and give complete access
 // to accountant with all details including prices" → "build reco report with complete drilldown with all detailed calculations and
 // investigative report for accountant user".
-// One page per sales order: the material cost (fabric consumed + trims net handed, a garment planned and actual), the
+// One page per sales order: the material cost (fabric issued + trims net handed, a garment planned and actual), the
 // investigation (findings largest ₹ first, each opening the rows behind it), the fabric (from the order's fabric report, or worked
 // out now) and the trims (every kit added up per item). Every figure opens its rows — roll, end bit, issue slip, kit line, colour ×
 // size — with the working; every ₹ opens quantity × rate, and every rate opens the GRN / PO / standard rate behind it.
 // Quantities for everyone who sees reconciliations; rates, values and ₹ findings for the price roles only (the API leaves them out).
-import { useEffect, useMemo, useState } from 'react';
+// 22 Dec 2026 (owner, SO3/2026-27/0008: "fabric consumed is of ₹7,46,950.58 but grn and invoice of fabric is invoice 62" → "build
+// all five"): BOM a garment without the cut allowance; extra found on the rolls at ₹0; rates from this order's invoices (GRN rate
+// while not billed); a Received → billed → consumed table with the GRN and invoice links and what is not billed; shell and
+// pocketing apart; trims not counted said on the Material tile; Fabric column frozen with the garment colours.
+// 22 Dec 2026, same day (owner: "whatever fabric was assigned to cutting from fabric store is final number we take as our cost" →
+// "issued in issue slip" → "build it"): the fabric cost is the issue slips cutting received − returns, × the landed rate; no laid /
+// consumed / short / end-bit columns here (Cutting → the order line keeps them for the production team).
+// 22 Dec 2026, phase 1 of the redesign (owner: "only values, no explanation, no trail" → "build phase 1 first"): header chips, In
+// short, cost sheet (planned = BOM × PO rate), where the difference came from, actions by department; the tables below are the detail.
+import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { AlertTriangle, Download, Printer } from 'lucide-react';
@@ -16,12 +25,12 @@ import { PageHeader, ErrorBox, Loading } from '../components/ui';
 import { useSeesPrices } from '../V3Access';
 import { fmt, money, when } from './recShared';
 import { Drill, DrillPanel } from './DrillDown';
-import { TrimsSection, addTrimSheets, Kpi } from './OrderTrimsPage';
+import { TrimsSection, addTrimSheets } from './OrderTrimsPage';
 
 const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 const SEV = { high: ['High', 'bg-rose-100 text-rose-800 border-rose-300'], medium: ['Medium', 'bg-amber-50 text-amber-800 border-amber-300'], low: ['Low', 'bg-slate-50 text-slate-600 border-slate-300'] };
 // the figure a finding opens (the panel puts the item's name in front)
-const FIG = { material_value: 'Material cost', fabric_value: 'Fabric consumed ₹', trim_value: 'Trims net handed ₹', cost_per_garment: 'Cost a garment', over_value: 'Over the BOM ₹', unaccounted: 'Not accounted', short: 'Short', written_off: 'Written off', not_cut: 'Not cut', end_bits_in_cutting: 'End bits in cutting', consumption: 'Consumed',
+const FIG = { material_value: 'Material cost', fabric_value: 'Fabric issued ₹', slips: 'Issued on the slips', cost_value: 'Fabric cost ₹', per_garment: 'Issued a garment', over_under_value: 'Over / under the BOM ₹', trim_value: 'Trims net handed ₹', cost_per_garment: 'Cost a garment', over_value: 'Over the BOM ₹', unaccounted: 'Not accounted', short: 'Short', written_off: 'Written off', not_cut: 'Not cut', end_bits_in_cutting: 'End bits in cutting', consumption: 'Consumed',
     rate: 'Rate', variance: 'Over / under', not_handed: 'Not handed', handed: 'Handed' };
 // figures whose rows are a list to search (open on the flagged ones); the rest are workings, shown whole
 const ROW_LISTS = ['unaccounted', 'short', 'written_off', 'handed', 'not_handed'];
@@ -65,34 +74,31 @@ export default function OrderReconciliationPage() {
             </div>
             <ErrorBox text={error} />
             {!orderId ? <p className="text-sm text-slate-500 bg-white border border-slate-200 rounded-xl px-4 py-8 text-center">Pick a sales order.</p> : !data ? (!error && <Loading />) : (<>
-                <p className="mb-2 text-sm text-slate-600"><b className="text-slate-900">{data.order.order_no}</b> · {data.order.customer} · {data.order.status?.toLowerCase()}
-                    {detail?.live && <span className="ml-2 text-amber-800">· some rows worked out now ({detail.live_parts.join(', ')}) — {when(detail.live_at)}</span>}
-                    {!detail && <span className="ml-2 text-slate-400">· loading the rows behind the figures…</span>}
-                    {detail?.failed && <span className="ml-2 text-rose-700">· the rows behind the figures could not be loaded</span>}</p>
-                <nav className="sticky top-0 z-10 -mx-1 px-1 py-1.5 mb-3 bg-slate-50/95 backdrop-blur flex gap-4 text-sm font-bold text-indigo-700 print:hidden">
-                    {prices && <a href="#summary">Material cost</a>}<a href="#investigation">Investigation{detail?.investigation ? ` (${detail.investigation.findings.length})` : ''}</a><a href="#fabric">Fabric ({data.fabric.fabrics.length})</a><a href="#trims">Trims ({data.trims.items.length})</a>
+                <OrderHeader data={data} detail={detail} assume={assume} />
+                <nav className="sticky top-0 z-10 -mx-1 px-1 py-1.5 mb-3 bg-slate-50/95 backdrop-blur flex flex-wrap gap-x-4 gap-y-1 text-sm font-bold text-indigo-700 print:hidden">
+                    {prices && data.story && <a href="#in-short">In short</a>}{prices && data.cost_sheet && <a href="#cost-sheet">Cost sheet</a>}<a href="#actions">Actions{detail?.investigation ? ` (${detail.investigation.findings.length})` : ''}</a>{data.trail && Object.keys(data.trail).length > 0 && <a href="#trail">Trail</a>}<a href="#fabric">Fabric ({data.fabric.fabrics.length})</a>{data.fabric.supply && Object.keys(data.fabric.supply).length > 0 && <a href="#billing">Received → billed → issued</a>}<a href="#trims">Trims ({data.trims.items.length})</a>
                 </nav>
 
-                {prices && <section id="summary" className="mb-5">
-                    <H>Material cost</H>
-                    <div className="grid grid-cols-2 lg:grid-cols-6 gap-2">
-                        <Kpi label="Material" value={<Drill detail={D('order')} section="order" col="material_value" onOpen={open('order')}>{money(m.material_value)}</Drill>} sub={`planned ${money(m.material_planned)}`} tone={m.material_value > m.material_planned + 0.5 ? 'rose' : null} />
-                        <Kpi label="Fabric consumed" value={<Drill detail={D('order')} section="order" col="fabric_value" onOpen={open('order')}>{money(m.fabric_value)}</Drill>} sub={`at the BOM ${money(m.fabric_planned)}`} />
-                        <Kpi label="Trims net handed" value={<Drill detail={D('order')} section="order" col="trim_value" onOpen={open('order')}>{money(m.trim_value)}</Drill>} sub={`kits ${money(m.trim_planned)}`} />
-                        <Kpi label="Cost a garment" value={<Drill detail={D('order')} section="order" col="cost_per_garment" onOpen={open('order')}>{perG(m.cost_per_garment_actual)}</Drill>} sub={`planned ${perG(m.cost_per_garment_planned)} · fabric ${perG(data.fabric.money.cost_per_garment_actual)} + trims ${perG(data.trims.money.cost_per_garment_actual)}`} />
-                        <Kpi label="To look into" value={detail?.investigation ? money(detail.investigation.at_risk) : '…'} sub="over BOM, unaccounted, short, written off, lost trims" tone={detail?.investigation?.at_risk > 0 ? 'rose' : null} />
-                        <Kpi label="Garments cut" value={fmt(data.fabric.money.garments_cut, 0)} sub={`sample fabric ${money(m.sample_fabric_value)} (not in the cost)`} />
-                    </div>
-                    {m.unpriced_items > 0 && <p className="mt-2 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{m.unpriced_items} item(s) have no rate and are left out of the money — the cost is understated. <Link to="/v3/masters/trim-rates" className="font-bold underline">Trim rates</Link></p>}
-                </section>}
+                {prices && data.story && <InShort data={data} inv={detail && !detail.failed ? detail.investigation : null} />}
+                {prices && data.cost_sheet && <CostSheet data={data} detail={D('order')} onOpen={open('order')} />}
+                {prices && data.fabric.fabrics.length > 0 && <Variance data={data} />}
+                {m?.unpriced_items > 0 && prices && <p className="mb-5 -mt-2 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{m.unpriced_items} item(s) have no rate and are left out of the money — the cost is understated. <Link to="/v3/masters/trim-rates" className="font-bold underline">Trim rates</Link></p>}
 
-                <section id="investigation" className="mb-5"><H>Investigation</H>
-                    {!detail ? <Loading /> : detail.failed ? <p className="text-sm text-rose-700">Could not load.</p> : <Investigation inv={detail.investigation} prices={prices} onOpen={(f) => setDrill({ part: f.ref.part, section: f.ref.section, col: f.ref.col, title: FIG[f.ref.col] || f.ref.col, flagged: ROW_LISTS.includes(f.ref.col) })} />}
+                <section id="actions" className="mb-6"><h2 className="text-lg font-black text-slate-900">Actions by department</h2>
+                    <p className="mb-2 text-sm text-slate-500">Who has to do what for this order's figures to be final. <b className="text-slate-700">Open ₹</b> is money that can still come back — a supplier claim, fabric to return, trims unaccounted; over the BOM is already in the cost's difference, so it is not added again.</p>
+                    {!detail ? <Loading /> : detail.failed ? <p className="text-sm text-rose-700">Could not load.</p> : <Actions inv={detail.investigation} prices={prices} onOpen={(f) => setDrill({ part: f.ref.part, section: f.ref.section, col: f.ref.col, title: FIG[f.ref.col] || f.ref.col, flagged: ROW_LISTS.includes(f.ref.col) })} />}
                 </section>
 
+                {data.trail && Object.keys(data.trail).length > 0 && <Trail data={data} prices={prices} />}
+
+                <p className="mt-2 mb-3 text-xs font-black uppercase tracking-widest text-slate-400 border-t border-slate-200 pt-4">The detail behind the figures</p>
                 <section id="fabric" className="mb-5"><H>Fabric</H>
                     <FabricSection f={data.fabric} prices={prices} detail={D('fabric')} onOpen={open('fabric')} />
                 </section>
+
+                {data.fabric.supply && Object.keys(data.fabric.supply).length > 0 && <section id="billing" className="mb-5"><H>Fabric received → billed → issued</H>
+                    <SupplySection f={data.fabric} prices={prices} detail={D('fabric')} onOpen={open('fabric')} />
+                </section>}
 
                 <section id="trims" className="mb-5"><H>Trims</H>
                     <TrimsSection data={data.trims} prices={prices} assume={assume} detail={D('trims')} onOpen={open('trims')} />
@@ -106,101 +112,458 @@ export default function OrderReconciliationPage() {
 
 const H = ({ children }) => <p className="text-xs font-black uppercase tracking-widest text-slate-500 mb-2">{children}</p>;
 
-function Investigation({ inv, prices, onOpen }) {
-    const [sev, setSev] = useState('');
-    const [area, setArea] = useState('');
-    const areas = useMemo(() => [...new Set(inv.findings.map(f => f.area))], [inv]);
-    const rows = inv.findings.filter(f => (!sev || f.severity === sev) && (!area || f.area === area));
-    // measured money only: fabric over / unaccounted / written off, supplier short, trims lost — not custody (assumed kits) or rate checks
-    const total = r2(rows.filter(f => ['Fabric', 'Trims', 'Supplier'].includes(f.area) && !f.title.endsWith('kit more than the garments use')).reduce((s, f) => s + (f.value > 0 ? f.value : 0), 0));
-    if (!inv.findings.length) return <p className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">Nothing to look into — every figure is within the BOM and accounted for.</p>;
-    return (<>
-        <div className="flex flex-wrap items-center gap-2 mb-2 text-sm print:hidden">
-            {['', 'high', 'medium', 'low'].map(s => <button key={s} type="button" onClick={() => setSev(s)} className={`px-2.5 py-1 rounded-lg border font-bold ${sev === s ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-300'}`}>{s ? `${SEV[s][0]} (${inv.counts[s]})` : `All (${inv.findings.length})`}</button>)}
-            <select className="px-2 py-1 border border-slate-300 rounded-lg bg-white" value={area} onChange={e => setArea(e.target.value)} aria-label="Area"><option value="">Every area</option>{areas.map(a => <option key={a}>{a}</option>)}</select>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
-            <table className="w-full text-sm min-w-[980px]">
-                <thead className="text-[11px] font-bold text-slate-500 uppercase tracking-wider"><tr><th className="px-3 py-2 text-left">Level</th><th className="px-3 py-2 text-left">Area</th><th className="px-3 py-2 text-left">Finding</th><th className="px-3 py-2 text-right">Quantity</th>{prices && <th className="px-3 py-2 text-right">₹</th>}<th className="px-3 py-2 text-left">What to do</th><th className="px-3 py-2" /></tr></thead>
-                <tbody>{rows.map((f, i) => (
-                    <tr key={i} className="border-t border-slate-100 align-top">
-                        <td className="px-3 py-1.5"><span className={`text-[11px] font-black px-2 py-0.5 rounded border ${SEV[f.severity][1]}`}>{SEV[f.severity][0]}</span></td>
-                        <td className="px-3 py-1.5 text-slate-600">{f.area}</td>
-                        <td className="px-3 py-1.5"><p className="font-semibold text-slate-800">{f.title}</p><p className="text-xs text-slate-600">{f.text}</p></td>
-                        <td className="px-3 py-1.5 text-right tabular-nums whitespace-nowrap">{f.qty != null ? `${fmt(f.qty)} ${f.uom || ''}` : '—'}</td>
-                        {prices && <td className="px-3 py-1.5 text-right tabular-nums font-bold whitespace-nowrap">{money(f.value)}</td>}
-                        <td className="px-3 py-1.5 text-xs text-slate-600">{f.action || ''}</td>
-                        <td className="px-3 py-1.5 text-right whitespace-nowrap">{f.ref && <button type="button" onClick={() => onOpen(f)} className="text-xs font-bold text-indigo-700 hover:underline print:hidden">Show rows</button>}</td>
-                    </tr>))}</tbody>
-                <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-700"><tr><td className="px-3 py-2" colSpan={4}>{rows.length} finding(s)</td>{prices && <td className="px-3 py-2 text-right tabular-nums">{money(total)}</td>}<td colSpan={2} className="px-3 py-2 text-xs font-normal text-slate-500">₹ total = measured fabric, supplier and trim money in these rows; custody (assumed kits) and rate checks aren't added.</td></tr></tfoot>
-            </table>
-        </div>
-    </>);
+// ── Phase 1 of the page redesign (22 Dec 2026, owner: "only values, no explanation, no trail … do deep research how can we present
+// this data" → "build phase 1 first"): the answer first — header chips (how final), In short (sentences from the API), the cost sheet
+// (planned = BOM × PO rate against actual), where the difference came from (usage per fabric + rate), and actions by department
+// (who does what; open ₹ = money that can still come back, the over-BOM variance not added twice). The tables below stay as the detail.
+const inr = (v) => (v == null ? '—' : `₹${Math.round(Number(v)).toLocaleString('en-IN')}`);
+const inrS = (v) => (v == null ? '—' : `${v > 0.5 ? '+' : v < -0.5 ? '−' : ''}₹${Math.round(Math.abs(Number(v))).toLocaleString('en-IN')}`);
+const pctS = (v) => (v == null ? '—' : `${v > 0.05 ? '+' : v < -0.05 ? '−' : ''}${Math.abs(v).toLocaleString('en-IN', { maximumFractionDigits: 1 })} %`);
+const diffTone = (v) => (v > 0.5 ? 'text-orange-700' : v < -0.5 ? 'text-sky-700' : 'text-slate-500');
+const Chip = ({ tone, title, children }) => <span title={title} className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${tone === 'amber' ? 'bg-amber-50 text-amber-900 border-amber-200' : tone === 'green' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-white text-slate-700 border-slate-200'}`}>{children}</span>;
+
+function OrderHeader({ data, detail, assume }) {
+    const o = data.order, f = data.fabric;
+    const kits = data.trims.batches || [];
+    const counted = (data.trims.items || []).length > 0;   // money (trims_counted) is left out for the stores
+    const trims = !counted ? (kits.length ? 'Trims: not counted — no kit handed in 3.0' : 'Trims: no kits') : kits.some(b => b.source === 'ASSUMED') ? 'Trims: estimate — kits counted as handed in full' : 'Trims: kits handed, less returns';
+    const rep = f.report;
+    const approval = !rep ? 'Not approved — fabric report not generated' : rep.outdated ? `Fabric report run ${rep.run_no} outdated` : rep.status === 'APPROVED' ? `Fabric report run ${rep.run_no} approved` : `Fabric report run ${rep.run_no} ${rep.status === 'SENT_BACK' ? 'sent back' : 'waiting for approval'}`;
+    return (
+        <div className="mb-3">
+            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                <h2 className="text-2xl font-black text-slate-900">{o.order_no} — material cost</h2>
+                <span className="text-sm text-slate-600">{o.customer}{o.style ? ` · ${o.style}` : ''}{o.order_date ? ` · ordered ${new Date(o.order_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''} · {(o.colours || []).length} colour(s) · {fmt(o.ordered, 0)} garments · {o.status?.toLowerCase()}</span>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+                {f.provisional.length > 0 ? <Chip tone="amber" title={f.provisional.join('\n')}>Provisional — {f.provisional.length} thing(s) will still change it</Chip> : <Chip tone="green">Nothing open that changes the fabric</Chip>}
+                <Chip tone={o.cut < o.ordered ? 'amber' : null}>Cut {fmt(o.cut, 0)} of {fmt(o.ordered, 0)}</Chip>
+                <Chip>Fabric: issue slips, invoice rates</Chip>
+                <Chip tone={!counted || assume ? 'amber' : null}>{trims}</Chip>
+                <Chip tone={!rep || rep.outdated || rep.status !== 'APPROVED' ? 'amber' : 'green'}>{approval}</Chip>
+                <span className="text-xs text-slate-500">{detail?.live_at ? `Worked out ${when(detail.live_at)}` : !detail ? 'loading the rows behind the figures…' : ''}{detail?.failed ? <span className="text-rose-700"> the rows behind the figures could not be loaded</span> : ''}</span>
+            </div>
+        </div>);
 }
 
-const FCOLS = [['issued_net', 'Issued'], ['consumption', 'Consumed'], ['short', 'Short'], ['unaccounted', 'Not accounted'], ['written_off', 'Written off'], ['not_cut', 'Not cut'], ['end_bits_in_cutting', 'End bits in cutting']];
-const FVALS = [['issued_value', 'Issued ₹'], ['consumed_value', 'Consumed ₹'], ['bom_value', 'At BOM ₹'], ['over_value', 'Over BOM ₹'], ['written_off_value', 'Written off ₹']];
+function InShort({ data, inv }) {
+    const t = data.cost_sheet.total;
+    const open = inv ? inv.findings.filter(x => x.counts && x.value > 0) : null;
+    const TONE = { over: 'border-orange-400', under: 'border-sky-500', warn: 'border-amber-400', info: 'border-slate-300' };
+    return (
+        <section id="in-short" className="mb-6 bg-white border border-slate-200 rounded-xl p-5 grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div className="lg:col-span-2">
+                <H>In short</H>
+                <div className="space-y-2">{data.story.map((x, i) => <p key={i} className={`pl-3 border-l-4 ${TONE[x.tone] || TONE.info} ${i === 0 ? 'text-[16px] font-semibold text-slate-900' : x.tone === 'info' ? 'text-[13px] text-slate-500' : 'text-[14px] text-slate-700'}`}>{x.text}</p>)}</div>
+            </div>
+            <div className="lg:border-l lg:border-slate-200 lg:pl-5 space-y-3">
+                <div><p className="text-xs text-slate-500">Actual {data.cost_sheet.trims_counted ? 'material' : 'fabric'}</p><p className="text-2xl font-black text-slate-900 tabular-nums">{inr(t.actual_value)}</p><p className="text-xs text-slate-500">{perG(t.per_garment_actual)} a garment</p></div>
+                <div><p className="text-xs text-slate-500">Planned (BOM × PO rate{data.cost_sheet.trims_counted ? '; trims at the kit' : ''})</p><p className="text-lg font-bold text-slate-800 tabular-nums">{inr(t.planned_value)}</p><p className="text-xs text-slate-500">{perG(t.per_garment_planned)} a garment</p></div>
+                <div><p className="text-xs text-slate-500">Against plan</p><p className={`text-lg font-black tabular-nums ${diffTone(t.diff_value)}`}>{inrS(t.diff_value)} · {pctS(t.diff_pct)}</p></div>
+                <div><p className="text-xs text-slate-500">Open actions — money that can still come back</p><p className="text-base font-bold text-slate-800 tabular-nums">{!inv ? '…' : `${open.length} — ${inr(inv.at_risk)}`}</p></div>
+            </div>
+        </section>);
+}
+
+function CostSheet({ data, detail, onOpen }) {
+    const cs = data.cost_sheet, f = data.fabric, tr = data.trims;
+    const slips = [...new Set(f.fabrics.flatMap(x => (x.slips || []).map(sl => sl.issue_no)))];
+    const sub = {
+        shell: `${f.fabrics.filter(x => !x.support).length} fabric(s) · ${slips.length} issue slip(s)`,
+        support: `${f.fabrics.filter(x => x.support).length} fabric(s)`,
+        trims: `${tr.items.length} item(s) · ${(tr.batches || []).filter(b => b.source === 'ASSUMED').length ? `${(tr.batches || []).filter(b => b.source === 'ASSUMED').length} kit(s) counted as handed in full` : `${(tr.batches || []).length} kit(s)`}${tr.money.unpriced_items ? ` · ${tr.money.unpriced_items} without a rate` : ''}`,
+    };
+    const drillCol = { shell: 'fabric_value', support: 'fabric_value', trims: 'trim_value' };
+    const q = (v, u) => (v == null ? '—' : `${fmt(v, 1)} ${u || ''}`);
+    const td = 'px-3 py-2';
+    return (
+        <section id="cost-sheet" className="mb-6">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2"><h2 className="text-lg font-black text-slate-900">Cost sheet — planned against actual</h2>
+                <p className="text-xs text-slate-500">Planned = BOM + wastage a garment × garments cut × PO rate. Actual = issued − returned × invoice rate.{cs.trims_counted ? ' Trims: the kit against net handed.' : ' Trims are not in it.'}</p></div>
+            <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+                <table className="w-full text-[13px] min-w-[1100px] whitespace-nowrap">
+                    <thead className="text-[11px] font-bold text-slate-500 uppercase tracking-wider text-right"><tr>
+                        <th className="px-3 py-2 text-left w-[24%]">Material</th><th className="px-3 py-2">Planned qty</th><th className="px-3 py-2">Actual qty</th><th className="px-3 py-2">Planned ₹</th><th className="px-3 py-2">Actual ₹</th><th className="px-3 py-2">Difference ₹</th><th className="px-3 py-2">%</th><th className="px-3 py-2">₹ a garment</th><th className="px-3 py-2">Planned a garment</th>
+                    </tr></thead>
+                    <tbody>{cs.rows.map(r => (
+                        <tr key={r.key} className="border-t border-slate-100 text-right tabular-nums">
+                            <td className={`${td} text-left`}><p className="font-bold text-slate-800">{r.label}{r.key === 'trims' && (tr.batches || []).some(b => b.source === 'ASSUMED') && <span className="ml-1.5 text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 align-middle">estimate</span>}</p><p className="text-xs text-slate-500 whitespace-normal">{sub[r.key]}</p></td>
+                            <td className={td}>{r.key === 'trims' ? `${(tr.batches || []).length} kit(s)` : q(r.planned_qty, r.uom)}</td>
+                            <td className={td}>{r.key === 'trims' ? ((tr.batches || []).some(b => b.source === 'ASSUMED') ? <span className="text-amber-800">not measured</span> : 'net handed') : q(r.actual_qty, r.uom)}</td>
+                            <td className={td}>{inr(r.planned_value)}</td>
+                            <td className={`${td} font-bold`}><Drill detail={detail} section="order" col={drillCol[r.key]} onOpen={onOpen}>{inr(r.actual_value)}</Drill></td>
+                            <td className={`${td} font-bold ${diffTone(r.diff_value)}`}>{inrS(r.diff_value)}</td>
+                            <td className={`${td} ${diffTone(r.diff_value)}`}>{pctS(r.diff_pct)}</td>
+                            <td className={td}>{perG(r.per_garment_actual)}</td><td className={`${td} text-slate-500`}>{perG(r.per_garment_planned)}</td>
+                        </tr>))}</tbody>
+                    <tfoot className="bg-slate-100 border-t-2 border-slate-300 font-black text-slate-800 text-right tabular-nums"><tr>
+                        <td className={`${td} text-left`}>{cs.trims_counted ? 'Material' : 'Fabric'} · {fmt(cs.garments_cut, 0)} garments cut</td><td className={td} /><td className={td} />
+                        <td className={td}>{inr(cs.total.planned_value)}</td><td className={td}><Drill detail={detail} section="order" col="material_value" onOpen={onOpen}>{inr(cs.total.actual_value)}</Drill></td>
+                        <td className={`${td} ${diffTone(cs.total.diff_value)}`}>{inrS(cs.total.diff_value)}</td><td className={`${td} ${diffTone(cs.total.diff_value)}`}>{pctS(cs.total.diff_pct)}</td>
+                        <td className={td}><Drill detail={detail} section="order" col="cost_per_garment" onOpen={onOpen}>{perG(cs.total.per_garment_actual)}</Drill></td><td className={td}>{perG(cs.total.per_garment_planned)}</td>
+                    </tr></tfoot>
+                </table>
+            </div>
+        </section>);
+}
+
+// Where the fabric difference came from: each shell fabric's metres over / under the BOM at the PO rate, pocketing together, and
+// the rate (invoice − PO) as one row — a diverging bar from zero; planned and actual as the ends. Adds up to actual − planned.
+function Variance({ data }) {
+    const f = data.fabric, fm = f.money;
+    const name = (x) => (x.colours ? x.colours.split(', ').map(c => c.split(' · ')[0]).join(', ') : x.label);
+    const priced = f.fabrics.filter(x => x.rate != null);
+    const rows = [...priced.filter(x => !x.support).map(x => ({ key: x.item_id, label: `${name(x)} · metres`, sub: `${signed(x.over_under, (v) => fmt(v, 1))} ${x.uom} × ₹${fmt(x.plan_rate, 2)}`, v: x.usage_value || 0 }))];
+    const sup = priced.filter(x => x.support);
+    if (sup.length) rows.push({ key: 'support', label: 'Pocketing · metres', sub: `${sup.length} fabric(s), ${signed(r2(sup.reduce((s, x) => s + (x.over_under || 0), 0)), (v) => fmt(v, 1))} ${sup[0].uom}`, v: r2(sup.reduce((s, x) => s + (x.usage_value || 0), 0)) });
+    if (Math.abs(fm.rate_value || 0) >= 0.5) rows.push({ key: 'rate', label: 'Invoice rate against PO rate', sub: 'charges on the bills, rate changes', v: fm.rate_value });
+    const list = rows.filter(r => Math.abs(r.v) >= 0.5).sort((a, b) => b.v - a.v);
+    const max = Math.max(1, ...list.map(r => Math.abs(r.v)));
+    const diff = r2(fm.cost_value - fm.bom_value);
+    return (
+        <section className="mb-6 bg-white border border-slate-200 rounded-xl p-5">
+            <h2 className="text-lg font-black text-slate-900">Where the {inrS(diff)} of fabric came from</h2>
+            <p className="mb-3 text-xs text-slate-500">Fabric only. Metres: (issued − BOM quantity) × PO rate. Rate: (invoice rate − PO rate) × metres issued. The rows add up to actual − planned.</p>
+            <div className="grid gap-x-3 gap-y-2 items-center text-[13px]" style={{ gridTemplateColumns: 'minmax(220px, 280px) minmax(0, 1fr) 110px' }}>
+                <span className="font-semibold text-slate-700">Planned fabric</span><span className="text-xs text-slate-500">BOM + wastage × garments cut × PO rate</span><span className="text-right font-bold tabular-nums">{inr(fm.bom_value)}</span>
+                {list.map(r => (<div key={r.key} className="contents" title={`${r.label}: ${inrS(r.v)} — ${r.sub}`}>
+                    <span><span className="text-slate-800">{r.label}</span><span className="block text-[11px] text-slate-500">{r.sub}</span></span>
+                    <div className="flex h-3.5" aria-hidden="true">
+                        <div className="w-1/2 flex justify-end border-r border-slate-400">{r.v < 0 && <div className="h-full rounded-l" style={{ width: `${Math.abs(r.v) / max * 100}%`, background: '#3B82D6' }} />}</div>
+                        <div className="w-1/2">{r.v > 0 && <div className="h-full rounded-r" style={{ width: `${r.v / max * 100}%`, background: '#E8833A' }} />}</div>
+                    </div>
+                    <span className={`text-right tabular-nums font-semibold ${diffTone(r.v)}`}>{inrS(r.v)}</span>
+                </div>))}
+                <span className="font-black text-slate-900 pt-2 border-t border-slate-200">Actual fabric</span><span className="text-xs text-slate-500 pt-2 border-t border-slate-200">issued − returned × invoice rate</span><span className="text-right font-black tabular-nums pt-2 border-t border-slate-200">{inr(fm.cost_value)}</span>
+            </div>
+            <p className="mt-3 text-xs text-slate-500"><span className="inline-block w-2.5 h-2.5 rounded-sm align-middle mr-1.5" style={{ background: '#E8833A' }} />more than planned<span className="inline-block w-2.5 h-2.5 rounded-sm align-middle ml-4 mr-1.5" style={{ background: '#3B82D6' }} />less than planned</p>
+        </section>);
+}
+
+function Actions({ inv, prices, onOpen }) {
+    const [openDept, setOpenDept] = useState({});
+    if (!inv.findings.length) return <p className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">Nothing to act on — every figure is within the BOM and accounted for.</p>;
+    const SHOW = 4;
+    return (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            {(inv.by_dept || []).map(d => {
+                const all = inv.findings.filter(x => x.dept === d.dept);
+                const list = openDept[d.dept] ? all : all.slice(0, SHOW);
+                return (
+                    <div key={d.dept} className="bg-white border border-slate-200 rounded-xl">
+                        <div className="flex items-baseline justify-between gap-2 px-4 py-2.5 border-b border-slate-100">
+                            <p className="font-black text-slate-900">{d.dept} <span className="text-xs font-semibold text-slate-500">· {d.count} action(s){d.high ? <span className="text-rose-700"> · {d.high} high</span> : ''}</span></p>
+                            {prices && d.open_value > 0 && <p className="text-xs text-slate-600">open <b className="text-slate-900 tabular-nums">{inr(d.open_value)}</b></p>}
+                        </div>
+                        <ul className="divide-y divide-slate-100">{list.map((x, i) => (
+                            <li key={i} className="px-4 py-2.5 flex gap-3">
+                                <span className={`mt-1.5 shrink-0 w-2 h-2 rounded-full ${x.severity === 'high' ? 'bg-rose-500' : x.severity === 'medium' ? 'bg-amber-400' : 'bg-slate-300'}`} title={SEV[x.severity][0]} />
+                                <div className="min-w-0 flex-1">
+                                    <div className="flex items-baseline justify-between gap-3">
+                                        <p className="font-semibold text-slate-800 text-[13px]">{x.title}</p>
+                                        <p className="shrink-0 text-right text-[13px] tabular-nums whitespace-nowrap">{x.qty != null && <span className="text-slate-600">{fmt(x.qty)} {x.uom || ''}</span>}
+                                            {prices && x.value != null && <span className={`ml-2 font-bold ${x.counts ? 'text-slate-900' : 'text-slate-500'}`} title={x.counts ? 'Open — can still come back' : 'Not added to open ₹ (already in the difference against plan, an estimate, or a cost still to come)'}>{inr(x.value)}</span>}</p>
+                                    </div>
+                                    <p className="text-xs text-slate-600">{x.text}</p>
+                                    <p className="text-xs mt-0.5">{x.action && <span className="text-slate-800">→ {x.action}</span>}{x.counts && prices && <span className="ml-1.5 text-[10px] font-black px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">OPEN ₹</span>}
+                                        {x.ref && <button type="button" onClick={() => onOpen(x)} className="ml-2 font-bold text-indigo-700 hover:underline print:hidden">Show rows</button>}</p>
+                                </div>
+                            </li>))}</ul>
+                        {all.length > SHOW && <button type="button" onClick={() => setOpenDept(o => ({ ...o, [d.dept]: !o[d.dept] }))} className="w-full px-4 py-2 text-xs font-bold text-indigo-700 border-t border-slate-100 hover:bg-slate-50 print:hidden">{openDept[d.dept] ? 'Show fewer' : `Show all ${all.length}`}</button>}
+                    </div>);
+            })}
+        </div>);
+}
+
+// ── Phase 2 (22 Dec 2026, owner: "The trail — need → bought → billed → issued → cut … this trail i need" → "build phase 2"):
+// per fabric, each step is a document — need, requisition, PO, GRN, invoice, store reservation, issue slip, cut — with the gap to
+// the step before. Click a fabric for its chain: who did each step and when, each opening its document.
+const D3 = (v) => fmt(v, 1);
+const day = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '');
+const Doc = ({ to, children }) => <Link to={to} className="font-semibold text-indigo-700 hover:underline whitespace-nowrap">{children}</Link>;
+// PO3/2026-27/0032 → PO3/…/0032 in the table (the full number on hover and in the chain)
+const shortNo = (no) => <span title={no}>{String(no || '').replace(/\/\d{4}-\d{2}\//, '/…/')}</span>;
+const Gap = ({ v, uom, more, less, warnMore }) => (v == null || Math.abs(v) < 0.5 ? null
+    : <span className={`block text-[11px] ${v < 0 ? 'text-orange-700' : warnMore ? 'text-orange-700' : 'text-slate-500'}`}>{D3(Math.abs(v))} {uom} {v < 0 ? less : more}</span>);
+const docs = (list, fn) => list.map((x, i) => <span key={i} className="block text-[11px]">{fn(x)}</span>);
+
+function Trail({ data, prices }) {
+    const [open, setOpen] = useState(null);
+    const T = data.trail;
+    const rows = data.fabric.fabrics.map(f => T[f.item_id]).filter(Boolean);
+    const groups = [['Shell', rows.filter(t => !t.support)], ['Pocketing / lining', rows.filter(t => t.support)]].filter(([, l]) => l.length);
+    const td = 'px-2 py-1.5 align-top';
+    const one = (list) => new Set(list.map(t => t.uom)).size === 1;
+    const S = (list, k, fn = (t) => t.totals[k], only = () => true) => { const l = list.filter(only);
+        return one(list) && l.some(t => fn(t) != null) ? `${D3(l.reduce((s, t) => s + (fn(t) || 0), 0))} ${list[0].uom}` : '—'; };
+    const bought = (t) => t.basis !== 'STOCK';
+    const totalRow = (label, list, cls) => (
+        <tr className={`${cls} whitespace-nowrap`}>
+            <td className={`${sticky} px-3 py-1.5 text-left border-r border-slate-100 ${cls.includes('bg-slate-100') ? 'bg-slate-100' : 'bg-slate-50'}`}>{label}</td>
+            <td className={td}>{S(list, 'need')}</td><td className={td}>{S(list, 'requisitioned')}</td><td className={td}>{S(list, 'bought')}</td>
+            <td className={td}>{S(list, 'received_for_order', undefined, bought)}</td><td className={td}>{S(list, 'billed', undefined, bought)}</td>
+            <td className={td}>{S(list, 'reserved')}</td><td className={td}>{S(list, 'net')}</td><td className={td} /><td className={td} />
+        </tr>);
+    return (
+        <section id="trail" className="mb-6">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2"><h2 className="text-lg font-black text-slate-900">The trail — need → bought → received → billed → issued → cut</h2>
+                <p className="text-xs text-slate-500">Every number is a document; the line under it is the gap to the step before. Click a fabric to open its chain.</p></div>
+            <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+                <table className="w-full text-[13px] min-w-[1130px]">
+                    <thead className="text-[11px] font-bold text-slate-500 uppercase tracking-wider text-right"><tr>
+                        <th className={`${sticky} bg-white px-3 py-2 text-left min-w-[200px] border-r border-slate-100`}>Fabric · for colours</th>
+                        <th className="px-2 py-2" title="Planned garments × consumption × (1 + wastage), the order's requirement now">Needed</th><th className="px-2 py-2">Requisitioned</th><th className="px-2 py-2" title="This order's share of the PO line">On PO</th>
+                        <th className="px-2 py-2">Received</th><th className="px-2 py-2">Billed</th><th className="px-2 py-2" title="Set aside for the order by the fabric store">Reserved</th><th className="px-2 py-2">Issued − returned</th>
+                        <th className="px-2 py-2">Garments cut</th><th className="px-2 py-2" title="Net issued ÷ garments cut, against BOM + wastage">A garment</th>
+                    </tr></thead>
+                    {groups.map(([name, list]) => (
+                        <tbody key={name}>
+                            <tr className="bg-slate-50 border-t border-slate-200"><td colSpan={10} className="px-3 py-1 text-[11px] font-black uppercase tracking-widest text-slate-500"><span className={`${sticky} bg-slate-50 pr-2`}>{name}</span></td></tr>
+                            {list.map(t => { const x = t.totals, g = t.gaps, u = t.uom, stock = t.basis === 'STOCK';
+                                const late = t.need && t.prs.length && t.need.calculated_at && x.requisitioned < x.need - 0.5 && new Date(t.need.calculated_at) > new Date(t.prs[t.prs.length - 1].at);
+                                return (
+                                <tr key={t.item_id} className={`border-t border-slate-100 text-right tabular-nums ${open === t.item_id ? 'bg-indigo-50/40' : ''}`}>
+                                    <td className={`${sticky} ${open === t.item_id ? 'bg-indigo-50' : 'bg-white'} px-3 py-1.5 text-left border-r border-slate-100 align-top`}>
+                                        <button type="button" onClick={() => setOpen(open === t.item_id ? null : t.item_id)} className="text-left font-semibold text-indigo-700 hover:underline">{t.label}</button>
+                                        {t.colours && <p className="text-xs text-slate-600">for {t.colours}</p>}</td>
+                                    <td className={td}>{x.need != null ? `${D3(x.need)} ${u}` : '—'}<span className="block text-[11px] text-slate-500">{x.planned != null ? `${fmt(x.planned, 0)} planned × ${fmt(x.bom_per_garment, 3)}` : ''}</span></td>
+                                    <td className={td}>{x.requisitioned != null ? `${D3(x.requisitioned)} ${u}` : <span className="text-slate-400">none</span>}
+                                        {docs(t.prs, p => <Doc to={`/v3/planning/purchase-requisitions/${p.pr_id}`}>{shortNo(p.pr_no)}</Doc>)}
+                                        {x.requisitioned != null && <Gap v={r2(x.requisitioned - x.need)} uom={u} less={late ? `below — the need grew on ${day(t.need.calculated_at)}` : 'below the need'} more="above the need" />}
+                                        {stock && <span className="block text-[11px] text-slate-500">from stock</span>}</td>
+                                    <td className={td}>{x.bought != null ? `${D3(x.bought)} ${u}` : <span className="text-slate-400">—</span>}
+                                        {docs(t.pos, p => <><Doc to={`/v3/purchasing/orders/${p.po_id}`}>{shortNo(p.po_no)}</Doc>{p.shared && <span className="text-slate-500"> · of {D3(p.line_qty)}</span>}</>)}
+                                        <Gap v={g.bought_vs_need} uom={u} less="below the need" more="above the need" /></td>
+                                    <td className={td}>{stock ? <span className="text-slate-500">{D3(x.received)} {u}</span> : `${D3(x.received_for_order)} ${u}`}
+                                        {docs(t.grns, gr => <><Doc to={`/v3/purchasing/grns/${gr.grn_id}`}>{shortNo(gr.grn_no)}</Doc>{!gr.for_order && <span className="text-slate-500"> · stock</span>}</>)}
+                                        {stock ? <span className="block text-[11px] text-slate-500">on the GRN; this order took {D3(x.net)}</span> : <Gap v={g.received_vs_bought} uom={u} less="below the PO" more="above the PO" warnMore />}</td>
+                                    <td className={td}>{stock ? <span className="text-slate-500">{D3(x.billed)} {u}</span> : `${D3(x.billed)} ${u}`}
+                                        {docs(t.invoices, i => <Doc to={`/v3/purchasing/invoices/${i.id}`}><span title={i.invoice_no} className="inline-block max-w-[130px] truncate align-bottom">{i.invoice_no}</span></Doc>)}
+                                        {x.unbilled > 0.0005 && <span className="block text-[11px] font-semibold text-rose-700">{D3(x.unbilled)} {u} not billed</span>}
+                                        {x.over_billed > 0.0005 && <span className="block text-[11px] font-semibold text-rose-700">{D3(x.over_billed)} {u} billed over</span>}</td>
+                                    <td className={td}>{D3(x.reserved)} {u}{t.reserved.first_at && <span className="block text-[11px] text-slate-500">{day(t.reserved.first_at)}{t.reserved.last_at && day(t.reserved.last_at) !== day(t.reserved.first_at) ? ` – ${day(t.reserved.last_at)}` : ''}</span>}
+                                        {x.released > 0.0005 && <span className="block text-[11px] text-slate-500">{D3(x.released)} released</span>}</td>
+                                    <td className={`${td} font-bold`}>{D3(x.net)} {u}
+                                        {docs(t.slips, sl => <Doc to={`/v3/material-issue/issues/${sl.issue_id}`}>{shortNo(sl.issue_no)}</Doc>)}
+                                        {x.returned > 0.0005 && <span className="block text-[11px] font-normal text-slate-500">{D3(x.returned)} returned</span>}
+                                        {!stock && <Gap v={g.issued_vs_received} uom={u} less="left in the store" more="more than received" warnMore />}</td>
+                                    <td className={td}>{fmt(x.garments_cut, 0)}{x.ordered_colours > 0 && x.cut_colours < x.ordered_colours && <span className="block text-[11px] text-orange-700">{fmt(x.ordered_colours - x.cut_colours, 0)} not cut</span>}</td>
+                                    <td className={`${td} font-bold ${x.per_garment > x.bom_per_garment + 1e-9 ? 'text-orange-700' : 'text-sky-700'}`}>{fmt(x.per_garment, 3)}<span className="block text-[11px] font-normal text-slate-500">BOM {fmt(x.bom_per_garment, 3)}</span>
+                                        {x.at_cutting > 0.0005 && <span className="block text-[11px] font-normal text-slate-500">{D3(x.at_cutting)} {u} at cutting</span>}</td>
+                                </tr>); })}
+                            {groups.length > 1 && totalRow(`${name} · ${list.length} fabric(s)`, list, 'border-t border-slate-200 bg-slate-50/60 font-bold text-slate-700 text-right tabular-nums')}
+                        </tbody>))}
+                    <tfoot>{totalRow(`Total · ${rows.length} fabric(s)`, rows, 'bg-slate-100 border-t-2 border-slate-300 font-black text-slate-800 text-right tabular-nums')}</tfoot>
+                </table>
+            </div>
+            <p className="mt-1.5 text-xs text-slate-500">Received and billed totals count the GRNs of POs raised for this order; fabric from stock shows its GRN (which may hold more than this order took) in grey. Quantities in the fabric's unit.</p>
+            {open && T[open] && <Chain t={T[open]} prices={prices} onClose={() => setOpen(null)} />}
+        </section>);
+}
+
+// One fabric's chain, step by step: what, how much, when, who, the document — and the gap that needs explaining.
+function Chain({ t, prices, onClose }) {
+    const x = t.totals, g = t.gaps, u = t.uom;
+    const q = (v) => (v == null ? '—' : `${D3(v)} ${u}`);
+    const Step = ({ n, name, value, hot, dashed, children }) => (
+        <div className={`rounded-xl p-3 flex flex-col gap-1 ${hot ? 'border-2 border-orange-400' : dashed ? 'border border-dashed border-slate-300' : 'border border-slate-200'}`}>
+            <span className={`text-[11px] font-black uppercase tracking-widest ${hot ? 'text-orange-800' : 'text-slate-500'}`}>{n} · {name}</span>
+            <b className="text-base text-slate-900 tabular-nums">{value}</b>
+            <div className="text-xs text-slate-600 leading-snug space-y-0.5">{children}</div>
+        </div>);
+    const warn = (cond, text) => cond && <p className="text-orange-700">{text}</p>;
+    const stock = t.basis === 'STOCK';
+    return (
+        <div id="chain" className="mt-3 bg-white border border-indigo-200 rounded-xl p-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+                <h3 className="text-base font-black text-slate-900">{t.label} — the chain, opened{t.colours ? <span className="ml-2 text-sm font-semibold text-slate-500">for {t.colours}</span> : null}</h3>
+                <button type="button" onClick={onClose} className="text-xs font-bold text-indigo-700 hover:underline print:hidden">Close</button>
+            </div>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <Step n={1} name="Need" value={q(x.need)}>{t.need && <><p>{fmt(t.need.planned, 0)} planned ({fmt(t.need.ordered, 0)} ordered) × {fmt(t.need.bom_per_garment, 3)} {u} a garment</p><p className="text-slate-500">requirement worked out {day(t.need.calculated_at)}</p></>}</Step>
+                <Step n={2} name="Requisitioned" value={stock ? 'from stock' : q(x.requisitioned)} dashed={stock}>
+                    {t.prs.map(p => <p key={p.pr_line_id}><Doc to={`/v3/planning/purchase-requisitions/${p.pr_id}`}>{p.pr_no}</Doc> · {fmt(p.qty, 2)} {u} · {day(p.at)}{p.approved_by ? ` · approved by ${p.approved_by}` : ''}{p.other_orders ? ` · shared with ${p.other_orders} other order(s)` : ''}</p>)}
+                    {stock && <p>No requisition for this order — the store issued stock bought on other POs.</p>}
+                    {warn(x.requisitioned != null && x.requisitioned < x.need - 0.5, `${D3(x.need - x.requisitioned)} ${u} below the need${t.need?.calculated_at && t.prs.length && new Date(t.need.calculated_at) > new Date(t.prs[t.prs.length - 1].at) ? ` — the requirement was worked out again on ${day(t.need.calculated_at)}, after the PR` : ''}`)}</Step>
+                <Step n={3} name="Bought" value={x.bought != null ? `${q(x.bought)}${prices && t.pos[0]?.rate != null ? ` × ₹${fmt(t.pos[0].rate, 2)}` : ''}` : '—'} dashed={stock}>
+                    {t.pos.map(p => <p key={p.po_line_id}><Doc to={`/v3/purchasing/orders/${p.po_id}`}>{p.po_no}</Doc> · {day(p.po_date)} · {p.supplier}{p.issued_by ? ` · issued by ${p.issued_by}` : ''}{p.shared ? ` · this order's share of ${D3(p.line_qty)}` : ''}</p>)}
+                    {warn(g.bought_vs_need != null && g.bought_vs_need < -0.5, `${D3(-g.bought_vs_need)} ${u} below the need`)}</Step>
+                <Step n={4} name="Received" value={stock ? q(x.received) : q(x.received_for_order)}>
+                    {t.grns.map(gr => <p key={gr.grn_line_id}><Doc to={`/v3/purchasing/grns/${gr.grn_id}`}>{gr.grn_no}</Doc> · {day(gr.received_date)} · {gr.rolls} roll(s){gr.received_by ? ` · by ${gr.received_by}` : ''}{!gr.for_order ? ` · stock (${gr.po_no}), this order took ${D3(gr.issued_to_order)}` : ''}</p>)}
+                    {!stock && warn(g.received_vs_bought != null && Math.abs(g.received_vs_bought) >= 0.5, `${D3(Math.abs(g.received_vs_bought))} ${u} ${g.received_vs_bought < 0 ? 'below' : 'above'} the PO`)}</Step>
+                <Step n={5} name="Billed" value={q(x.billed)}>
+                    {t.invoices.map(i => <p key={i.id}><Doc to={`/v3/purchasing/invoices/${i.id}`}>{i.invoice_no}</Doc> · {day(i.invoice_date)} · {D3(i.qty)} {u}{prices && i.landed != null ? ` · ₹${fmt(i.landed, 0)} landed` : ''} · {String(i.approval_status || '').toLowerCase()}</p>)}
+                    {!t.invoices.length && <p className="text-rose-700">no supplier invoice yet</p>}
+                    {x.unbilled > 0.0005 && <p className="text-rose-700 font-semibold">{D3(x.unbilled)} {u} received, not billed</p>}</Step>
+                <Step n={6} name="Reserved" value={q(x.reserved)}><p>set aside by the fabric store{t.reserved.first_at ? ` ${day(t.reserved.first_at)}${t.reserved.last_at && day(t.reserved.last_at) !== day(t.reserved.first_at) ? ` – ${day(t.reserved.last_at)}` : ''}` : ''}</p>{x.released > 0.0005 && <p>{D3(x.released)} {u} released again</p>}</Step>
+                <Step n={7} name="Issued" value={q(x.net)}>
+                    {t.slips.map(sl => <p key={sl.issue_id}><Doc to={`/v3/material-issue/issues/${sl.issue_id}`}>{sl.issue_no}</Doc> · {day(sl.at)} · {sl.rolls} roll(s){sl.received_by ? ` · received by ${sl.received_by}` : ''}{sl.returned > 0 ? ` · ${D3(sl.returned)} returned` : ' · 0 returned'}</p>)}
+                    {!stock && warn(g.issued_vs_received != null && g.issued_vs_received < -0.5, `${D3(-g.issued_vs_received)} ${u} of the GRN still in the store`)}</Step>
+                <Step n={8} name="Cut" value={`${fmt(x.garments_cut, 0)} garments`} hot={x.per_garment > x.bom_per_garment + 1e-9}>
+                    <p>{fmt(x.per_garment, 3)} {u} a garment against the BOM's {fmt(x.bom_per_garment, 3)}</p>
+                    {x.at_cutting > 0.0005 && <p>{D3(x.at_cutting)} {u} still at cutting (end bits, rolls not cut)</p>}
+                    {t.cut.colours.filter(c => c.cut < c.ordered).map(c => <p key={c.colour_id} className="text-orange-700">{c.colour}: {fmt(c.cut, 0)} of {fmt(c.ordered, 0)} cut</p>)}</Step>
+            </div>
+        </div>);
+}
+
+const sticky = 'sticky left-0 z-[1]';
+const ouTone = (v) => (v > 0.0005 ? 'text-rose-700 font-semibold' : v < -0.0005 ? 'text-emerald-700' : '');
+const signed = (v, f = fmt) => (v == null ? '—' : `${v > 0.0005 ? '+' : ''}${f(v)}`);
+// The fabric cost (22 Dec 2026, owner): issued on the slips cutting received − returned to the store, × the landed rate.
+// Shell first, then pocketing / lining, each with its own subtotal (the same unit adds up; ₹ always).
 function FabricSection({ f, prices, detail, onOpen }) {
-    const fm = f.money;
+    const fm = f.money || {};   // left out for the stores
     if (!f.fabrics.length) return <p className="text-sm text-slate-500 bg-white border border-slate-200 rounded-xl px-4 py-6 text-center">No fabric issued or cut on this order in 3.0.</p>;
-    const sum = (k) => r2(f.fabrics.reduce((s, x) => s + (x[k] || 0), 0));
+    const groups = [['Shell', f.fabrics.filter(x => !x.support), fm.shell], ['Pocketing / lining', f.fabrics.filter(x => x.support), fm.support]].filter(([, list]) => list.length);
+    const sumOf = (list, k) => r2(list.reduce((s, x) => s + (x[k] || 0), 0));
+    const qtySum = (list, k, sign) => (new Set(list.map(x => x.uom)).size === 1 ? `${sign ? signed(sumOf(list, k)) : fmt(sumOf(list, k))} ${list[0].uom}` : 'mixed units');
+    const allowance = (f.allowance || []).filter(a => a.pct > 0);
+    const cols = prices ? 13 : 9;
+    const td = 'px-2 py-1.5';
     return (<>
-        <p className="mb-2 text-sm text-slate-600">{f.report ? <>From the fabric report <Link to={`/v3/reconciliations/${f.report.id}`} className="font-bold text-indigo-700 hover:underline">run {f.report.run_no}</Link> — {f.report.status.toLowerCase().replace('_', ' ')}{f.report.outdated && <b className="text-rose-700"> · outdated</b>}</>
-            : <span className="text-amber-800 font-semibold">No fabric report yet — worked out now, nothing saved. The cutting manager generates it.</span>}
-            {f.provisional.length > 0 && <span className="ml-2 text-amber-800">· provisional: {f.provisional.join('; ')}</span>}</p>
-        {prices && <div className="grid grid-cols-2 lg:grid-cols-6 gap-2 mb-3">
-            <Kpi label="Issued value" value={money(fm.issued_value)} sub="net of returns" />
-            <Kpi label="Consumed value" value={money(fm.consumed_value)} sub={`at the BOM ${money(fm.bom_value)}`} />
-            <Kpi label="Over the BOM" value={money(fm.over_value)} sub="fabrics over their BOM a garment" tone={fm.over_value > 0 ? 'rose' : null} />
-            <Kpi label="Written off" value={money(fm.written_off_value)} sub="end bits" />
-            <Kpi label="Fabric a garment" value={perG(fm.cost_per_garment_actual)} sub={`planned ${perG(fm.cost_per_garment_planned)}`} />
-            <Kpi label="Unpriced" value={fm.unpriced_items} sub="fabrics without a rate" tone={fm.unpriced_items ? 'rose' : null} />
-        </div>}
+        <p className="mb-2 text-sm text-slate-600">The cost is what the fabric store issued to cutting on the issue slips, less what came back on return slips — at the invoice rate.
+            {f.provisional.length > 0 && <span className="ml-1 text-amber-800">Will still change: {f.provisional.join('; ')}.</span>}</p>
+        <p className="mb-1.5 text-xs text-slate-500">BOM a garment = consumption × (1 + wastage); planned ₹ = BOM quantity × the PO rate.{allowance.length > 0 && <> The cut allowance ({allowance.map(a => `line ${a.line_no}: ${fmt(a.pct, 2)} %`).join(', ')}) is a cutting ceiling, not in the BOM.</>} What cutting laid, end bits and short are on Cutting → the order line.</p>
         <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
-            <table className="w-full text-[13px] min-w-[1600px] whitespace-nowrap">
-                <thead className="text-[11px] font-bold text-slate-500 uppercase tracking-wider text-right"><tr><th className="px-3 py-2 text-left min-w-[300px]">Fabric</th>{FCOLS.map(([k, l]) => <th key={k} className="px-2 py-2">{l}</th>)}<th className="px-2 py-2">Garments</th><th className="px-2 py-2">A garment</th><th className="px-2 py-2">BOM</th>
-                    {prices && FVALS.map(([k, l]) => <th key={k} className="px-2 py-2">{l}</th>)}</tr></thead>
-                <tbody>{f.fabrics.map(x => (
-                    <tr key={x.item_id} className="border-t border-slate-100 text-right tabular-nums">
-                        <td className="px-3 py-1.5 text-left whitespace-normal min-w-[300px]"><p className="font-semibold text-slate-800">{x.label}</p><p className="text-xs text-slate-500">{x.uom} · {x.support ? 'pocketing / lining' : 'shell'}{prices && <> · <Drill detail={detail} section={x.item_id} col="rate" onOpen={(s, c) => onOpen(s, c, 'Rate')}>{x.rate != null ? `₹${fmt(x.rate, 4)} a ${x.uom} (${x.rate_source_label})` : 'no rate'}</Drill></>}</p></td>
-                        {FCOLS.map(([k, l]) => <td key={k} className={`px-2 py-1.5 ${k === 'consumption' ? 'font-bold' : ''} ${['short', 'unaccounted', 'written_off'].includes(k) && x[k] > 0.01 ? 'text-amber-700' : ''}`}><Drill detail={detail} section={x.item_id} col={k} onOpen={(s, c) => onOpen(s, c, l)}>{fmt(x[k])}</Drill></td>)}
-                        <td className="px-2 py-1.5">{x.garments_cut}</td>
-                        <td className={`px-2 py-1.5 font-bold ${x.not_used ? 'text-rose-700' : x.within ? 'text-emerald-700' : 'text-rose-700'}`}><Drill detail={detail} section={x.item_id} col="actual_per_garment" onOpen={(s, c) => onOpen(s, c, 'A garment')}>{fmt(x.actual_per_garment, 4)}</Drill></td>
-                        <td className="px-2 py-1.5">{fmt(x.bom_per_garment, 4)}</td>
-                        {prices && FVALS.map(([k, l]) => <td key={k} className={`px-2 py-1.5 ${k === 'consumed_value' ? 'font-bold' : ''} ${k === 'over_value' && x[k] > 0 ? 'text-rose-700 font-semibold' : ''}`}><Drill detail={detail} section={x.item_id} col={k} onOpen={(s, c) => onOpen(s, c, l)}>{money(x[k])}</Drill></td>)}
-                    </tr>))}</tbody>
-                <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-700 text-right tabular-nums"><tr><td className="px-3 py-2 text-left">{f.fabrics.length} fabric(s)</td>
-                    {FCOLS.map(([k]) => <td key={k} className="px-2 py-2 text-slate-400 font-normal text-xs">{new Set(f.fabrics.map(x => x.uom)).size === 1 ? fmt(sum(k)) : 'mixed units'}</td>)}<td className="px-2 py-2">{fm.garments_cut}</td><td /><td />
-                    {prices && FVALS.map(([k]) => <td key={k} className="px-2 py-2">{money(fm[k])}</td>)}</tr></tfoot>
+            <table className="w-full text-[13px] min-w-[1140px] whitespace-nowrap">
+                <thead className="text-[11px] font-bold text-slate-500 uppercase tracking-wider text-right"><tr>
+                    <th className={`${sticky} bg-white px-3 py-2 text-left min-w-[280px] border-r border-slate-100`}>Fabric · for colours</th>
+                    <th className="px-2 py-2 text-left">Issue slip(s)</th><th className="px-2 py-2">Issued</th><th className="px-2 py-2" title="Back to the fabric store on return slips">Returned</th><th className="px-2 py-2">Net issued</th>
+                    <th className="px-2 py-2">Garments cut</th><th className="px-2 py-2" title="Net issued ÷ garments cut">A garment</th><th className="px-2 py-2" title="Consumption × (1 + wastage) — the cut allowance is not in it">BOM + wastage</th>
+                    <th className="px-2 py-2" title="Net issued − BOM + wastage × garments cut">Over / under</th>
+                    {prices && <><th className="px-2 py-2">Rate</th><th className="px-2 py-2">Cost ₹</th><th className="px-2 py-2" title="BOM quantity × the PO rate">Planned ₹</th><th className="px-2 py-2" title="Cost − planned = metres over / under the BOM × PO rate + (invoice − PO rate) × metres issued">Against plan ₹</th></>}
+                </tr></thead>
+                {groups.map(([name, list, gm]) => (
+                    <tbody key={name}>
+                        <tr className="bg-slate-50 border-t border-slate-200"><td colSpan={cols} className="px-3 py-1 text-[11px] font-black uppercase tracking-widest text-slate-500"><span className={`${sticky} bg-slate-50 pr-2`}>{name}</span></td></tr>
+                        {list.map(x => (
+                            <tr key={x.item_id} className="border-t border-slate-100 text-right tabular-nums align-top">
+                                <td className={`${sticky} bg-white px-3 py-1.5 text-left whitespace-normal min-w-[280px] border-r border-slate-100`}><p className="font-semibold text-slate-800">{x.label}</p>
+                                    {x.colours && <p className="text-xs text-slate-700">for {x.colours}</p>}</td>
+                                <td className={`${td} text-left`}>{(x.slips || []).length ? x.slips.map(sl => <p key={sl.issue_id}><Link to={`/v3/material-issue/issues/${sl.issue_id}`} className="font-semibold text-indigo-700 hover:underline">{sl.issue_no}</Link> <span className="text-xs text-slate-500">· {sl.rolls} roll(s)</span></p>) : <span className="text-xs text-rose-700">none</span>}</td>
+                                <td className={td}><Drill detail={detail} section={x.item_id} col="slips" onOpen={(s, c) => onOpen(s, c, 'Issued on the slips')}>{fmt(x.slip_issued)}</Drill></td>
+                                <td className={`${td} ${x.slip_returned > 0 ? '' : 'text-slate-400'}`}>{fmt(x.slip_returned)}</td>
+                                <td className={`${td} font-bold`}>{fmt(x.cost_qty)} <span className="text-[10px] font-normal text-slate-500">{x.uom}</span></td>
+                                <td className={td}>{x.garments_cut}</td>
+                                <td className={`${td} font-bold ${x.cost_not_used || !x.cost_within ? 'text-rose-700' : 'text-emerald-700'}`}><Drill detail={detail} section={x.item_id} col="per_garment" onOpen={(s, c) => onOpen(s, c, 'Issued a garment')}>{fmt(x.per_garment, 4)}</Drill></td>
+                                <td className={td}>{fmt(x.bom_per_garment, 4)}</td>
+                                <td className={`${td} ${ouTone(x.over_under)}`}>{signed(x.over_under)}</td>
+                                {prices && <>
+                                    <td className={td}><Drill detail={detail} section={x.item_id} col="rate" onOpen={(s, c) => onOpen(s, c, 'Rate')}>{x.rate != null ? `₹${fmt(x.rate, 4)}` : 'no rate'}</Drill><span className="block text-[10px] text-slate-500">{x.rate_source_label}</span></td>
+                                    <td className={`${td} font-bold`}><Drill detail={detail} section={x.item_id} col="cost_value" onOpen={(s, c) => onOpen(s, c, 'Fabric cost ₹')}>{money(x.cost_value)}</Drill></td>
+                                    <td className={td}><Drill detail={detail} section={x.item_id} col="bom_value" onOpen={(s, c) => onOpen(s, c, 'Planned ₹')}>{money(x.bom_value)}</Drill></td>
+                                    <td className={`${td} ${ouTone(x.over_under_value)}`}><Drill detail={detail} section={x.item_id} col="over_under_value" onOpen={(s, c) => onOpen(s, c, 'Cost against plan ₹')}>{signed(x.over_under_value, money)}</Drill></td>
+                                </>}
+                            </tr>))}
+                        {groups.length > 1 && <tr className="border-t border-slate-200 bg-slate-50/60 font-bold text-slate-700 text-right tabular-nums">
+                            <td className={`${sticky} bg-slate-50 px-3 py-1.5 text-left border-r border-slate-100`}>{name} · {list.length} fabric(s)</td><td />
+                            <td className={td}>{qtySum(list, 'slip_issued')}</td><td className={td}>{qtySum(list, 'slip_returned')}</td><td className={td}>{qtySum(list, 'cost_qty')}</td><td /><td /><td />
+                            <td className={`${td} ${ouTone(sumOf(list, 'over_under'))}`}>{qtySum(list, 'over_under', true)}</td>
+                            {prices && <><td /><td className={td}>{money(gm?.cost_value)}</td><td className={td}>{money(gm?.bom_value)}</td><td className={`${td} ${ouTone(gm?.over_under_value)}`}>{signed(gm?.over_under_value, money)}</td></>}</tr>}
+                    </tbody>))}
+                <tfoot className="bg-slate-100 border-t-2 border-slate-300 font-black text-slate-800 text-right tabular-nums"><tr><td className={`${sticky} bg-slate-100 px-3 py-2 text-left border-r border-slate-200`}>Total · {f.fabrics.length} fabric(s)</td><td />
+                    <td className="px-2 py-2">{qtySum(f.fabrics, 'slip_issued')}</td><td className="px-2 py-2">{qtySum(f.fabrics, 'slip_returned')}</td><td className="px-2 py-2">{qtySum(f.fabrics, 'cost_qty')}</td><td className="px-2 py-2">{fm.garments_cut ?? f.order?.cut}</td><td /><td />
+                    <td className={`px-2 py-2 ${ouTone(sumOf(f.fabrics, 'over_under'))}`}>{qtySum(f.fabrics, 'over_under', true)}</td>
+                    {prices && <><td /><td className="px-2 py-2">{money(fm.cost_value)}</td><td className="px-2 py-2">{money(fm.bom_value)}</td><td className={`px-2 py-2 ${ouTone(fm.over_under_value)}`}>{signed(fm.over_under_value, money)}</td></>}</tr></tfoot>
             </table>
         </div>
         {f.samples.length > 0 && <div className="mt-3 bg-white border border-slate-200 rounded-xl overflow-x-auto">
-            <p className="px-4 pt-3 text-xs font-black uppercase tracking-widest text-slate-500">Sample fabric (its own line — not in the consumption)</p>
+            <p className="px-4 pt-3 text-xs font-black uppercase tracking-widest text-slate-500">Sample fabric (its own line — not in the cost)</p>
             <table className="w-full text-sm"><thead className="text-[11px] font-bold text-slate-500 uppercase tracking-wider text-right"><tr><th className="px-3 py-2 text-left">Fabric</th><th className="px-3 py-2 text-left">Requests</th><th className="px-3 py-2">Issued</th><th className="px-3 py-2">Returned</th><th className="px-3 py-2">Net</th>{prices && <><th className="px-3 py-2">Rate</th><th className="px-3 py-2">₹</th></>}</tr></thead>
                 <tbody>{f.samples.map(x => <tr key={x.item_id} className="border-t border-slate-100 text-right tabular-nums"><td className="px-3 py-1.5 text-left">{x.label}</td><td className="px-3 py-1.5 text-left text-xs">{x.requests}</td><td className="px-3 py-1.5">{fmt(x.issued)}</td><td className="px-3 py-1.5">{fmt(x.returned)}</td><td className="px-3 py-1.5 font-semibold">{fmt(x.net)} {x.uom}</td>{prices && <><td className="px-3 py-1.5">{x.rate == null ? '—' : `₹${fmt(x.rate, 4)}`}</td><td className="px-3 py-1.5">{money(x.net_value)}</td></>}</tr>)}</tbody>
                 {prices && <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-right"><tr><td className="px-3 py-2 text-left" colSpan={6}>Total</td><td className="px-3 py-2">{money(fm.sample_value)}</td></tr></tfoot>}
             </table></div>}
-        {f.warnings.length > 0 && <details className="mt-2 text-sm"><summary className="cursor-pointer font-bold text-amber-800"><AlertTriangle size={13} className="inline -mt-0.5" /> {f.warnings.length} note(s) from the fabric figures</summary>
-            <ul className="mt-1 list-disc pl-6 text-slate-700">{f.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul></details>}
+        {f.warnings.length > 0 && <ul className="mt-2 text-sm text-amber-900 list-disc pl-6">{f.warnings.map((w, i) => <li key={i}><AlertTriangle size={13} className="inline -mt-0.5" /> {w}</li>)}</ul>}
+    </>);
+}
+
+// Received → billed → issued (22 Dec 2026): per fabric, the GRN lines its issued rolls came in on and their supplier invoices,
+// what is received but not billed (valued at the GRN rate until the bill comes), and the order's issued metres and cost.
+function SupplySection({ f, prices, detail, onOpen }) {
+    const rows = f.fabrics.filter(x => f.supply[x.item_id]).map(x => ({ x, s: f.supply[x.item_id] }));
+    const groups = [['Shell', rows.filter(r => !r.x.support)], ['Pocketing / lining', rows.filter(r => r.x.support)]].filter(([, l]) => l.length);
+    const sumQ = (list, fn) => (new Set(list.map(r => r.x.uom)).size === 1 ? `${fmt(r2(list.reduce((s, r) => s + (fn(r) || 0), 0)))} ${list[0].x.uom}` : 'mixed units');
+    const sumV = (list, fn) => money(r2(list.reduce((s, r) => s + (fn(r) || 0), 0)));
+    const totalRow = (label, list, cls) => (
+        <tr className={`${cls} whitespace-nowrap`}>
+            <td className={`${sticky} px-3 py-1.5 text-left border-r border-slate-100 ${cls.includes('bg-slate-100') ? 'bg-slate-100' : 'bg-slate-50'}`}>{label}</td>
+            <td /><td className="px-2 py-1.5">{sumQ(list, r => r.s.totals.received)}</td><td className="px-2 py-1.5">{sumQ(list, r => r.s.totals.billed)}</td><td className="px-2 py-1.5">{sumQ(list, r => r.s.totals.unbilled)}</td><td />
+            {prices && <><td className="px-2 py-1.5">{sumV(list, r => r.s.totals.billed_value)}</td><td className="px-2 py-1.5">{sumV(list, r => r.s.totals.unbilled_value)}</td><td /></>}
+            <td className="px-2 py-1.5">{sumQ(list, r => r.x.cost_qty)}</td>
+            {prices && <td className="px-2 py-1.5">{sumV(list, r => r.x.cost_value)}</td>}
+        </tr>);
+    return (<>
+        <p className="mb-1.5 text-xs text-slate-500">Each fabric's issued rolls traced to the GRN line they came in on and its supplier invoice(s). Received and billed are the GRN line's (it may hold more than this order took). Rate = billed ₹ (the invoice's charges spread by value, ex-GST) + not billed × GRN rate, over received.</p>
+        <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+            <table className="w-full text-[13px] min-w-[1240px] whitespace-nowrap">
+                <thead className="text-[11px] font-bold text-slate-500 uppercase tracking-wider text-right"><tr>
+                    <th className={`${sticky} bg-white px-3 py-2 text-left min-w-[280px] border-r border-slate-100`}>Fabric · for colours</th><th className="px-2 py-2 text-left">GRN · PO</th><th className="px-2 py-2">Received</th><th className="px-2 py-2">Billed</th><th className="px-2 py-2">Not billed</th><th className="px-2 py-2 text-left">Invoice(s)</th>
+                    {prices && <><th className="px-2 py-2">Billed ₹</th><th className="px-2 py-2" title="Not billed × GRN rate">Not billed ₹</th><th className="px-2 py-2">Rate</th></>}
+                    <th className="px-2 py-2" title="Issue slips − returns">Issued to this order</th>{prices && <th className="px-2 py-2">Cost ₹</th>}
+                </tr></thead>
+                {groups.map(([name, list]) => (
+                    <tbody key={name}>
+                        <tr className="bg-slate-50 border-t border-slate-200"><td colSpan={prices ? 11 : 7} className="px-3 py-1 text-[11px] font-black uppercase tracking-widest text-slate-500"><span className={`${sticky} bg-slate-50 pr-2`}>{name}</span></td></tr>
+                        {list.map(({ x, s }) => (
+                            <tr key={x.item_id} className="border-t border-slate-100 text-right tabular-nums align-top">
+                                <td className={`${sticky} bg-white px-3 py-1.5 text-left whitespace-normal min-w-[280px] border-r border-slate-100`}><p className="font-semibold text-slate-800">{x.label}</p>{x.colours && <p className="text-xs text-slate-700">for {x.colours}</p>}</td>
+                                <td className="px-2 py-1.5 text-left">{s.lines.map(l => <p key={l.grn_line_id}><Link to={`/v3/purchasing/grns/${l.grn_id}`} className="font-semibold text-indigo-700 hover:underline">{l.grn_no}</Link> <span className="text-xs text-slate-500">· {l.po_no}</span></p>)}{s.stock && <p className="text-xs text-slate-500">opening stock · {fmt(s.stock.issued)} {x.uom}</p>}</td>
+                                <td className="px-2 py-1.5">{fmt(s.totals.received)}</td>
+                                <td className="px-2 py-1.5">{fmt(s.totals.billed)}</td>
+                                <td className={`px-2 py-1.5 ${s.totals.unbilled > 0.0005 ? 'text-rose-700 font-bold' : 'text-slate-400'}`}>{fmt(s.totals.unbilled)}{s.totals.over_billed > 0.0005 && <span className="block text-[10px] text-rose-700">billed {fmt(s.totals.over_billed)} over</span>}</td>
+                                <td className="px-2 py-1.5 text-left">{s.lines.flatMap(l => l.invoices).length ? [...new Map(s.lines.flatMap(l => l.invoices).map(i => [i.id, i])).values()].map(i => <p key={i.id}><Link to={`/v3/purchasing/invoices/${i.id}`} className="font-semibold text-indigo-700 hover:underline">{i.invoice_no}</Link>{i.approval_status !== 'APPROVED' && <span className="text-[10px] text-amber-700"> · {String(i.approval_status || '').toLowerCase()}</span>}</p>) : <span className="text-rose-700 text-xs font-semibold">no invoice yet</span>}</td>
+                                {prices && <><td className="px-2 py-1.5">{money(s.totals.billed_value)}</td><td className={`px-2 py-1.5 ${s.totals.unbilled_value > 0 ? 'text-rose-700 font-semibold' : 'text-slate-400'}`}>{money(s.totals.unbilled_value)}</td>
+                                    <td className="px-2 py-1.5"><Drill detail={detail} section={x.item_id} col="rate" onOpen={(sec, c) => onOpen(sec, c, 'Rate')}>{x.rate != null ? `₹${fmt(x.rate, 4)}` : '—'}</Drill><span className="block text-[10px] text-slate-500">{x.rate_source_label}</span></td></>}
+                                <td className="px-2 py-1.5 font-bold">{fmt(x.cost_qty)}</td>
+                                {prices && <td className="px-2 py-1.5 font-bold">{money(x.cost_value)}</td>}
+                            </tr>))}
+                        {groups.length > 1 && totalRow(`${name} · ${list.length} fabric(s)`, list, 'border-t border-slate-200 bg-slate-50/60 font-bold text-slate-700 text-right tabular-nums')}
+                    </tbody>))}
+                <tfoot>{totalRow(`Total · ${rows.length} fabric(s)`, rows, 'bg-slate-100 border-t-2 border-slate-300 font-black text-slate-800 text-right tabular-nums')}</tfoot>
+            </table>
+        </div>
     </>);
 }
 
 // Excel: summary, investigation, fabric, samples, trims — and, with the drill-down loaded, every row behind every figure.
 function download(data, detail, prices) {
     const wb = XLSX.utils.book_new();
-    const m = data.money, fm = data.fabric.money, tm = data.trims.money;
-    if (prices) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([
-        { Line: 'Fabric consumed', Planned: m.fabric_planned, Actual: m.fabric_value, 'A garment (actual)': fm.cost_per_garment_actual, 'A garment (planned)': fm.cost_per_garment_planned },
-        { Line: 'Trims net handed', Planned: m.trim_planned, Actual: m.trim_value, 'A garment (actual)': tm.cost_per_garment_actual, 'A garment (planned)': tm.cost_per_garment_planned },
-        { Line: 'Material', Planned: m.material_planned, Actual: m.material_value, 'A garment (actual)': m.cost_per_garment_actual, 'A garment (planned)': m.cost_per_garment_planned },
-        { Line: `Sample fabric (not in the cost): ${m.sample_fabric_value}` }, { Line: `Items without a rate (left out): ${m.unpriced_items}` },
-        { Line: `Fabric: ${data.fabric.report ? `report run ${data.fabric.report.run_no} ${data.fabric.report.status}` : 'no report — worked out now'} · trims: ${data.trims.counts.reported} reported, ${data.trims.counts.live} live, ${data.trims.counts.assumed} assumed, ${data.trims.counts.not_handed} nothing handed` },
-    ]), 'Material cost');
-    if (detail?.investigation) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detail.investigation.findings.map(f => ({ Level: f.severity, Area: f.area, Finding: f.title, Detail: f.text, Quantity: f.qty ?? '', Unit: f.uom || '', ...(prices ? { '₹': f.value ?? '' } : {}), 'What to do': f.action || '' }))), 'Investigation');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...data.fabric.fabrics.map(x => ({ Fabric: x.label, Kind: x.support ? 'Pocketing / lining' : 'Shell', Unit: x.uom, Issued: x.issued_net, 'Extra on rolls': x.extra_on_rolls ?? 0, Laid: x.laid, Short: x.short, 'Not accounted': x.unaccounted, Replacements: x.replacements,
-        'Written off': x.written_off, 'Not cut': x.not_cut, 'End bits in cutting': x.end_bits_in_cutting, Consumption: x.consumption, 'Garments cut': x.garments_cut, 'A garment': x.actual_per_garment, 'BOM a garment': x.bom_per_garment, 'BOM quantity': x.bom_qty, 'Over BOM': x.over_qty, Within: x.not_used ? 'NOT USED' : x.within ? 'yes' : 'NO',
-        ...(prices ? { Rate: x.rate, 'Rate from': x.rate_source_label || 'no rate', 'Issued ₹': x.issued_value, 'Consumed ₹': x.consumed_value, 'At BOM ₹': x.bom_value, 'Over BOM ₹': x.over_value, 'Written off ₹': x.written_off_value } : {}) })),
-        ...(prices ? [{ Fabric: 'Total (priced)', 'Issued ₹': fm.issued_value, 'Consumed ₹': fm.consumed_value, 'At BOM ₹': fm.bom_value, 'Over BOM ₹': fm.over_value, 'Written off ₹': fm.written_off_value }] : [])]), 'Fabric');
+    const m = data.money, fm = data.fabric.money;
+    if (prices && data.cost_sheet) {
+        const cs = data.cost_sheet;
+        const row = (r) => ({ Material: r.label, 'Planned qty': r.planned_qty ?? '', 'Actual qty': r.actual_qty ?? '', Unit: r.uom || '', 'Planned ₹': r.planned_value, 'Actual ₹': r.actual_value, 'Difference ₹': r.diff_value, '%': r.diff_pct, '₹ a garment': r.per_garment_actual, 'Planned a garment': r.per_garment_planned });
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...cs.rows.map(row), row({ ...cs.total, label: `${cs.trims_counted ? 'Material' : 'Fabric'} · ${cs.garments_cut} garments cut` }),
+            {}, { Material: 'Fabric difference: metres (usage at PO rate)', 'Difference ₹': fm.usage_value }, { Material: 'Fabric difference: rate (invoice − PO)', 'Difference ₹': fm.rate_value },
+            {}, ...(data.story || []).map(x => ({ Material: x.text })),
+            { Material: `Sample fabric (not in the cost): ${m.sample_fabric_value} · items without a rate (left out): ${m.unpriced_items}` },
+            { Material: `Fabric: ${data.fabric.report ? `report run ${data.fabric.report.run_no} ${data.fabric.report.status}` : 'no report — worked out now'} · trims: ${data.trims.counts.reported} reported, ${data.trims.counts.live} live, ${data.trims.counts.assumed} assumed, ${data.trims.counts.not_handed} nothing handed` }]), 'Cost sheet');
+    }
+    if (detail?.investigation) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detail.investigation.findings.map(f => ({ Department: f.dept || '', Level: f.severity, Area: f.area, Action: f.title, Detail: f.text, Quantity: f.qty ?? '', Unit: f.uom || '', ...(prices ? { '₹': f.value ?? '', 'Open ₹ (can come back)': f.counts ? 'yes' : '' } : {}), 'What to do': f.action || '' }))), 'Actions');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...data.fabric.fabrics.map(x => ({ Fabric: x.label, 'For colours': x.colours || '', Kind: x.support ? 'Pocketing / lining' : 'Shell', Unit: x.uom,
+        'Issue slips': (x.slips || []).map(sl => sl.issue_no).join(', '), Issued: x.slip_issued, Returned: x.slip_returned, 'Net issued': x.cost_qty, 'Garments cut': x.garments_cut, 'A garment': x.per_garment,
+        'BOM + wastage a garment': x.bom_per_garment, 'BOM quantity': x.bom_qty, 'Over / under': x.over_under, Within: x.cost_not_used ? 'NOT USED' : x.cost_within ? 'yes' : 'NO',
+        ...(prices ? { Rate: x.rate, 'Rate from': x.rate_source_label || 'no rate', 'PO rate': x.plan_rate, 'Cost ₹': x.cost_value, 'Planned ₹ (BOM × PO rate)': x.bom_value, 'Usage ₹': x.usage_value, 'Rate ₹': x.rate_value, 'Against plan ₹': x.over_under_value } : {}) })),
+        ...(prices ? [{ Fabric: 'Total (priced)', 'Cost ₹': fm.cost_value, 'Planned ₹ (BOM × PO rate)': fm.bom_value, 'Usage ₹': fm.usage_value, 'Rate ₹': fm.rate_value, 'Against plan ₹': fm.over_under_value }] : [])]), 'Fabric');
+    // Received → billed → issued (22 Dec 2026): one row per fabric × GRN line, then opening stock.
+    const sup = [];
+    for (const x of data.fabric.fabrics) {
+        const s = data.fabric.supply?.[x.item_id]; if (!s) continue;
+        for (const l of s.lines) sup.push({ Fabric: x.label, 'For colours': x.colours || '', Kind: x.support ? 'Pocketing / lining' : 'Shell', Unit: x.uom, GRN: l.grn_no, PO: l.po_no, Received: l.received, Billed: l.billed, 'Not billed': l.unbilled, 'Billed over received': l.over_billed,
+            Invoices: l.invoices.map(i => i.invoice_no).join(', '), 'Issued to this order': l.issued, ...(prices ? { 'Billed ₹': l.billed_value, 'Not billed ₹ (GRN rate)': l.unbilled_value, 'Rate (landed)': l.rate } : {}) });
+        if (s.stock) sup.push({ Fabric: x.label, 'For colours': x.colours || '', Kind: x.support ? 'Pocketing / lining' : 'Shell', Unit: x.uom, GRN: 'opening stock', 'Issued to this order': s.stock.issued, ...(prices ? { 'Rate (landed)': s.stock.rate } : {}) });
+        sup.push({ Fabric: `${x.label} — issued to this order (slips − returns)`, Unit: x.uom, 'Issued to this order': x.cost_qty, ...(prices ? { 'Rate (landed)': x.rate, 'Cost ₹': x.cost_value } : {}) });
+    }
+    if (sup.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sup), 'Received-billed');
+    // The trail (22 Dec 2026, phase 2): one row per fabric, the documents at each step.
+    if (data.trail && Object.keys(data.trail).length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data.fabric.fabrics.map(f => data.trail[f.item_id]).filter(Boolean).map(t => ({
+        Fabric: t.label, 'For colours': t.colours || '', Kind: t.support ? 'Pocketing / lining' : 'Shell', Unit: t.uom, Basis: t.basis === 'STOCK' ? 'from stock' : t.basis === 'FOR_ORDER' ? 'bought for this order' : t.basis.toLowerCase(),
+        Needed: t.totals.need, Planned: t.totals.planned, 'BOM a garment': t.totals.bom_per_garment, Requisitioned: t.totals.requisitioned ?? '', PR: t.prs.map(p => p.pr_no).join(', '),
+        'On PO (this order)': t.totals.bought ?? '', PO: t.pos.map(p => p.po_no).join(', '), 'PO − need': t.gaps.bought_vs_need ?? '',
+        Received: t.basis === 'STOCK' ? '' : t.totals.received_for_order, 'Received − PO': t.gaps.received_vs_bought ?? '', 'GRN (stock GRNs marked)': t.grns.map(g => `${g.grn_no}${g.for_order ? '' : ' (stock)'}`).join(', '),
+        Billed: t.totals.billed, 'Not billed': t.totals.unbilled, Invoices: t.invoices.map(i => i.invoice_no).join(', '), Reserved: t.totals.reserved,
+        Issued: t.totals.issued, Returned: t.totals.returned, 'Net issued': t.totals.net, Slips: t.slips.map(sl => sl.issue_no).join(', '),
+        'Garments cut': t.totals.garments_cut, 'A garment': t.totals.per_garment, 'Still at cutting': t.totals.at_cutting }))), 'Trail');
     if (data.fabric.samples.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data.fabric.samples.map(x => ({ Fabric: x.label, Requests: x.requests, Unit: x.uom, Issued: x.issued, Returned: x.returned, Net: x.net, ...(prices ? { Rate: x.rate, '₹': x.net_value } : {}) }))), 'Sample fabric');
     addTrimSheets(wb, data.trims, prices);
     if (detail && !detail.failed) {

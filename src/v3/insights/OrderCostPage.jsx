@@ -10,7 +10,7 @@ import { PageHeader, ErrorBox, Loading } from '../components/ui';
 import { money } from './InsightsPage';
 
 const q3 = (v, uom) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: uom === 'pcs' ? 0 : 2 });
-const SOURCE = { ROLL: ['roll GRN', 'bg-emerald-50 text-emerald-800 border-emerald-200'], GRN: ['GRN avg', 'bg-emerald-50 text-emerald-800 border-emerald-200'], PO: ['PO rate', 'bg-sky-50 text-sky-800 border-sky-200'] };
+const SOURCE = { ROLL: ['roll GRN', 'bg-emerald-50 text-emerald-800 border-emerald-200'], GRN: ['GRN avg', 'bg-emerald-50 text-emerald-800 border-emerald-200'], PO: ['PO rate', 'bg-sky-50 text-sky-800 border-sky-200'], STANDARD: ['standard', 'bg-amber-50 text-amber-800 border-amber-200'], SIBLING: ['sibling shades', 'bg-amber-50 text-amber-800 border-amber-200'], SIB_BRAND: ['same brand', 'bg-amber-50 text-amber-800 border-amber-200'] };
 
 function Card({ label, value, sub, tone = '' }) {
     return (
