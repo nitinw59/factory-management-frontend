@@ -116,7 +116,15 @@ const DoneBar = ({ cut, planned, ceiling = planned }) => {
 // size_id, cut }] — lists each batch's garments under an opened colour, and the Total row opens every batch across all
 // colours; `basis="ordered"` shows only the ordered quantity as the plan (owner 20 Dec: "allowance is permitted extra") —
 // green once the order is met, red only past ordered + allowance.
-export function OrderGrid({ grid, extra = null, mine = null, tone = 'slate', bare = false, byBatch = null, basis = 'planned' }) {
+// 22 Dec 2026 (owner: fabric consumed in this table → "build it"; "short and endbit must also be included in total fabric
+// consumed in final cut so far as it will be added to cost"; later the same day the owner made the cost the issue slips —
+// this stays the production team's view): `fabricUse` — { fabrics, rows: [{ batch_id, colour_id,
+// fabric_item_id, used, short, end_bits, recut, consumed, garments }], bom: [{ colour_id, fabric_item_id, per_garment,
+// per_garment_w }] } — adds Fabric and Per garment columns: batch lines show fabric LAID (cutting efficiency); colour rows,
+// the Total row and every "Cut so far" show TOTAL CONSUMED (laid + short + end bits charged + recut), broken down
+// (owner 22 Dec 2026: "show this in row summary in fabric column");
+// "Balance to cut" ≈ garments still to cut × BOM with wastage. No size split: one lay cuts several sizes.
+export function OrderGrid({ grid, extra = null, mine = null, tone = 'slate', bare = false, byBatch = null, basis = 'planned', fabricUse = null }) {
     const t0 = TONE[tone];
     const [openColour, setOpenColour] = useState(null);
     const [openTotal, setOpenTotal] = useState(false);
@@ -139,6 +147,80 @@ export function OrderGrid({ grid, extra = null, mine = null, tone = 'slate', bar
     const colTotal = (s) => { const n = colours.map(c => numsOf(c.id, s)); return { cut: sum(n, x => x.cut), planned: sum(n, x => x.planned), ceiling: sum(n, x => x.ceiling) }; };
     const all = colours.map(c => rowTotal(c.id));
     const grand = { cut: sum(all, x => x.cut), planned: sum(all, x => x.planned), ceiling: sum(all, x => x.ceiling), add: sum(all, x => x.add), own: sum(all, x => x.own) };
+    // Fabric (22 Dec 2026) — rows matching `pred` added up per fabric, or per unit when the row mixes colours' fabrics.
+    const fu = fabricUse && Array.isArray(fabricUse.rows) ? fabricUse : null;
+    const fabOf = new Map((fu?.fabrics || []).map(f => [String(f.id), f]));
+    const bomOf = new Map((fu?.bom || []).map(b => [`${b.colour_id}|${b.fabric_item_id}`, b]));
+    const FAB_KEYS = ['used', 'short', 'end_bits', 'recut', 'consumed', 'garments'];
+    const fabAgg = (pred, byUom = false) => {
+        const m = new Map();
+        for (const r of fu?.rows || []) {
+            if (!pred(r)) continue;
+            const f = fabOf.get(String(r.fabric_item_id)) || {};
+            const k = byUom ? f.uom || '' : String(r.fabric_item_id);
+            const a = m.get(k) || { key: k, fabric: byUom ? null : f, uom: f.uom || '', bom: 0, bomW: 0, bomMissing: false, ...Object.fromEntries(FAB_KEYS.map(x => [x, 0])) };
+            for (const x of FAB_KEYS) a[x] += Number(r[x] || 0);
+            const b = bomOf.get(`${r.colour_id}|${r.fabric_item_id}`);
+            if (b) { a.bom += r.garments * b.per_garment; a.bomW += r.garments * b.per_garment_w; } else if (r.garments) a.bomMissing = true;
+            m.set(k, a);
+        }
+        return [...m.values()].filter(a => a.used || a.consumed);
+    };
+    // Fabric still needed ≈ garments still to cut (never below 0 per size) × BOM per garment with wastage.
+    const needOf = (colourIds, byUom) => {
+        const m = new Map();
+        for (const cid of colourIds) {
+            const left = sum(grid.sizes, s => Math.max(0, numsOf(cid, s.id).balance));
+            if (!left) continue;
+            for (const b of fu?.bom || []) {
+                if (String(b.colour_id) !== String(cid)) continue;
+                const f = fabOf.get(String(b.fabric_item_id)) || {};
+                const k = byUom ? f.uom || '' : String(b.fabric_item_id);
+                const a = m.get(k) || { key: k, fabric: byUom ? null : f, uom: f.uom || '', qty: 0 };
+                a.qty += left * b.per_garment_w;
+                m.set(k, a);
+            }
+        }
+        return [...m.values()];
+    };
+    const mgTone = (v, bom, bomW) => (v == null || bom == null ? '' : v <= bom + 1e-6 ? 'text-emerald-700' : v <= bomW + 1e-6 ? 'text-amber-700' : 'text-rose-700');
+    const many = (list) => list.length > 1 && list.some(a => a.fabric);
+    const fabName = (a, list) => (many(list) && a.fabric ? <span className="block text-[10px] font-normal text-slate-400" title={a.fabric.label}>{a.fabric.short}</span> : null);
+    const unitPart = (a) => (a.uom ? ` ${a.uom}` : '');
+    // [Fabric cell, m / garment cell] — mode 'laid' (colour rows, batch lines, Total), 'consumed' (Cut so far), 'need' (Balance).
+    const fabCells = (list, mode = 'laid') => {
+        if (!list.length) return [<span key="f" className="text-slate-300">—</span>, <span key="g" />];
+        if (mode === 'need') return [
+            <span key="f" title="Garments still to cut × BOM per garment with wastage">{list.map(a => <span key={a.key} className="block">≈ {fmt(a.qty, 1)}{unitPart(a)}{fabName(a, list)}</span>)}</span>, <span key="g" />];
+        const costed = mode === 'consumed';
+        return [
+            <span key="f">{list.map(a => (
+                <span key={a.key} className="block">
+                    {costed ? <b title="Total consumed = laid + short + end bits + recut (the production view; the order's cost is the fabric issued — Reconciliations)">{fmt(a.consumed, 2)}{unitPart(a)}</b> : <>{fmt(a.used, 2)}{unitPart(a)}</>}
+                    {costed && <span className="block text-[10px] font-normal text-slate-500 leading-tight" title="End bits counted: lying at cutting, on a return slip not yet received, or written off (end bits laid again or used for a replacement count where they went; end bits the store received are credited back)">
+                        {[['laid', a.used], ['end bits', a.end_bits], ['short', a.short], ['recut', a.recut]].filter(([, v], i) => i === 0 || v).map(([k, v]) => <span key={k} className="block">{k} {fmt(v, 2)}</span>)}
+                    </span>}
+                    {fabName(a, list)}
+                </span>
+            ))}</span>,
+            <span key="g">{list.map(a => {
+                const v = a.garments ? (costed ? a.consumed : a.used) / a.garments : null;
+                const bom = a.garments && !a.bomMissing ? a.bom / a.garments : null;
+                const bomW = a.garments && !a.bomMissing ? a.bomW / a.garments : null;
+                return (
+                    <span key={a.key} className="block">
+                        <span className={`font-semibold ${mgTone(v, bom, bomW)}`}>{v == null ? '—' : fmt(v, 3)}</span>
+                        {bom != null && <span className="block text-[10px] font-normal text-slate-400 whitespace-nowrap">{costed ? `BOM+w ${fmt(bomW, 3)}` : `BOM ${fmt(bom, 3)}`}</span>}
+                        {many(list) && <span className="block text-[10px]">&nbsp;</span>}
+                    </span>
+                );
+            })}</span>,
+        ];
+    };
+    const fabTds = (cells, cls = 'py-2') => (fu ? [
+        <td key="fab" className={`px-3 ${cls} text-right tabular-nums border-l border-slate-200 align-top whitespace-nowrap`}>{cells ? cells[0] : ''}</td>,
+        <td key="mg" className={`px-3 ${cls} text-right tabular-nums align-top whitespace-nowrap`}>{cells ? cells[1] : ''}</td>,
+    ] : null);
     const cellTone = (cut, planned, ceiling = planned) => (cut > ceiling ? 'text-rose-700 font-bold' : cut >= planned && planned ? 'text-emerald-700 font-semibold' : '');
     // Batches in the order they were made, each with its garments per colour|size.
     const batches = [];
@@ -159,16 +241,17 @@ export function OrderGrid({ grid, extra = null, mine = null, tone = 'slate', bar
     const detail = (c) => {
         const per = (f) => grid.sizes.map(s => { const n = numsOf(c, s.id); return n.has ? f(n, s.id) : null; });
         const lines = [{ key: 'target', label: target, vals: per(n => n.planned) }];
+        const mineC = (r) => String(r.colour_id) === String(c);
         if (mine) lines.push({ key: 'mine', label: 'This batch', vals: per(n => n.own) }, { key: 'earlier', label: 'Earlier batches', vals: per(n => n.earlier) });
         else if (byBatch) {
             for (const b of batches) {
                 const vals = per((n, sid) => b.cut.get(key(c, sid)) || 0);
-                if (vals.some(v => v)) lines.push({ key: `b${b.id}`, label: batchLabel(b), vals });
+                if (vals.some(v => v)) lines.push({ key: `b${b.id}`, label: batchLabel(b), vals, fab: fu ? fabCells(fabAgg(r => mineC(r) && String(r.batch_id) === String(b.id))) : null });
             }
-            lines.push({ key: 'sofar', label: 'Cut so far', vals: per(n => n.cut - n.add), cls: 'font-semibold' });
+            lines.push({ key: 'sofar', label: fu ? 'Cut so far · consumed' : 'Cut so far', vals: per(n => n.cut - n.add), cls: 'font-semibold', fab: fu ? fabCells(fabAgg(mineC), 'consumed') : null });
         } else lines.push({ key: 'sofar', label: 'Cut so far', vals: per(n => n.cut - n.add) });
         if (extra) lines.push({ key: 'extra', label: 'This new batch', vals: per(n => n.add), cls: 'text-indigo-700 font-semibold' });
-        lines.push({ key: 'bal', label: 'Balance to cut', vals: per(n => n.balance), cls: 'font-semibold', bal: true });
+        lines.push({ key: 'bal', label: 'Balance to cut', vals: per(n => n.balance), cls: 'font-semibold', bal: true, fab: fu ? fabCells(needOf([c]), 'need') : null });
         return lines.map(l => ({ ...l, total: l.vals.reduce((s, v) => s + (v || 0), 0) }));
     };
     const fmtBal = (v) => (v < 0 ? `${fmt(-v)} over` : fmt(v));
@@ -177,19 +260,22 @@ export function OrderGrid({ grid, extra = null, mine = null, tone = 'slate', bar
             <td className="pl-8 pr-3 py-1 text-slate-500 font-semibold whitespace-nowrap">{l.label}</td>
             {l.vals.map((v, j) => <td key={j} className={`px-3 py-1 text-right tabular-nums ${l.bal && v < 0 ? 'text-rose-700' : ''}`}>{v == null ? '' : l.bal ? fmtBal(v) : fmt(v)}</td>)}
             <td className={`px-3 py-1 text-right tabular-nums border-l border-slate-200 ${l.bal && l.total < 0 ? 'text-rose-700' : ''}`}>{l.bal ? fmtBal(l.total) : fmt(l.total)}</td>
+            {fabTds(l.fab, 'py-1')}
         </tr>
     );
     // Total row opened: every batch across all colours, per size (blank for a size this line has none of).
     const usedSize = (sid) => colours.some(c => numsOf(c.id, sid).has);
     const totalByBatch = () => batches.map(b => {
         const vals = grid.sizes.map(s => (usedSize(s.id) ? sum(colours, c => b.cut.get(key(c.id, s.id)) || 0) : null));
-        return { key: `b${b.id}`, label: batchLabel(b), vals, total: sum(vals, v => v || 0) };
+        return { key: `b${b.id}`, label: batchLabel(b), vals, total: sum(vals, v => v || 0), fab: fu ? fabCells(fabAgg(r => String(r.batch_id) === String(b.id), true)) : null };
     }).filter(l => l.total);
     return (
         <div className={bare ? 'overflow-x-auto' : 'bg-white border border-slate-200 rounded-xl overflow-x-auto'}>
             <table className="w-full text-sm">
                 <thead className={`${t0.head} text-xs font-bold uppercase tracking-wider`}>
-                    <tr><th className="px-3 py-2 text-left">Colour</th>{grid.sizes.map(s => <th key={s.id} className="px-3 py-2 text-right">{s.name}</th>)}<th className="px-3 py-2 text-right border-l border-slate-200">Total</th></tr>
+                    <tr><th className="px-3 py-2 text-left">Colour</th>{grid.sizes.map(s => <th key={s.id} className="px-3 py-2 text-right">{s.name}</th>)}<th className="px-3 py-2 text-right border-l border-slate-200">Total</th>
+                        {fu && <th className="px-3 py-2 text-right border-l border-slate-200" title="Colour rows, Total and Cut so far: total consumed (laid + short + end bits charged + recut), broken down. Batch lines: fabric laid on the table (roll + extra − short − end bit).">Fabric<span className="block text-[10px] font-semibold normal-case tracking-normal text-slate-500">consumed · batches:<br />laid</span></th>}
+                        {fu && <th className="px-3 py-2 text-right" title="Fabric ÷ garments cut, in the fabric's unit, against the BOM per garment (green at or under BOM, amber within the BOM wastage, red past it). Cut so far: against BOM with wastage (BOM+w).">Per garment</th>}</tr>
                 </thead>
                 <tbody>
                     {colours.map((c, i) => {
@@ -212,6 +298,7 @@ export function OrderGrid({ grid, extra = null, mine = null, tone = 'slate', bar
                                     {t.add > 0 && <span className="block text-[11px] font-semibold text-indigo-700">+{fmt(t.add)} new batch</span>}
                                     <DoneBar cut={t.cut} planned={t.planned} ceiling={t.ceiling} />
                                 </td>
+                                {fabTds(fu ? fabCells(fabAgg(r => String(r.colour_id) === String(c.id)), 'consumed') : null)}
                             </tr>,
                             ...(isOpen ? detail(c.id).map(l => detailRow(c.id, l)) : []),
                         ];
@@ -233,13 +320,14 @@ export function OrderGrid({ grid, extra = null, mine = null, tone = 'slate', bar
                             {grand.add > 0 && <span className="block text-[11px] font-semibold text-indigo-700">+{fmt(grand.add)} new batch</span>}
                             <DoneBar cut={grand.cut} planned={grand.planned} ceiling={grand.ceiling} />
                         </td>
+                        {fabTds(fu ? fabCells(fabAgg(() => true, true), 'consumed') : null)}
                     </tr>
                     {byBatch && openTotal && (() => {
                         const rows = totalByBatch();
-                        if (!rows.length) return <tr className="bg-slate-50 text-xs font-normal"><td colSpan={grid.sizes.length + 2} className="pl-8 pr-3 py-1.5 text-slate-400">No garments cut on this line yet.</td></tr>;
+                        if (!rows.length) return <tr className="bg-slate-50 text-xs font-normal"><td colSpan={grid.sizes.length + 2 + (fu ? 2 : 0)} className="pl-8 pr-3 py-1.5 text-slate-400">No garments cut on this line yet.</td></tr>;
                         return [...rows.map(l => detailRow('all', { ...l, cls: 'font-normal' })),
-                            detailRow('all', { key: 'sofar', label: 'Cut so far', vals: grid.sizes.map(s => (usedSize(s.id) ? colTotal(s.id).cut : null)), total: grand.cut, cls: 'font-semibold' }),
-                            detailRow('all', { key: 'bal', label: 'Balance to cut', vals: grid.sizes.map(s => { if (!usedSize(s.id)) return null; const t = colTotal(s.id); return t.planned - t.cut; }), total: grand.planned - grand.cut, cls: 'font-semibold', bal: true })];
+                            detailRow('all', { key: 'sofar', label: fu ? 'Cut so far · consumed' : 'Cut so far', vals: grid.sizes.map(s => (usedSize(s.id) ? colTotal(s.id).cut : null)), total: grand.cut, cls: 'font-semibold', fab: fu ? fabCells(fabAgg(() => true, true), 'consumed') : null }),
+                            detailRow('all', { key: 'bal', label: 'Balance to cut', vals: grid.sizes.map(s => { if (!usedSize(s.id)) return null; const t = colTotal(s.id); return t.planned - t.cut; }), total: grand.planned - grand.cut, cls: 'font-semibold', bal: true, fab: fu ? fabCells(needOf(colours.map(c => c.id), true), 'need') : null })];
                     })()}
                 </tfoot>
             </table>
@@ -247,6 +335,7 @@ export function OrderGrid({ grid, extra = null, mine = null, tone = 'slate', bar
                 {vsOrder
                     ? `Garments cut / ordered — green once the order is met. The ${grid.allowance_pct}% cut allowance is permitted extra, not part of the plan: "over" within it is fine, red only past it. Tap a colour for its batches; tap Total for every batch.`
                     : `Garments cut / planned (ordered + ${grid.allowance_pct}% cut allowance) — tap a colour for planned, by batch and balance to cut. Red = over-cut (allowed, with a warning).`}
+                {fu && ' Fabric: colour rows, Total and "Cut so far · consumed" show the fabric consumed (the cost of the order is the fabric issued on the slips — Reconciliations), per garment against BOM with wastage (BOM+w); batch lines show fabric laid on the table (roll + extra − short − end bit), per garment against the BOM. Consumed = laid + short + end bits (lying at cutting or written off; end bits laid again or used for a replacement count where they went, end bits the store receives are credited back) + recut. Not split by size: one lay cuts several sizes from one marker.'}
             </p>
         </div>
     );

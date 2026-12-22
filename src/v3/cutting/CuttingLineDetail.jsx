@@ -36,7 +36,7 @@ export default function CuttingLineDetail({ lineId }) {
     return (
         <div className="space-y-4">
             <Section title="Colour × size" tone="indigo" className="" subtitle={`cut / ordered${d.grid.allowance_pct > 0 ? ` · up to ${d.grid.allowance_pct}% extra permitted` : ''}`}>
-                {d.grid.cells.length ? <OrderGrid grid={d.grid} tone="indigo" bare basis="ordered" byBatch={d.by_batch || []} /> : <p className="px-4 py-3 text-sm text-slate-400">No quantities on this line.</p>}
+                {d.grid.cells.length ? <OrderGrid grid={d.grid} tone="indigo" bare basis="ordered" byBatch={d.by_batch || []} fabricUse={d.fabric_use || null} /> : <p className="px-4 py-3 text-sm text-slate-400">No quantities on this line.</p>}
             </Section>
 
             <Section tone="emerald" className=""
