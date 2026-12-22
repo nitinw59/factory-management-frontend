@@ -76,12 +76,13 @@ export default function OrderReconciliationPage() {
             {!orderId ? <p className="text-sm text-slate-500 bg-white border border-slate-200 rounded-xl px-4 py-8 text-center">Pick a sales order.</p> : !data ? (!error && <Loading />) : (<>
                 <OrderHeader data={data} detail={detail} assume={assume} />
                 <nav className="sticky top-0 z-10 -mx-1 px-1 py-1.5 mb-3 bg-slate-50/95 backdrop-blur flex flex-wrap gap-x-4 gap-y-1 text-sm font-bold text-indigo-700 print:hidden">
-                    {prices && data.story && <a href="#in-short">In short</a>}{prices && data.cost_sheet && <a href="#cost-sheet">Cost sheet</a>}<a href="#actions">Actions{detail?.investigation ? ` (${detail.investigation.findings.length})` : ''}</a>{data.trail && Object.keys(data.trail).length > 0 && <a href="#trail">Trail</a>}<a href="#fabric">Fabric ({data.fabric.fabrics.length})</a>{data.fabric.supply && Object.keys(data.fabric.supply).length > 0 && <a href="#billing">Received → billed → issued</a>}<a href="#trims">Trims ({data.trims.items.length})</a>
+                    {prices && data.story && <a href="#in-short">In short</a>}{prices && data.cost_sheet && <a href="#cost-sheet">Cost sheet</a>}<a href="#actions">Actions{detail?.investigation ? ` (${detail.investigation.findings.length})` : ''}</a>{data.by_colour?.rows?.length > 0 && <a href="#by-colour">By colour</a>}{data.trail && Object.keys(data.trail).length > 0 && <a href="#trail">Trail</a>}{data.flow?.stages?.length > 0 && <a href="#flow">Cut → dispatched</a>}<a href="#fabric">Fabric ({data.fabric.fabrics.length})</a>{data.fabric.supply && Object.keys(data.fabric.supply).length > 0 && <a href="#billing">Received → billed → issued</a>}<a href="#trims">Trims ({data.trims.items.length})</a>
                 </nav>
 
                 {prices && data.story && <InShort data={data} inv={detail && !detail.failed ? detail.investigation : null} />}
                 {prices && data.cost_sheet && <CostSheet data={data} detail={D('order')} onOpen={open('order')} />}
                 {prices && data.fabric.fabrics.length > 0 && <Variance data={data} />}
+                {data.by_colour?.rows?.length > 0 && <ByColour data={data} prices={prices} />}
                 {m?.unpriced_items > 0 && prices && <p className="mb-5 -mt-2 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{m.unpriced_items} item(s) have no rate and are left out of the money — the cost is understated. <Link to="/v3/masters/trim-rates" className="font-bold underline">Trim rates</Link></p>}
 
                 <section id="actions" className="mb-6"><h2 className="text-lg font-black text-slate-900">Actions by department</h2>
@@ -90,6 +91,7 @@ export default function OrderReconciliationPage() {
                 </section>
 
                 {data.trail && Object.keys(data.trail).length > 0 && <Trail data={data} prices={prices} />}
+                {data.flow?.stages?.length > 0 && <Onward data={data} prices={prices} />}
 
                 <p className="mt-2 mb-3 text-xs font-black uppercase tracking-widest text-slate-400 border-t border-slate-200 pt-4">The detail behind the figures</p>
                 <section id="fabric" className="mb-5"><H>Fabric</H>
@@ -357,12 +359,12 @@ function Trail({ data, prices }) {
                 </table>
             </div>
             <p className="mt-1.5 text-xs text-slate-500">Received and billed totals count the GRNs of POs raised for this order; fabric from stock shows its GRN (which may hold more than this order took) in grey. Quantities in the fabric's unit.</p>
-            {open && T[open] && <Chain t={T[open]} prices={prices} onClose={() => setOpen(null)} />}
+            {open && T[open] && <Chain t={T[open]} flow={data.flow} prices={prices} onClose={() => setOpen(null)} />}
         </section>);
 }
 
 // One fabric's chain, step by step: what, how much, when, who, the document — and the gap that needs explaining.
-function Chain({ t, prices, onClose }) {
+function Chain({ t, flow, prices, onClose }) {
     const x = t.totals, g = t.gaps, u = t.uom;
     const q = (v) => (v == null ? '—' : `${D3(v)} ${u}`);
     const Step = ({ n, name, value, hot, dashed, children }) => (
@@ -402,9 +404,155 @@ function Chain({ t, prices, onClose }) {
                 <Step n={8} name="Cut" value={`${fmt(x.garments_cut, 0)} garments`} hot={x.per_garment > x.bom_per_garment + 1e-9}>
                     <p>{fmt(x.per_garment, 3)} {u} a garment against the BOM's {fmt(x.bom_per_garment, 3)}</p>
                     {x.at_cutting > 0.0005 && <p>{D3(x.at_cutting)} {u} still at cutting (end bits, rolls not cut)</p>}
+                    {(() => { const cc = flow?.stages?.[0], ids = new Set((t.cut?.colours || []).map(c => c.colour_id));
+                        const n = cc ? (flow.colours || []).filter(c => ids.has(c.colour_id)).reduce((a, c) => a + (c.stages[cc.id]?.done || 0), 0) : null;
+                        return cc && cc.recorded_anywhere && n < x.garments_cut ? <p>{fmt(n, 0)} through the {cc.name.toLowerCase()} check</p> : null; })()}
                     {t.cut.colours.filter(c => c.cut < c.ordered).map(c => <p key={c.colour_id} className="text-orange-700">{c.colour}: {fmt(c.cut, 0)} of {fmt(c.ordered, 0)} cut</p>)}</Step>
+                <ChainOnward t={t} flow={flow} Step={Step} />
             </div>
         </div>);
+}
+
+// ── Phase 3 (22 Dec 2026, owner: "this trail i need from fabric issued to cut to sewn stages to despatched" → "build phase 3"):
+// the order by colour (shell and pocketing a garment against the BOM, fabric ₹ a garment against plan, why), and the trail onward —
+// garments through each stage of the route, packed, dispatched, and where the order's fabric ₹ is now (garments at a place × that
+// colour's fabric ₹ a garment, so the places add up to the fabric cost). A stage nobody checks in 3.0 says so instead of showing 0.
+const pgTone = (a, b) => (a == null || !b ? '' : a > b * 1.03 ? 'text-orange-700' : a < b * 0.97 ? 'text-sky-700' : 'text-slate-700');
+const perG2 = (a, b, u) => (a == null ? '—' : <>{fmt(a, 3)}<span className="block text-[11px] font-normal text-slate-500">BOM {fmt(b, 3)}{u ? ` ${u}` : ''}</span></>);
+
+function ByColour({ data, prices }) {
+    const { rows, total } = data.by_colour;
+    const th = 'px-2 py-2 text-right';
+    return (
+        <section id="by-colour" className="mb-6">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2"><h2 className="text-lg font-black text-slate-900">By colour</h2>
+                <p className="text-xs text-slate-500">Shell and pocketing a garment against the BOM + wastage{prices ? '; fabric ₹ a garment against plan' : ''}. The reasons are worked out from the figures.</p></div>
+            <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+                <table className="w-full text-[13px] min-w-[1100px] [&_td]:whitespace-nowrap [&_td:first-child]:whitespace-normal [&_td:last-child]:whitespace-normal">
+                    <thead className="text-[11px] font-bold text-slate-500 uppercase tracking-wider"><tr>
+                        <th className="px-3 py-2 text-left min-w-[230px]">Colour · shell fabric</th><th className={th}>Ordered</th><th className={th}>Cut</th><th className={`${th} whitespace-nowrap`}>Not cut / extra</th>
+                        <th className={th} title="Net issued ÷ garments cut">Shell a garment</th><th className={th} title="Pocketing / lining issued ÷ garments cut of the colours using it">Pocketing a garment</th>
+                        {prices && <><th className={th} title="Shell + pocketing cost ÷ garments cut">Fabric ₹ a garment</th><th className={th} title="BOM + wastage × PO rate, a garment">Planned ₹</th></>}
+                        <th className="px-3 py-2 text-left min-w-[260px]">Why</th>
+                    </tr></thead>
+                    <tbody>{rows.map(r => (
+                        <tr key={r.colour_id} className="border-t border-slate-100 align-top tabular-nums">
+                            <td className="px-3 py-1.5"><p className="font-semibold text-slate-900">{r.colour}</p>
+                                {r.shells.map(sh => <p key={sh.item_id} className="text-xs text-slate-500">{sh.label}{prices && sh.rate != null ? ` · ₹${fmt(sh.rate, 2)}` : ''}</p>)}</td>
+                            <td className="px-2 py-1.5 text-right">{fmt(r.ordered, 0)}</td><td className="px-2 py-1.5 text-right">{fmt(r.cut, 0)}</td>
+                            <td className={`px-2 py-1.5 text-right font-semibold ${r.diff < 0 ? 'text-orange-700' : 'text-slate-600'}`}>{r.diff === 0 ? '—' : r.diff < 0 ? `${fmt(-r.diff, 0)} not cut` : `${fmt(r.diff, 0)} extra`}</td>
+                            <td className={`px-2 py-1.5 text-right font-bold ${pgTone(r.shells[0]?.per_garment, r.shells[0]?.bom_per_garment)}`}>{r.shells.length ? perG2(r.shells[0].per_garment, r.shells[0].bom_per_garment) : '—'}</td>
+                            <td className={`px-2 py-1.5 text-right font-bold ${pgTone(r.supports[0]?.per_garment, r.supports[0]?.bom_per_garment)}`}>{r.supports.length ? perG2(r.supports.reduce((x, y) => x + (y.per_garment || 0), 0), r.supports.reduce((x, y) => x + (y.bom_per_garment || 0), 0)) : '—'}
+                                {r.supports.some(y => y.shared) && <span className="block text-[11px] font-normal text-slate-500">shared fabric</span>}</td>
+                            {prices && <><td className={`px-2 py-1.5 text-right font-bold ${pgTone(r.value_per_garment, r.planned_per_garment_value)}`}>{r.value_per_garment != null ? fmt(r.value_per_garment, 2) : '—'}{r.value_diff_pct != null && <span className="block text-[11px] font-normal">{pctS(r.value_diff_pct)}</span>}</td>
+                                <td className="px-2 py-1.5 text-right text-slate-600">{r.planned_per_garment_value != null ? fmt(r.planned_per_garment_value, 2) : '—'}</td></>}
+                            <td className="px-3 py-1.5 text-xs text-slate-600">{r.why.length ? r.why.join('; ') : '—'}</td>
+                        </tr>))}</tbody>
+                    <tfoot><tr className="bg-slate-100 border-t-2 border-slate-300 font-black text-slate-800 tabular-nums align-top">
+                        <td className="px-3 py-1.5">Order · {rows.length} colour(s)</td><td className="px-2 py-1.5 text-right">{fmt(total.ordered, 0)}</td><td className="px-2 py-1.5 text-right">{fmt(total.cut, 0)}</td>
+                        <td className={`px-2 py-1.5 text-right ${total.diff < 0 ? 'text-orange-700' : ''}`}>{total.diff === 0 ? '—' : total.diff < 0 ? `${fmt(-total.diff, 0)} not cut` : `${fmt(total.diff, 0)} extra`}</td>
+                        <td className={`px-2 py-1.5 text-right ${pgTone(total.shell?.per_garment, total.shell?.bom_per_garment)}`}>{total.shell ? perG2(total.shell.per_garment, total.shell.bom_per_garment) : '—'}</td>
+                        <td className={`px-2 py-1.5 text-right ${pgTone(total.support?.per_garment, total.support?.bom_per_garment)}`}>{total.support ? perG2(total.support.per_garment, total.support.bom_per_garment) : '—'}</td>
+                        {prices && <><td className={`px-2 py-1.5 text-right ${pgTone(total.value_per_garment, total.planned_per_garment_value)}`}>{total.value_per_garment != null ? fmt(total.value_per_garment, 2) : '—'}</td><td className="px-2 py-1.5 text-right">{total.planned_per_garment_value != null ? fmt(total.planned_per_garment_value, 2) : '—'}</td></>}
+                        <td className="px-3 py-1.5" />
+                    </tr></tfoot>
+                </table>
+            </div>
+        </section>);
+}
+
+const stageHead = (s, i) => (i === 0 ? `${s.name} check` : s.name);
+function Onward({ data, prices }) {
+    const fl = data.flow, st = fl.stages, T = fl.total;
+    const NOTE = { warn: 'border-amber-400 text-slate-800', info: 'border-slate-300 text-slate-600' };
+    const anyPacked = T.packed > 0 || fl.places.some(p => p.key === 'packed' && !p.not_recorded);
+    const cell = (s, x) => (!s.recorded_anywhere ? <span className="text-[11px] text-slate-400" title={`Nobody checks ${s.name.toLowerCase()} in 3.0 yet — for any order`}>not recorded</span>
+        : <>{fmt(x.done, 0)}{x.rework > 0 && <span className="block text-[11px] text-orange-700">{fmt(x.rework, 0)} in rework</span>}{x.repaired > 0 && <span className="block text-[11px] text-slate-500">{fmt(x.repaired, 0)} repaired</span>}</>);
+    const places = fl.places.filter(p => p.garments > 0 || p.key === 'dispatched' || (p.key === 'unplaced' && p.value > 0));
+    const max = Math.max(1, ...places.map(p => (prices ? p.value || 0 : p.garments)));
+    const shown = places.reduce((a, p) => a + (prices ? p.value || 0 : p.garments), 0);
+    return (
+        <section id="flow" className="mb-6">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2"><h2 className="text-lg font-black text-slate-900">The trail, onward — issued → cut → sewn → dispatched</h2>
+                <p className="text-xs text-slate-500">Garments through each stage (approved + repaired; a garment counts at a piece stage once all its parts are through). Small line: now in rework · repaired on the way.</p></div>
+            <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+                <table className="w-full text-[13px] min-w-[1150px] [&_td]:whitespace-nowrap">
+                    <thead className="text-[11px] font-bold text-slate-500 uppercase tracking-wider text-right"><tr>
+                        <th className="px-3 py-2 text-left min-w-[170px]">Colour</th><th className="px-2 py-2" title="Shell fabric, issued − returned">Fabric issued</th><th className="px-2 py-2">Ordered</th><th className="px-2 py-2">Cut</th>
+                        {st.map((s, i) => <th key={s.id} className="px-2 py-2" title={s.first_at ? `Checks on this order ${day(s.first_at)} – ${day(s.last_at)}` : 'No check on this order yet'}>{stageHead(s, i)}</th>)}
+                        {anyPacked && <th className="px-2 py-2">Packed</th>}<th className="px-2 py-2">Dispatched</th>
+                        {prices && <th className="px-2 py-2" title="Garments not dispatched × the colour's fabric ₹ a garment">Fabric ₹ in WIP</th>}
+                    </tr></thead>
+                    <tbody>{fl.colours.map(c => (
+                        <tr key={c.colour_id} className="border-t border-slate-100 text-right tabular-nums align-top">
+                            <td className="px-3 py-1.5 text-left font-semibold text-slate-900 !whitespace-normal">{c.colour.split(' · ')[0]}<span className="block text-[11px] font-normal text-slate-500">{c.colour.split(' · ').slice(1).join(' · ')}</span></td>
+                            <td className="px-2 py-1.5">{c.fabric_issued.length ? c.fabric_issued.map(x => <span key={x.item_id} className="block">{D3(x.qty)} {x.uom}</span>) : '—'}</td>
+                            <td className="px-2 py-1.5">{fmt(c.ordered, 0)}</td>
+                            <td className="px-2 py-1.5 font-semibold">{fmt(c.cut, 0)}{c.cut < c.ordered && <span className="block text-[11px] font-normal text-orange-700">{fmt(c.ordered - c.cut, 0)} not cut</span>}</td>
+                            {st.map(s => <td key={s.id} className="px-2 py-1.5">{cell(s, c.stages[s.id])}</td>)}
+                            {anyPacked && <td className="px-2 py-1.5">{fmt(c.packed, 0)}</td>}
+                            <td className="px-2 py-1.5 font-semibold">{fmt(c.dispatched, 0)}{c.ordered > 0 && <span className="block text-[11px] font-normal text-slate-500">of {fmt(c.ordered, 0)}</span>}</td>
+                            {prices && <td className="px-2 py-1.5 font-semibold">{c.wip_value != null ? fmt(c.wip_value, 0) : '—'}</td>}
+                        </tr>))}</tbody>
+                    <tfoot><tr className="bg-slate-100 border-t-2 border-slate-300 font-black text-slate-800 text-right tabular-nums align-top">
+                        <td className="px-3 py-1.5 text-left">Order<span className="block text-[11px] font-normal text-slate-500">shell + pocketing</span></td>
+                        <td className="px-2 py-1.5">{T.fabric_issued != null ? `${D3(T.fabric_issued)} ${T.uom}` : '—'}</td><td className="px-2 py-1.5">{fmt(T.ordered, 0)}</td><td className="px-2 py-1.5">{fmt(T.cut, 0)}</td>
+                        {st.map(s => <td key={s.id} className="px-2 py-1.5">{cell(s, T.stages[s.id])}</td>)}
+                        {anyPacked && <td className="px-2 py-1.5">{fmt(T.packed, 0)}</td>}<td className="px-2 py-1.5">{fmt(T.dispatched, 0)}</td>
+                        {prices && <td className="px-2 py-1.5">{T.wip_value != null ? fmt(T.wip_value, 0) : '—'}</td>}
+                    </tr></tfoot>
+                </table>
+            </div>
+            <div className="mt-3 grid grid-cols-1 lg:grid-cols-5 gap-3">
+                <div className="lg:col-span-3 bg-white border border-slate-200 rounded-xl p-4">
+                    <h3 className="font-black text-slate-900">{prices && T.value != null ? `Where the ${inr(T.value)} of fabric is now` : 'Where the garments are now'}</h3>
+                    <p className="mb-2 text-xs text-slate-500">Each cut garment at the furthest stage it has cleared{prices ? ' × its colour\'s fabric ₹ a garment (shell + pocketing, issue-slip basis)' : ''}.</p>
+                    <div className="grid gap-x-3 gap-y-1.5 items-center text-[13px]" style={{ gridTemplateColumns: 'minmax(200px, 1.3fr) minmax(0, 1fr) 70px' + (prices ? ' 90px' : '') }}>
+                        {places.map(p => (<div key={p.key} className="contents" title={`${p.label}: ${fmt(p.garments, 0)} garments${prices && p.value != null ? `, ${inr(p.value)}` : ''}`}>
+                            <span className={p.not_recorded ? 'text-slate-500 italic' : 'text-slate-800'}>{p.label}</span>
+                            <div className="h-3 bg-slate-50 rounded-sm" aria-hidden="true"><div className="h-full rounded-r" style={{ width: `${(prices ? p.value || 0 : p.garments) / max * 100}%`, background: p.key === 'dispatched' ? '#0F9F6E' : p.not_recorded ? 'repeating-linear-gradient(45deg, #94A3B8 0 3px, #E2E8F0 3px 6px)' : '#4F6BD8' }} /></div>
+                            <span className="text-right tabular-nums text-slate-600">{fmt(p.garments, 0)}</span>
+                            {prices && <span className="text-right tabular-nums font-semibold text-slate-900">{inr(p.value)}</span>}
+                        </div>))}
+                        <span className="font-black text-slate-900 pt-1.5 border-t border-slate-200">Total</span><span className="pt-1.5 border-t border-slate-200" />
+                        <span className="text-right tabular-nums font-black pt-1.5 border-t border-slate-200">{fmt(places.reduce((a, p) => a + p.garments, 0), 0)}</span>
+                        {prices && <span className="text-right tabular-nums font-black pt-1.5 border-t border-slate-200">{inr(shown)}</span>}
+                    </div>
+                </div>
+                <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-4">
+                    <h3 className="font-black text-slate-900">{fl.dispatches.length ? 'Dispatch notes' : 'What the trail can\'t see'}</h3>
+                    {fl.dispatches.length > 0 && <ul className="mt-1 mb-2 text-xs divide-y divide-slate-100">{fl.dispatches.map(d => <li key={d.id} className="py-1 flex justify-between gap-2">
+                        <span><b className="text-slate-800">{d.dispatch_no}</b> · {day(d.dispatch_date)}{d.vehicle_no ? ` · ${d.vehicle_no}` : ''}{d.lr_no ? ` · LR ${d.lr_no}` : ''}{d.status !== 'DISPATCHED' ? ` · ${String(d.status).toLowerCase()}` : ''}</span><span className="tabular-nums font-semibold">{fmt(d.qty, 0)}</span></li>)}
+                        <li className="py-1 flex justify-between font-black text-slate-800"><span>{fl.dispatches.length} note(s)</span><span className="tabular-nums">{fmt(fl.dispatches.reduce((a, d) => a + d.qty, 0), 0)}</span></li></ul>}
+                    <div className="space-y-1.5">{fl.notes.map((n, i) => <p key={i} className={`pl-2.5 border-l-4 text-[13px] ${NOTE[n.tone] || NOTE.info}`}>{n.text}</p>)}</div>
+                </div>
+            </div>
+        </section>);
+}
+
+// The chain carried on past cutting: each stage of the route for this fabric's colours, then the dispatch notes.
+function ChainOnward({ t, flow, Step }) {
+    if (!flow?.stages?.length) return null;
+    const ids = new Set((t.cut?.colours || []).map(c => c.colour_id));
+    const cols = flow.colours.filter(c => ids.has(c.colour_id));
+    if (!cols.length) return null;
+    const cut = cols.reduce((a, c) => a + c.cut, 0), ordered = cols.reduce((a, c) => a + c.ordered, 0);
+    const sum = (sid, k) => cols.reduce((a, c) => a + (c.stages[sid]?.[k] || 0), 0);
+    const out = cols.reduce((a, c) => a + c.dispatched, 0);
+    const notes = flow.dispatches.map(d => ({ ...d, mine: Object.entries(d.by_colour || {}).filter(([k]) => ids.has(k)).reduce((a, [, n]) => a + n, 0) })).filter(d => d.mine > 0);
+    return (<>
+        {flow.stages.slice(1).map((s, i) => { const done = sum(s.id, 'done'), rw = sum(s.id, 'rework'), rp = sum(s.id, 'repaired');
+            return (<Step key={s.id} n={9 + i} name={s.name} value={!s.recorded_anywhere ? '—' : `${fmt(done, 0)} of ${fmt(cut, 0)}`} dashed={!s.recorded_anywhere}>
+                {!s.recorded_anywhere ? <p>not recorded in 3.0 — for any order</p> : <>
+                    {cut - done > 0 && <p>{fmt(cut - done, 0)} not through yet</p>}
+                    {rw > 0 && <p className="text-orange-700">{fmt(rw, 0)} in rework</p>}{rp > 0 && <p>{fmt(rp, 0)} repaired on the way</p>}
+                    {s.first_at && <p className="text-slate-500">checks on the order {day(s.first_at)} – {day(s.last_at)}</p>}</>}
+            </Step>); })}
+        <Step n={8 + flow.stages.length} name="Dispatched" value={`${fmt(out, 0)} of ${fmt(ordered, 0)}`} dashed={!notes.length}>
+            {notes.length ? notes.map(d => <p key={d.id}>{d.dispatch_no} · {day(d.dispatch_date)} · {fmt(d.mine, 0)}{d.vehicle_no ? ` · ${d.vehicle_no}` : ''}{d.lr_no ? ` · LR ${d.lr_no}` : ''}</p>) : <p>no dispatch note yet</p>}
+            {flow.dispatched_unchecked && <p className="text-orange-700">{fmt(flow.dispatched_unchecked.garments, 0)} on the order left without the {flow.dispatched_unchecked.stage.toLowerCase()} check</p>}
+        </Step>
+    </>);
 }
 
 const sticky = 'sticky left-0 z-[1]';
@@ -564,6 +712,22 @@ function download(data, detail, prices) {
         Billed: t.totals.billed, 'Not billed': t.totals.unbilled, Invoices: t.invoices.map(i => i.invoice_no).join(', '), Reserved: t.totals.reserved,
         Issued: t.totals.issued, Returned: t.totals.returned, 'Net issued': t.totals.net, Slips: t.slips.map(sl => sl.issue_no).join(', '),
         'Garments cut': t.totals.garments_cut, 'A garment': t.totals.per_garment, 'Still at cutting': t.totals.at_cutting }))), 'Trail');
+    // By colour and cut → dispatched (22 Dec 2026, phase 3)
+    if (data.by_colour?.rows?.length) { const bc = data.by_colour, sh = (x) => x?.[0];
+        const rowOf = (r, label) => ({ Colour: label || r.colour, 'Shell fabric': label ? '' : (r.shells || []).map(x => x.label).join(', '), Ordered: r.ordered, Cut: r.cut, 'Cut − ordered': r.diff,
+            'Shell a garment': label ? r.shell?.per_garment ?? '' : sh(r.shells)?.per_garment ?? '', 'Shell BOM a garment': label ? r.shell?.bom_per_garment ?? '' : sh(r.shells)?.bom_per_garment ?? '',
+            'Pocketing a garment': label ? r.support?.per_garment ?? '' : (r.supports || []).reduce((a, x) => a + (x.per_garment || 0), 0) || '',
+            'Pocketing BOM a garment': label ? r.support?.bom_per_garment ?? '' : (r.supports || []).reduce((a, x) => a + (x.bom_per_garment || 0), 0) || '',
+            ...(prices ? { 'Fabric ₹ a garment': r.value_per_garment ?? '', 'Planned ₹ a garment': r.planned_per_garment_value ?? '' } : {}), Why: label ? '' : r.why.join('; ') });
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...bc.rows.map(r => rowOf(r)), rowOf(bc.total, 'Order')]), 'By colour'); }
+    if (data.flow?.stages?.length) { const fl = data.flow;
+        const rowOf = (c, label) => ({ Colour: label || c.colour, 'Fabric issued (shell)': label ? fl.total.fabric_issued ?? '' : c.fabric_issued.reduce((a, x) => a + (x.qty || 0), 0), Ordered: c.ordered, Cut: c.cut,
+            ...Object.fromEntries(fl.stages.flatMap((st, i) => [[stageHead(st, i), st.recorded_anywhere ? (c.stages[st.id]?.done || 0) : 'not recorded'], [`${st.name} — in rework`, c.stages[st.id]?.rework || 0]])),
+            Packed: c.packed, Dispatched: c.dispatched, ...(prices ? { 'Fabric ₹ in WIP': c.wip_value ?? '' } : {}) });
+        const places = fl.places.map(p => ({ Colour: `Now: ${p.label}`, Cut: p.garments, ...(prices ? { 'Fabric ₹ in WIP': p.value ?? '' } : {}) }));
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...fl.colours.map(c => rowOf(c)), rowOf({ ...fl.total, stages: fl.total.stages, wip_value: fl.total.wip_value }, 'Order'), {}, ...places, {},
+            ...fl.dispatches.map(d => ({ Colour: `${d.dispatch_no} · ${String(d.dispatch_date).slice(0, 10)}${d.vehicle_no ? ` · ${d.vehicle_no}` : ''}${d.lr_no ? ` · LR ${d.lr_no}` : ''}`, Dispatched: d.qty })),
+            ...fl.notes.map(n => ({ Colour: n.text }))]), 'Cut to dispatch'); }
     if (data.fabric.samples.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data.fabric.samples.map(x => ({ Fabric: x.label, Requests: x.requests, Unit: x.uom, Issued: x.issued, Returned: x.returned, Net: x.net, ...(prices ? { Rate: x.rate, '₹': x.net_value } : {}) }))), 'Sample fabric');
     addTrimSheets(wb, data.trims, prices);
     if (detail && !detail.failed) {
