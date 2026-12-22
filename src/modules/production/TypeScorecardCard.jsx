@@ -97,6 +97,15 @@ export default function TypeScorecardCard({
     const dhu = totals.dhu;
     const totalOutput = totals.total_output ?? 0;
     const maxDayOutput = byDay.reduce((m, d) => Math.max(m, d.total_output), 0);
+    // 2.0 + 3.0 (22 Dec 2026): the output adds both systems' checks; show where it came from
+    const v2Out = totals.v2_output ?? totalOutput;
+    const v3Out = totals.v3_output ?? 0;
+    const lineSum = (k) => byLine.reduce((s, l) => s + (l[k] || 0), 0);
+    // Piece stages in garments (22 Dec 2026: BF, then cutting and preparatory): output is complete garments, pieces shown beside; targets stay on pieces
+    const unit = totals.output_unit || 'pieces';
+    const inSets = totals.output_pieces != null;
+    const lineTargetBase = inSets ? lineSum('pieces') : lineSum('actual');
+    const lineTargetSum = lineSum('target_quantity');
 
     return (
         <div className="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden">
@@ -113,10 +122,22 @@ export default function TypeScorecardCard({
 
                     <div className="flex items-center gap-6">
                         <div className="text-center">
-                            <p className="text-xs text-gray-500 uppercase tracking-wide mb-0.5">Output</p>
+                            <p className="text-xs text-gray-500 uppercase tracking-wide mb-0.5">Output · {unit}</p>
                             <span className="text-2xl font-black text-white tabular-nums">
                                 {totalOutput.toLocaleString()}
                             </span>
+                            {totalOutput > 0 && (
+                                <p className="text-[11px] text-gray-500 tabular-nums mt-0.5"
+                                   title="2.0 checks + 3.0 checks in this period">
+                                    {v3Out > 0 && v2Out > 0 ? `2.0 ${v2Out.toLocaleString()} · 3.0 ${v3Out.toLocaleString()}` : v3Out > 0 ? 'all 3.0' : 'all 2.0'}
+                                </p>
+                            )}
+                            {inSets && (
+                                <p className="text-[11px] text-gray-500 tabular-nums"
+                                   title="A garment counts once every part this stage checks is approved; pieces are every part checked">
+                                    {totals.output_pieces.toLocaleString()} pieces
+                                </p>
+                            )}
                         </div>
                         <div className="text-center">
                             <p className="text-xs text-gray-500 uppercase tracking-wide mb-0.5">DHU</p>
@@ -167,7 +188,7 @@ export default function TypeScorecardCard({
 
                 {mergedParts.length === 0 ? (
                     <p className="text-base text-gray-600 italic py-2">
-                        No daily targets set for this period.
+                        No daily targets set for this period{v3Out > 0 ? ' — 3.0 line targets are not set up yet; output above is actual.' : '.'}
                     </p>
                 ) : (
                     mergedParts.map((part, i) => (
@@ -196,7 +217,7 @@ export default function TypeScorecardCard({
                             <thead>
                                 <tr className="text-[11px] text-gray-600 uppercase tracking-widest">
                                     <th className="pb-2 font-bold">Line</th>
-                                    <th className="pb-2 font-bold text-right">Output</th>
+                                    <th className="pb-2 font-bold text-right">Output ({unit})</th>
                                     <th className="pb-2 font-bold text-right">vs Target</th>
                                     <th className="pb-2 font-bold text-right">Defects</th>
                                     <th className="pb-2 font-bold text-right">DHU</th>
@@ -208,6 +229,9 @@ export default function TypeScorecardCard({
                                         <td className="py-2.5 text-sm font-bold text-white">{l.line_name}</td>
                                         <td className="py-2.5 text-sm text-gray-300 text-right tabular-nums">
                                             {l.actual.toLocaleString()}
+                                            {l.pieces != null && (
+                                                <span className="block text-[11px] text-gray-600">{l.pieces.toLocaleString()} pcs</span>
+                                            )}
                                         </td>
                                         <td className="py-2.5 text-right tabular-nums">
                                             {l.achievement_pct != null ? (
@@ -218,7 +242,7 @@ export default function TypeScorecardCard({
                                                 <span className="text-sm text-gray-700">—</span>
                                             )}
                                             <span className="text-[11px] text-gray-700 ml-1">
-                                                ({l.target_quantity.toLocaleString()} target)
+                                                ({l.target_quantity.toLocaleString()}{inSets ? ' pcs' : ''} target)
                                             </span>
                                         </td>
                                         <td className="py-2.5 text-sm text-right tabular-nums"
@@ -233,6 +257,38 @@ export default function TypeScorecardCard({
                                     </tr>
                                 ))}
                             </tbody>
+                            <tfoot>
+                                <tr className="border-t-2 border-gray-800">
+                                    <td className="py-2.5 text-sm font-black text-gray-400">Total</td>
+                                    <td className="py-2.5 text-sm font-black text-white text-right tabular-nums">
+                                        {lineSum('actual').toLocaleString()}
+                                        {inSets && (
+                                            <span className="block text-[11px] text-gray-600 font-normal">{lineSum('pieces').toLocaleString()} pcs</span>
+                                        )}
+                                    </td>
+                                    <td className="py-2.5 text-right tabular-nums">
+                                        {lineTargetSum > 0 ? (
+                                            <span className="text-sm font-black" style={{ color: pctColor(Math.round(lineTargetBase * 100 / lineTargetSum)) }}>
+                                                {Math.round(lineTargetBase * 100 / lineTargetSum)}%
+                                            </span>
+                                        ) : (
+                                            <span className="text-sm text-gray-700">—</span>
+                                        )}
+                                        <span className="text-[11px] text-gray-700 ml-1">
+                                            ({lineTargetSum.toLocaleString()}{inSets ? ' pcs' : ''} target)
+                                        </span>
+                                    </td>
+                                    <td className="py-2.5 text-sm font-black text-right tabular-nums"
+                                        style={{ color: lineSum('total_defects') > 0 ? '#f87171' : '#4b5563' }}>
+                                        {lineSum('total_defects').toLocaleString()}
+                                    </td>
+                                    <td className="py-2.5 text-right tabular-nums">
+                                        <span className="text-sm font-black" style={{ color: dhu != null ? dhuColor(dhu) : '#4b5563' }}>
+                                            {dhu != null ? fmt2(dhu) : '—'}
+                                        </span>
+                                    </td>
+                                </tr>
+                            </tfoot>
                         </table>
                     </div>
                 </div>
@@ -249,7 +305,7 @@ export default function TypeScorecardCard({
                             return (
                                 <div
                                     key={d.date}
-                                    title={`${d.date} — ${d.total_output.toLocaleString()} pcs`}
+                                    title={`${d.date} — ${d.total_output.toLocaleString()} ${unit}${d.pieces != null ? ` (${d.pieces.toLocaleString()} pieces)` : ''}${(d.lines || []).map(l => `\n${l.line_name}: ${l.output.toLocaleString()}`).join('')}`}
                                     className="flex-1 rounded-t bg-indigo-500/70 hover:bg-indigo-400 transition-colors"
                                     style={{ height: `${h}%` }}
                                 />

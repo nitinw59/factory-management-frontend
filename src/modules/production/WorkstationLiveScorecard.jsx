@@ -80,6 +80,7 @@ const LiveBadge = ({ live }) => (
 export default function WorkstationLiveScorecard() {
     const [rows, setRows]       = useState(null);
     const [loading, setLoading] = useState(true);
+    const [forbidden, setForbidden] = useState(false);   // roles without the live table (merchandiser on 3.0's Production dashboard, 22 Dec 2026)
 
     const [rowOrder, setRowOrder] = useState([]); // workstation_id[] as strings
     const [colOrder, setColOrder] = useState(() => {
@@ -102,7 +103,7 @@ export default function WorkstationLiveScorecard() {
     const fetchRows = useCallback(() => {
         productionManagerApi.getWorkstationLiveScorecard()
             .then(res => setRows(res.data))
-            .catch(err => console.error('[WorkstationLiveScorecard] fetch error', err))
+            .catch(err => { if (err?.response?.status === 403) setForbidden(true); else console.error('[WorkstationLiveScorecard] fetch error', err); })
             .finally(() => setLoading(false));
     }, []);
 
@@ -188,6 +189,7 @@ export default function WorkstationLiveScorecard() {
         if (rows) setRowOrder(rows.map(r => String(r.workstation_id)));
     };
 
+    if (forbidden) return null;
     if (loading && !rows) {
         return (
             <div className="bg-gray-900 border border-gray-800 rounded-2xl p-8 text-center text-gray-600">

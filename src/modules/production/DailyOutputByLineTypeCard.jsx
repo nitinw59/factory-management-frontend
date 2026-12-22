@@ -3,11 +3,42 @@
 // range by getRangeSummary) and pivots them into a single date × type grid —
 // no new backend endpoint, just the same per-type call the rest of this page
 // already makes, once per type instead of once for the selected type.
+// No Total column (owner 22 Dec 2026: "remove total column it is useless") — the types count different things
+// (pieces at one stage, garments at another), so a sum across them means nothing; each column keeps its Total row.
+
+import { useState } from 'react';
+
+// Hover a cell → each line's output that day (owner 22 Dec 2026: "on mouse hover on each cell show each line output");
+// the Total row → each line's output for the period. Fixed position, so the table's scroll box doesn't clip it.
+function LinesTip({ tip }) {
+    if (!tip) return null;
+    const below = tip.top < 180;
+    const total = tip.lines.reduce((s, l) => s + l.output, 0);
+    return (
+        <div role="tooltip" className="fixed z-50 pointer-events-none bg-gray-950 border border-gray-700 rounded-lg shadow-xl px-3 py-2 min-w-[200px]"
+             style={{ left: tip.right, top: below ? tip.bottom + 6 : tip.top - 6, transform: `translate(-100%, ${below ? '0' : '-100%'})` }}>
+            <p className="text-[11px] font-bold text-gray-400 mb-1 whitespace-nowrap">{tip.title}</p>
+            {tip.lines.length === 0 ? <p className="text-xs text-gray-600">No output</p> : (
+                <table className="w-full text-xs tabular-nums">
+                    <tbody>
+                        {tip.lines.map(l => (
+                            <tr key={l.line_name}><td className="pr-4 py-0.5 text-gray-300 whitespace-nowrap">{l.line_name}</td><td className="text-right text-white font-bold">{l.output.toLocaleString()}</td></tr>
+                        ))}
+                    </tbody>
+                    {tip.lines.length > 1 && (
+                        <tfoot><tr className="border-t border-gray-800"><td className="pr-4 pt-1 text-gray-500 font-bold">Total</td><td className="pt-1 text-right text-indigo-300 font-black">{total.toLocaleString()}</td></tr></tfoot>
+                    )}
+                </table>
+            )}
+        </div>
+    );
+}
 
 const fmtDate = (iso) =>
     new Date(iso + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 
-export default function DailyOutputByLineTypeCard({ lineTypes = [], seriesByType, loading }) {
+export default function DailyOutputByLineTypeCard({ lineTypes = [], seriesByType, unitByType = {}, loading }) {
+    const [tip, setTip] = useState(null);
     if (loading && !seriesByType) {
         return (
             <div className="bg-gray-900 border border-gray-800 rounded-2xl p-8 text-center text-gray-600">
@@ -36,8 +67,17 @@ export default function DailyOutputByLineTypeCard({ lineTypes = [], seriesByType
     };
 
     const columnTotal = (typeId) => (seriesByType[typeId] || []).reduce((s, d) => s + (d.total_output || 0), 0);
-    const rowTotal = (date) => lineTypes.reduce((s, t) => s + valueAt(t.id, date), 0);
-    const grandTotal = lineTypes.reduce((s, t) => s + columnTotal(t.id), 0);
+    const linesAt = (typeId, date) => (seriesByType[typeId] || []).find(d => d.date === date)?.lines || [];
+    const linesTotal = (typeId) => {
+        const m = new Map();
+        (seriesByType[typeId] || []).forEach(d => (d.lines || []).forEach(l => m.set(l.line_name, (m.get(l.line_name) || 0) + l.output)));
+        return [...m].map(([line_name, output]) => ({ line_name, output }));
+    };
+    const unitOf = (t) => (unitByType[t.id] ? ` · ${unitByType[t.id]}` : '');
+    const show = (e, title, lines) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        setTip({ top: r.top, bottom: r.bottom, right: r.right, title, lines });
+    };
 
     return (
         <div className="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden">
@@ -59,9 +99,13 @@ export default function DailyOutputByLineTypeCard({ lineTypes = [], seriesByType
                             <tr className="text-[11px] text-gray-600 uppercase tracking-widest">
                                 <th className="px-6 py-3 font-bold sticky left-0 bg-gray-900">Date</th>
                                 {lineTypes.map(t => (
-                                    <th key={t.id} className="px-4 py-3 font-bold text-right whitespace-nowrap">{t.type_name}</th>
+                                    <th key={t.id} className="px-4 py-3 font-bold text-right whitespace-nowrap">
+                                        {t.type_name}
+                                        {unitByType[t.id] && (
+                                            <span className="block text-[10px] font-normal normal-case tracking-normal text-gray-700">{unitByType[t.id]}</span>
+                                        )}
+                                    </th>
                                 ))}
-                                <th className="px-6 py-3 font-bold text-right">Total</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-800/60">
@@ -73,15 +117,14 @@ export default function DailyOutputByLineTypeCard({ lineTypes = [], seriesByType
                                     {lineTypes.map(t => {
                                         const v = valueAt(t.id, date);
                                         return (
-                                            <td key={t.id} className="px-4 py-2.5 text-sm text-right tabular-nums"
-                                                style={{ color: v > 0 ? '#d1d5db' : '#4b5563' }}>
+                                            <td key={t.id} className="px-4 py-2.5 text-sm text-right tabular-nums cursor-default hover:bg-gray-800/60"
+                                                style={{ color: v > 0 ? '#d1d5db' : '#4b5563' }}
+                                                onMouseEnter={e => show(e, `${t.type_name} — ${fmtDate(date)}${unitOf(t)}`, linesAt(t.id, date))}
+                                                onMouseLeave={() => setTip(null)}>
                                                 {v > 0 ? v.toLocaleString() : '—'}
                                             </td>
                                         );
                                     })}
-                                    <td className="px-6 py-2.5 text-sm font-black text-right tabular-nums text-indigo-400">
-                                        {rowTotal(date).toLocaleString()}
-                                    </td>
                                 </tr>
                             ))}
                         </tbody>
@@ -89,18 +132,18 @@ export default function DailyOutputByLineTypeCard({ lineTypes = [], seriesByType
                             <tr className="border-t-2 border-gray-800">
                                 <td className="px-6 py-3 text-sm font-black text-gray-400 sticky left-0 bg-gray-900">Total</td>
                                 {lineTypes.map(t => (
-                                    <td key={t.id} className="px-4 py-3 text-sm font-black text-right tabular-nums text-gray-300">
+                                    <td key={t.id} className="px-4 py-3 text-sm font-black text-right tabular-nums text-gray-300 cursor-default hover:bg-gray-800/60"
+                                        onMouseEnter={e => show(e, `${t.type_name} — whole period${unitOf(t)}`, linesTotal(t.id))}
+                                        onMouseLeave={() => setTip(null)}>
                                         {columnTotal(t.id).toLocaleString()}
                                     </td>
                                 ))}
-                                <td className="px-6 py-3 text-sm font-black text-right tabular-nums text-indigo-400">
-                                    {grandTotal.toLocaleString()}
-                                </td>
                             </tr>
                         </tfoot>
                     </table>
                 </div>
             )}
+            <LinesTip tip={tip} />
         </div>
     );
 }

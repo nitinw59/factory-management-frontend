@@ -137,7 +137,10 @@ function Sidebar({ me, approvals, onNavigate }) {
             // Two items can share a page (Requisitions / To order): the address's query decides which one is lit.
             const here = `${location.pathname}${location.search}`;
             const lit = n.to.includes('?') ? here === n.to : isActive && !NAV.some(x => !x.hidden && x.to !== n.to && x.to === here);
-            return linkCls({ isActive: lit });
+            // highlighted entry (Production dashboard, 22 Dec 2026): stands out until it is the open page
+            return n.highlight && !lit
+                ? 'flex items-center gap-2.5 px-3 py-1.5 mb-1 rounded-lg text-sm font-bold bg-amber-50 text-amber-800 ring-1 ring-amber-300 hover:bg-amber-100'
+                : `${linkCls({ isActive: lit })}${n.highlight ? ' mb-1 ring-1 ring-indigo-300' : ''}`;
         }}>
             <n.icon size={16} className="shrink-0" /> <span className="min-w-0 flex-1">{n.label}</span>
             {n.key === 'approvals' && approvals > 0 && <span className="text-[11px] font-black bg-rose-600 text-white rounded-full px-1.5 min-w-[20px] text-center">{approvals}</span>}

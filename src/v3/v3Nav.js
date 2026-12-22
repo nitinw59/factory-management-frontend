@@ -6,6 +6,9 @@ import { Home, Radar, Building2, Ruler, Network, MonitorSmartphone, Bug, Landmar
 
 export const NAV = [
     { section: 'Home' },
+    // Top of the menu, highlighted (owner 22 Dec 2026: "for admin, merchandiser, production add link to production
+    // dashboard on top before mywork and highlight") — the Detailed Scorecard, 2.0 + 3.0 output, inside 3.0.
+    { to: '/v3/production/scorecard', label: 'Production dashboard', icon: LayoutDashboard, key: 'production.scorecard', highlight: true, text: 'Output, DHU and defects per stage and line — 2.0 + 3.0, BF in garments' },
     { to: '/v3', label: 'My work', icon: Home, end: true, key: 'home', text: 'What is waiting for you' },
     { to: '/v3/problems', label: 'Problems & ideas', icon: LifeBuoy, key: 'problems', text: 'Report a problem or an idea; answers from the factory admin' },
     { to: '/v3/approvals', label: 'Approvals', icon: Inbox, key: 'approvals', text: 'Style BOMs, orders, requisitions and receipts waiting for your approval' },

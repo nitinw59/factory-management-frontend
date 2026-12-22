@@ -46,6 +46,7 @@ export default function ScorecardDetailedPage() {
     const [rangeSummary, setRangeSummary] = useState(null);
     const [salaryData,   setSalaryData]   = useState(null);
     const [salaryFailed, setSalaryFailed] = useState(false);
+    const [salaryHidden, setSalaryHidden] = useState(false);   // salary is HR's: a role without it (merchandiser) sees no card
     const [monthlyTarget, setMonthlyTarget] = useState(null);
     const [savingMonthlyTarget, setSavingMonthlyTarget] = useState(false);
 
@@ -53,6 +54,7 @@ export default function ScorecardDetailedPage() {
     // per-workstation scorecard is a self-contained widget (its own fetch +
     // live socket) — see WorkstationLiveScorecard.jsx.
     const [dailySeriesByType, setDailySeriesByType] = useState(null);
+    const [dailyUnitByType, setDailyUnitByType] = useState({});
 
     const [loading,     setLoading]     = useState(false);
     const [lastRefresh, setLastRefresh] = useState(null);
@@ -101,17 +103,22 @@ export default function ScorecardDetailedPage() {
                 // line type" grid doesn't need its own backend endpoint.
                 Promise.all(lineTypes.map(t =>
                     productionManagerApi.getRangeSummary({ start_date: sd, end_date: ed, line_type_id: t.id })
-                        .then(res => [t.id, res.data?.by_day || []])
-                        .catch(() => [t.id, []])
+                        .then(res => [t.id, res.data?.by_day || [], res.data?.totals?.output_unit])
+                        .catch(() => [t.id, [], null])
                 )),
             ]);
 
             setRangeSummary(rangeRes.status === 'fulfilled' ? rangeRes.value.data : null);
             setSalaryData(salaryRes.status === 'fulfilled' ? salaryRes.value.data : null);
             setSalaryFailed(salaryRes.status !== 'fulfilled');
+            setSalaryHidden(salaryRes.status !== 'fulfilled' && salaryRes.reason?.response?.status === 403);
             setMonthlyTarget(monthlyTargetRes.status === 'fulfilled' ? monthlyTargetRes.value.data : null);
             setDailySeriesByType(
-                dailyByTypeRes.status === 'fulfilled' ? Object.fromEntries(dailyByTypeRes.value) : null
+                dailyByTypeRes.status === 'fulfilled' ? Object.fromEntries(dailyByTypeRes.value.map(([id, days]) => [id, days])) : null
+            );
+            // the unit each type's output is counted in (BF in garments, 22 Dec 2026) — for the daily table's headers
+            setDailyUnitByType(
+                dailyByTypeRes.status === 'fulfilled' ? Object.fromEntries(dailyByTypeRes.value.map(([id, , u]) => [id, u])) : {}
             );
 
             setLastRefresh(new Date());
@@ -257,8 +264,8 @@ export default function ScorecardDetailedPage() {
                     </div>
                 )}
 
-                {/* Salary card — always visible, independent of line type */}
-                <div className="bg-gray-900 border border-gray-800 rounded-2xl p-6">
+                {/* Salary card — independent of line type; not shown to roles without HR data */}
+                {!salaryHidden && <div className="bg-gray-900 border border-gray-800 rounded-2xl p-6">
                     <div className="flex items-center justify-between flex-wrap gap-4">
                         <div>
                             <p className="text-xs text-gray-500 uppercase tracking-widest font-bold mb-1">
@@ -282,7 +289,7 @@ export default function ScorecardDetailedPage() {
                             </div>
                         )}
                     </div>
-                </div>
+                </div>}
 
                 {/* Merged production-type scorecard */}
                 {(!loading || rangeSummary) && (
@@ -300,6 +307,7 @@ export default function ScorecardDetailedPage() {
                     <DailyOutputByLineTypeCard
                         lineTypes={lineTypes}
                         seriesByType={dailySeriesByType}
+                        unitByType={dailyUnitByType}
                         loading={loading}
                     />
                 )}

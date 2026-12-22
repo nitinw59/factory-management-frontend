@@ -489,6 +489,7 @@ const appRoutes = (
           <Route path="production/claims" element={<V3ClaimsPage />} />
           <Route path="production/efficiency" element={<V3EfficiencyPage />} />
           <Route path="production/dashboard" element={<V3ProductionDashboardPage />} />
+          <Route path="production/scorecard" element={<ScorecardDetailedPage />} />   {/* Detailed Scorecard inside 3.0 — top of the menu (22 Dec 2026) */}
           <Route path="hr/production" element={<V3ProductionDashboardPage />} />   {/* the same dashboard from People (HR), 13 Dec 2026 */}
           <Route path="production/lost-time" element={<V3LostTimePage />} />
           <Route path="hr/absentees" element={<V3AbsenteesPage />} />
