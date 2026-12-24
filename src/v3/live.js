@@ -88,6 +88,7 @@ export function useV3Live(onChange, enabled = true, { minGapMs = 0 } = {}) {
         };
         subs.add(f);
         listeners.add(setUp);
+        setUp(connected);   // 24 Dec 2026: switched on after the socket was already open (e.g. by the Tagged bubble) — show Live, not Offline
         connect();
         return () => {
             clearTimeout(later);

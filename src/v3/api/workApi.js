@@ -10,6 +10,6 @@ export const workApi = {
     orderMessages: (id) => api.get(`/v3/orders/${id}/messages`),
     postOrderMessage: (id, body, { replyTo = null, mentionIds = [] } = {}) => api.post(`/v3/orders/${id}/messages`, { body, reply_to_id: replyTo, mention_ids: mentionIds }),
     chatPeople: () => api.get('/v3/chat/people'),       // who can be tagged (office users)
-    chatMentions: () => api.get('/v3/chat/mentions'),   // where I was tagged
+    chatMentions: (params) => api.get('/v3/chat/mentions', { params }),   // where I was tagged ({ unseen: 1 }: only the new ones — the Tagged bubble)
     readOrderMessages: (id, lastId) => api.post(`/v3/orders/${id}/messages/read`, { last_id: lastId }),
 };

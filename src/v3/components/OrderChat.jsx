@@ -6,9 +6,12 @@
 // right (badge + pulse while something is new), the chat floats above the page (closed on load: "always on loading page open floating
 // chatbox", then "revoke open by default on page load"); "add option to tag users and reply to message" — @ in the box lists the office users to tag (their My work
 // says so), Reply on a message quotes it; ?chat=<message id> opens the chat on that message (from Tagged in order chats).
+// 23 Dec 2026: `embedded` — the same chat inside the Tagged bubble (TagInbox) on any 3.0 page: no round button, always open, fills
+// its box, opens on `focusMessageId`, a Back arrow (onClose) and "Open the order page"; seeing it marks the order's chat read
+// (the tag "goes away once glanced at" — owner) and calls onSeen.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { MessageSquare, X, Send, CornerUpLeft, AtSign } from 'lucide-react';
+import { useSearchParams, Link } from 'react-router-dom';
+import { MessageSquare, X, Send, CornerUpLeft, AtSign, ArrowLeft, ExternalLink } from 'lucide-react';
 import { workApi } from '../api/workApi';
 import { apiError } from '../api/mastersApi';
 import { useV3Live } from '../live';
@@ -39,12 +42,13 @@ function Body({ m }) {
     );
 }
 
-export default function OrderChat({ orderId, orderNo }) {
+export default function OrderChat({ orderId, orderNo, embedded = false, focusMessageId = null, onClose, onSeen }) {
     const [params, setParams] = useSearchParams();
-    const focusId = params.get('chat');
+    const focusId = embedded ? focusMessageId : params.get('chat');
     const [d, setD] = useState(null);
     const [off, setOff] = useState(false);          // before migration 126: no chat box
-    const [open, setOpen] = useState(false);        // closed on load (owner asked for open on load, then "revoke open by default on page load")
+    const [openState, setOpen] = useState(false);   // closed on load (owner asked for open on load, then "revoke open by default on page load")
+    const open = embedded || openState;             // inside the Tagged bubble: always open
     const [text, setText] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -68,7 +72,7 @@ export default function OrderChat({ orderId, orderNo }) {
     const last = messages.length ? messages[messages.length - 1].id : null;
     // open and showing the latest: mark seen (no live signal — nobody else's screen changes)
     useEffect(() => {
-        if (open && last && d && Number(last) > Number(d.last_read_id)) workApi.readOrderMessages(orderId, last).then(() => setD(x => (x ? { ...x, last_read_id: last, unread: 0, unread_mentions: 0 } : x))).catch(() => {});
+        if (open && last && d && Number(last) > Number(d.last_read_id)) workApi.readOrderMessages(orderId, last).then(() => { setD(x => (x ? { ...x, last_read_id: last, unread: 0, unread_mentions: 0 } : x)); onSeen?.(orderId); }).catch(() => {});
     }, [open, last]); // eslint-disable-line react-hooks/exhaustive-deps
     const scrollTo = (id) => {
         const el = box.current?.querySelector(`[data-msg="${id}"]`);
@@ -82,7 +86,7 @@ export default function OrderChat({ orderId, orderNo }) {
     useEffect(() => {
         if (!focusId || !d) return;
         setOpen(true);
-        setTimeout(() => { scrollTo(focusId); const p = new URLSearchParams(params); p.delete('chat'); setParams(p, { replace: true }); }, 50);
+        setTimeout(() => { scrollTo(focusId); if (embedded) return; const p = new URLSearchParams(params); p.delete('chat'); setParams(p, { replace: true }); }, 50);
     }, [focusId, d]); // eslint-disable-line react-hooks/exhaustive-deps
     if (off) return null;
 
@@ -125,22 +129,24 @@ export default function OrderChat({ orderId, orderNo }) {
     return (
         <>
             {/* the button: always there, bottom right; amber with a count while something is new, "@" when you are tagged */}
-            <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} aria-label={`Order chat${orderNo ? ` ${orderNo}` : ''}${unread ? `, ${unread} new` : ''}`}
+            {!embedded && <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} aria-label={`Order chat${orderNo ? ` ${orderNo}` : ''}${unread ? `, ${unread} new` : ''}`}
                 title={`Order chat${orderNo ? ` · ${orderNo}` : ''} — ${count ? `${count} message${count === 1 ? '' : 's'}` : 'no messages yet'}${unread ? `, ${unread} new` : ''}${unreadTags ? `, you are tagged in ${unreadTags}` : ''}`}
                 className={`fixed bottom-5 right-5 z-40 h-14 w-14 rounded-full shadow-lg flex items-center justify-center text-white transition-transform hover:scale-105 ${unread ? 'bg-amber-500 hover:bg-amber-600' : 'bg-indigo-600 hover:bg-indigo-700'}`}>
                 {unread > 0 && !open && <span className="absolute inset-0 rounded-full bg-amber-400 animate-ping opacity-40" aria-hidden="true" />}
                 {open ? <X size={24} /> : <MessageSquare size={24} />}
                 {unread > 0 && <span className="absolute -top-1 -right-1 min-w-[22px] h-[22px] px-1 rounded-full bg-rose-600 text-white text-[11px] font-black flex items-center justify-center ring-2 ring-white">{unreadTags ? '@' : ''}{unread > 99 ? '99+' : unread}</span>}
-            </button>
+            </button>}
             {open && (
-                <div className="fixed bottom-24 right-5 z-40 w-[min(400px,calc(100vw-2.5rem))] h-[min(560px,calc(100vh-8rem))] flex flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl" role="dialog" aria-label="Order chat">
-                    <div className="flex items-center gap-2 px-4 py-3 rounded-t-2xl bg-indigo-600 text-white">
-                        <MessageSquare size={17} />
+                <div className={embedded ? 'h-full min-h-0 flex flex-col bg-white' : 'fixed bottom-24 right-5 z-40 w-[min(400px,calc(100vw-2.5rem))] h-[min(560px,calc(100vh-8rem))] flex flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl'} role="dialog" aria-label="Order chat">
+                    <div className={`flex items-center gap-2 px-4 py-3 bg-indigo-600 text-white ${embedded ? '' : 'rounded-t-2xl'}`}>
+                        {embedded ? <button type="button" onClick={onClose} aria-label="Back to your tags" title="Back to your tags" className="-ml-1 p-1 rounded hover:bg-indigo-500"><ArrowLeft size={17} /></button> : <MessageSquare size={17} />}
                         <div className="min-w-0">
-                            <p className="font-black leading-tight truncate">Order chat{orderNo ? ` · ${orderNo}` : ''}</p>
+                            <p className="font-black leading-tight truncate">{embedded ? 'Chat' : 'Order chat'}{orderNo ? ` · ${orderNo}` : ''}</p>
                             <p className="text-[11px] text-indigo-100">{count ? `${count.toLocaleString('en-IN')} message${count === 1 ? '' : 's'}` : 'no messages yet'} · everyone in the app can read and write · @ to tag</p>
                         </div>
-                        <button type="button" onClick={() => setOpen(false)} aria-label="Close the chat" className="ml-auto p-1 rounded hover:bg-indigo-500"><X size={18} /></button>
+                        {embedded
+                            ? <Link to={`/v3/planning/orders/${orderId}?tab=TRIM${focusMessageId ? `&chat=${focusMessageId}` : ''}`} onClick={onClose} title="Open the order page (Order BOM) with this chat" className="ml-auto shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-bold hover:bg-indigo-500"><ExternalLink size={13} /> Order page</Link>
+                            : <button type="button" onClick={() => setOpen(false)} aria-label="Close the chat" className="ml-auto p-1 rounded hover:bg-indigo-500"><X size={18} /></button>}
                     </div>
                     <div ref={box} className="flex-1 overflow-y-auto px-3 py-2 space-y-2 bg-slate-50">
                         {!d && !error && <p className="text-sm text-slate-400 py-2">Loading…</p>}
