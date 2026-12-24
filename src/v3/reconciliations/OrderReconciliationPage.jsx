@@ -15,10 +15,16 @@
 // consumed / short / end-bit columns here (Cutting → the order line keeps them for the production team).
 // 22 Dec 2026, phase 1 of the redesign (owner: "only values, no explanation, no trail" → "build phase 1 first"): header chips, In
 // short, cost sheet (planned = BOM × PO rate), where the difference came from, actions by department; the tables below are the detail.
+// 23 Dec 2026, phase 4 ("build phase 4"): approved as at — the price roles' approver (factory admin, merchandiser, accountant)
+// approves the figures on screen; the server keeps them whole (refused if they moved since the page opened). The live page shows the
+// approval and whether its figures still match; an approved copy opens read-only (?copy=id) with the same drill-downs, Excel and
+// print. Print is now an A4 PDF (orderReconPdf.js) — letterhead, the answer, the trail, sign-off boxes, stamped unless approved.
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import * as XLSX from 'xlsx';
-import { AlertTriangle, Download, Printer } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Download, Printer } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import { downloadOrderReconPdf } from './orderReconPdf';
 import { reconciliationsApi } from '../api/reconciliationsApi';
 import { apiError } from '../api/mastersApi';
 import { PageHeader, ErrorBox, Loading } from '../components/ui';
@@ -41,19 +47,39 @@ export default function OrderReconciliationPage() {
     const [params, setParams] = useSearchParams();
     const orderId = params.get('order') || '';
     const assume = params.get('assume') === '1';
+    const copyId = params.get('copy') || '';   // an approved copy, read-only (23 Dec 2026)
+    const { user } = useAuth();
     const [orders, setOrders] = useState(null);
     const [data, setData] = useState(null);
     const [detail, setDetail] = useState(null);
+    const [copy, setCopy] = useState(null);     // the approved copy shown (its approval record)
+    const [live, setLive] = useState(null);     // with a copy shown: the live answer, to compare
+    const [perm, setPerm] = useState(null);
+    const [tick, setTick] = useState(0);        // reload after approving / withdrawing
+    const [printing, setPrinting] = useState(false);
     const [error, setError] = useState('');
     const [drill, setDrill] = useState(null);   // { part, section, col, title, flagged }
-    const set = (o, a) => setParams({ ...(o ? { order: o } : {}), ...(a ? { assume: '1' } : {}) });
-    useEffect(() => { reconciliationsApi.materialOrders().then(r => setOrders(r.data)).catch(err => setError(apiError(err, 'Failed to load the orders.'))); }, []);
+    const set = (o, a, c) => setParams({ ...(o ? { order: o } : {}), ...(a ? { assume: '1' } : {}), ...(c ? { copy: c } : {}) });
+    useEffect(() => { reconciliationsApi.materialOrders().then(r => setOrders(r.data)).catch(err => setError(apiError(err, 'Failed to load the orders.'))); }, [tick]);
+    useEffect(() => { reconciliationsApi.permissions().then(r => setPerm(r.data)).catch(() => setPerm({})); }, []);
     useEffect(() => {
-        setData(null); setDetail(null); setError(''); setDrill(null);
+        setData(null); setDetail(null); setError(''); setDrill(null); setCopy(null); setLive(null);
         if (!orderId) return;
+        if (copyId) {
+            reconciliationsApi.orderApproval(orderId, copyId).then(r => {
+                setCopy(r.data.approval); setData(r.data.material); setDetail(r.data.detail || { failed: true });
+                reconciliationsApi.orderMaterial(orderId, r.data.approval.assume_kits).then(x => setLive(x.data)).catch(() => {});
+            }).catch(err => setError(apiError(err, 'Failed to load the approved copy.')));
+            return;
+        }
         reconciliationsApi.orderMaterial(orderId, assume).then(r => setData(r.data)).catch(err => setError(apiError(err, 'Failed to load.')));
         reconciliationsApi.orderMaterialDetail(orderId, assume).then(r => setDetail(r.data)).catch(() => setDetail({ failed: true }));
-    }, [orderId, assume]);
+    }, [orderId, assume, copyId, tick]);
+    const print = async () => {
+        setPrinting(true);
+        try { await downloadOrderReconPdf({ data, detail, prices, copy, approval: copy ? null : data.approval, assume: copy ? copy.assume_kits : assume, printedBy: user?.name || user?.email || '' }); }
+        catch (e) { setError(`Could not make the PDF: ${e.message}`); } finally { setPrinting(false); }
+    };
     const open = (part) => (section, col, title, flagged) => setDrill({ part, section, col, title: title || FIG[col] || col, flagged });
     const D = (part) => (detail && !detail.failed ? detail[part] : null);
     const m = data?.money;
@@ -63,18 +89,20 @@ export default function OrderReconciliationPage() {
             <div className="flex flex-wrap items-center gap-2 mb-3 print:hidden">
                 <select className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white min-w-[340px]" value={orderId} onChange={e => set(e.target.value, assume)} aria-label="Sales order">
                     <option value="">{orders ? '— pick a sales order —' : 'Loading…'}</option>
-                    {(orders || []).map(o => <option key={o.id} value={o.id}>{o.order_no} · {o.customer} · {o.batches} batch(es), {o.kits} kit(s){o.fabric_report ? ` · fabric report ${o.fabric_report.toLowerCase().replace('_', ' ')}` : ''}</option>)}
+                    {(orders || []).map(o => <option key={o.id} value={o.id}>{o.order_no} · {o.customer} · {o.batches} batch(es), {o.kits} kit(s){o.fabric_report ? ` · fabric report ${o.fabric_report.toLowerCase().replace('_', ' ')}` : ''}{o.cost_approved_version ? ` · cost approved v${o.cost_approved_version}` : ''}</option>)}
                 </select>
-                <label className="inline-flex items-center gap-1.5 text-sm text-slate-700" title="For trim kits never handed in 3.0 (trims given out another way): handed = the kit. A report only — nothing is saved, no stock moves.">
-                    <input type="checkbox" checked={assume} onChange={e => set(orderId, e.target.checked)} /> Count kits not handed in 3.0 as handed in full</label>
+                {!copyId && <label className="inline-flex items-center gap-1.5 text-sm text-slate-700" title="For trim kits never handed in 3.0 (trims given out another way): handed = the kit. A report only — nothing is saved, no stock moves.">
+                    <input type="checkbox" checked={assume} onChange={e => set(orderId, e.target.checked)} /> Count kits not handed in 3.0 as handed in full</label>}
                 {data && <div className="ml-auto flex items-center gap-3">
-                    <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1 text-sm font-bold text-indigo-700"><Printer size={15} /> Print</button>
-                    <button type="button" onClick={() => download(data, detail, prices)} className="inline-flex items-center gap-1 text-sm font-bold text-indigo-700"><Download size={15} /> Excel{detail && !detail.failed ? ' (with every row)' : ''}</button>
+                    <button type="button" onClick={print} disabled={printing} className="inline-flex items-center gap-1 text-sm font-bold text-indigo-700 disabled:opacity-50" title="A4 PDF for the file — the approved copy, or the live figures stamped as not approved"><Printer size={15} /> {printing ? 'Making the PDF…' : 'Print (A4 PDF)'}</button>
+                    <button type="button" onClick={() => download(data, detail, prices, copy)} className="inline-flex items-center gap-1 text-sm font-bold text-indigo-700"><Download size={15} /> Excel{detail && !detail.failed ? ' (with every row)' : ''}</button>
                 </div>}
             </div>
             <ErrorBox text={error} />
             {!orderId ? <p className="text-sm text-slate-500 bg-white border border-slate-200 rounded-xl px-4 py-8 text-center">Pick a sales order.</p> : !data ? (!error && <Loading />) : (<>
-                <OrderHeader data={data} detail={detail} assume={assume} />
+                <OrderHeader data={data} detail={detail} assume={copy ? copy.assume_kits : assume} copy={copy} />
+                <ApprovalBar key={`${orderId}:${copyId}:${tick}`} data={data} detail={detail} copy={copy} live={live} prices={prices} canApprove={Boolean(perm?.approve_cost)} assume={assume} orderId={orderId}
+                    onChanged={() => setTick(t => t + 1)} openCopy={(id) => set(orderId, false, id)} toLive={() => set(orderId, copy?.assume_kits)} />
                 <nav className="sticky top-0 z-10 -mx-1 px-1 py-1.5 mb-3 bg-slate-50/95 backdrop-blur flex flex-wrap gap-x-4 gap-y-1 text-sm font-bold text-indigo-700 print:hidden">
                     {prices && data.story && <a href="#in-short">In short</a>}{prices && data.cost_sheet && <a href="#cost-sheet">Cost sheet</a>}<a href="#actions">Actions{detail?.investigation ? ` (${detail.investigation.findings.length})` : ''}</a>{data.by_colour?.rows?.length > 0 && <a href="#by-colour">By colour</a>}{data.trail && Object.keys(data.trail).length > 0 && <a href="#trail">Trail</a>}{data.flow?.stages?.length > 0 && <a href="#flow">Cut → dispatched</a>}<a href="#fabric">Fabric ({data.fabric.fabrics.length})</a>{data.fabric.supply && Object.keys(data.fabric.supply).length > 0 && <a href="#billing">Received → billed → issued</a>}<a href="#trims">Trims ({data.trims.items.length})</a>
                 </nav>
@@ -124,13 +152,14 @@ const pctS = (v) => (v == null ? '—' : `${v > 0.05 ? '+' : v < -0.05 ? '−' :
 const diffTone = (v) => (v > 0.5 ? 'text-orange-700' : v < -0.5 ? 'text-sky-700' : 'text-slate-500');
 const Chip = ({ tone, title, children }) => <span title={title} className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${tone === 'amber' ? 'bg-amber-50 text-amber-900 border-amber-200' : tone === 'green' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-white text-slate-700 border-slate-200'}`}>{children}</span>;
 
-function OrderHeader({ data, detail, assume }) {
+function OrderHeader({ data, detail, assume, copy }) {
     const o = data.order, f = data.fabric;
     const kits = data.trims.batches || [];
     const counted = (data.trims.items || []).length > 0;   // money (trims_counted) is left out for the stores
     const trims = !counted ? (kits.length ? 'Trims: not counted — no kit handed in 3.0' : 'Trims: no kits') : kits.some(b => b.source === 'ASSUMED') ? 'Trims: estimate — kits counted as handed in full' : 'Trims: kits handed, less returns';
     const rep = f.report;
-    const approval = !rep ? 'Not approved — fabric report not generated' : rep.outdated ? `Fabric report run ${rep.run_no} outdated` : rep.status === 'APPROVED' ? `Fabric report run ${rep.run_no} approved` : `Fabric report run ${rep.run_no} ${rep.status === 'SENT_BACK' ? 'sent back' : 'waiting for approval'}`;
+    // the cutting manager's fabric report — its own approval, not the order's cost approval below (23 Dec 2026: said apart)
+    const approval = !rep ? 'Cutting fabric report: not generated' : rep.outdated ? `Cutting fabric report run ${rep.run_no} outdated` : rep.status === 'APPROVED' ? `Cutting fabric report run ${rep.run_no} approved` : `Cutting fabric report run ${rep.run_no} ${rep.status === 'SENT_BACK' ? 'sent back' : 'waiting for approval'}`;
     return (
         <div className="mb-3">
             <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
@@ -143,8 +172,131 @@ function OrderHeader({ data, detail, assume }) {
                 <Chip>Fabric: issue slips, invoice rates</Chip>
                 <Chip tone={!counted || assume ? 'amber' : null}>{trims}</Chip>
                 <Chip tone={!rep || rep.outdated || rep.status !== 'APPROVED' ? 'amber' : 'green'}>{approval}</Chip>
-                <span className="text-xs text-slate-500">{detail?.live_at ? `Worked out ${when(detail.live_at)}` : !detail ? 'loading the rows behind the figures…' : ''}{detail?.failed ? <span className="text-rose-700"> the rows behind the figures could not be loaded</span> : ''}</span>
+                <span className="text-xs text-slate-500">{copy ? `Figures as at ${when(copy.approved_at)} (approved copy)` : detail?.live_at ? `Worked out ${when(detail.live_at)}` : !detail ? 'loading the rows behind the figures…' : ''}{detail?.failed ? <span className="text-rose-700"> the rows behind the figures could not be loaded</span> : ''}</span>
             </div>
+        </div>);
+}
+
+// ── Phase 4 (23 Dec 2026, owner: "build phase 4"): approved as at. Live page — the approval and whether the live figures still
+// match it, Approve as at now / Withdraw, the approved copies; an approved copy — what it is, and how the live figures differ now.
+const who = (a) => `${a.approved_by || '—'}${a.role_label ? ` (${a.role_label})` : ''}`;
+function ApprovalBar({ data, detail, copy, live, prices, canApprove, assume, orderId, onChanged, openCopy, toLive }) {
+    const [mode, setMode] = useState(null);   // 'approve' | 'withdraw'
+    const [note, setNote] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [err, setErr] = useState(null);     // { text, reload }
+    const [hist, setHist] = useState(null);   // the order's approvals, when opened
+    const showHist = () => (hist ? setHist(null) : reconciliationsApi.orderApprovals(orderId).then(r => setHist(r.data)).catch(e => setErr({ text: apiError(e, 'Failed to load the approvals.') })));
+    const act = async (fn) => {
+        setBusy(true); setErr(null);
+        try { await fn(); onChanged(); } catch (e) { setErr({ text: apiError(e, 'Failed.'), reload: e?.response?.status === 409 }); } finally { setBusy(false); }
+    };
+    const btn = 'px-3 py-1.5 rounded-lg text-xs font-bold border';
+    const actualOf = (d) => d?.cost_sheet?.total?.actual_value;
+    const Hist = () => hist && (
+        <div className="mt-2 bg-white border border-slate-200 rounded-lg overflow-x-auto">
+            <table className="w-full text-xs whitespace-nowrap">
+                <thead className="text-[10px] font-bold uppercase tracking-wider text-slate-500"><tr><th className="px-3 py-1.5 text-left">Copy</th><th className="px-3 py-1.5 text-left">Approved</th><th className="px-3 py-1.5 text-left">By</th>
+                    {prices && <th className="px-3 py-1.5 text-right">Material ₹</th>}<th className="px-3 py-1.5 text-right">Cut</th><th className="px-3 py-1.5 text-left">Note · since</th><th className="px-3 py-1.5" /></tr></thead>
+                <tbody>{hist.map(h => (
+                    <tr key={h.id} className="border-t border-slate-100 align-top">
+                        <td className="px-3 py-1.5 font-bold text-slate-800">v{h.version_no} <span className={`ml-1 text-[10px] font-black px-1.5 py-0.5 rounded ${h.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : h.status === 'WITHDRAWN' ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-600'}`}>{h.status.toLowerCase()}</span></td>
+                        <td className="px-3 py-1.5">{when(h.approved_at)}</td><td className="px-3 py-1.5">{who(h)}</td>
+                        {prices && <td className="px-3 py-1.5 text-right tabular-nums">{inr(h.totals?.money?.actual)}</td>}
+                        <td className="px-3 py-1.5 text-right tabular-nums">{fmt(h.totals?.cut, 0)}</td>
+                        <td className="px-3 py-1.5 whitespace-normal min-w-[220px] text-slate-600">{h.note || '—'}{h.status === 'WITHDRAWN' && <span className="block text-rose-700">withdrawn {when(h.withdrawn_at)} by {h.withdrawn_by || '—'}: {h.withdrawn_reason}</span>}{h.status === 'SUPERSEDED' && <span className="block text-slate-500">superseded {when(h.superseded_at)}</span>}</td>
+                        <td className="px-3 py-1.5 text-right">{copy?.id === h.id ? <span className="text-slate-400">shown</span> : <button type="button" onClick={() => openCopy(h.id)} className="font-bold text-indigo-700 hover:underline">Open</button>}</td>
+                    </tr>))}
+                    {!hist.length && <tr><td colSpan={7} className="px-3 py-3 text-center text-slate-400">No approved copies yet.</td></tr>}</tbody>
+                <tfoot><tr className="border-t-2 border-slate-200 bg-slate-50 font-bold text-slate-700"><td className="px-3 py-1.5" colSpan={prices ? 7 : 6}>{hist.length} cop{hist.length === 1 ? 'y' : 'ies'} · {hist.filter(h => h.status === 'APPROVED').length} approved now</td></tr></tfoot>
+            </table>
+        </div>);
+    const Err = () => err && <p className="mt-2 text-sm text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">{err.text}{err.reload && <button type="button" onClick={onChanged} className="ml-2 font-bold underline">Reload</button>}</p>;
+
+    // ── an approved copy
+    if (copy) {
+        const la = live?.approval, same = la && la.id === copy.id && la.same;
+        const d = prices && live && actualOf(live) != null && copy.totals?.money?.actual != null ? r2(actualOf(live) - copy.totals.money.actual) : null;
+        const tone = copy.status === 'APPROVED' ? 'bg-indigo-50 border-indigo-200' : copy.status === 'WITHDRAWN' ? 'bg-rose-50 border-rose-200' : 'bg-slate-100 border-slate-300';
+        return (
+            <div className={`mb-4 border rounded-xl px-4 py-3 ${tone} print:hidden`}>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="text-sm text-slate-800">
+                        <p className="font-black text-slate-900">Approved copy v{copy.version_no}{copy.status !== 'APPROVED' ? ` — ${copy.status.toLowerCase()}` : ''}: the figures as they stood on {when(copy.approved_at)}, approved by {who(copy)}.</p>
+                        {copy.note && <p className="text-slate-600">Note: {copy.note}</p>}
+                        {copy.status === 'SUPERSEDED' && <p className="text-slate-600">Superseded {when(copy.superseded_at)} by a later approval.</p>}
+                        {copy.status === 'WITHDRAWN' && <p className="text-rose-800 font-semibold">Withdrawn {when(copy.withdrawn_at)} by {copy.withdrawn_by || '—'}: {copy.withdrawn_reason}</p>}
+                        {copy.assume_kits && <p className="text-amber-800">The trims in this copy are an estimate — kits not handed in 3.0 counted as handed in full.</p>}
+                        <p className="mt-1 text-slate-600">{!live ? 'Comparing with the live figures…' : same ? 'The live figures still match this copy.'
+                            : d != null ? <>The live figures have moved since: {inr(actualOf(live))} now against {inr(copy.totals.money.actual)} here (<b className={diffTone(d)}>{inrS(d)}</b>), {fmt(live.order?.cut, 0)} garments cut against {fmt(copy.totals.cut, 0)}.</>
+                                : 'The live figures have moved since this copy.'} Nothing on this page changes — it is the copy, with its own rows behind every figure.</p>
+                    </div>
+                    <div className="flex flex-wrap gap-2 shrink-0">
+                        <button type="button" onClick={toLive} className={`${btn} bg-white text-indigo-700 border-indigo-300 hover:bg-indigo-50`}>Back to the live figures</button>
+                        <button type="button" onClick={showHist} className={`${btn} bg-white text-slate-700 border-slate-300 hover:bg-slate-50`}>{hist ? 'Hide' : 'All'} approved copies</button>
+                    </div>
+                </div>
+                <Hist /><Err />
+            </div>);
+    }
+
+    // ── the live figures
+    if (!data.approvals_ready) return null;   // migration 132 not run yet
+    const a = data.approval;
+    const inv = detail && !detail.failed ? detail.investigation : null;
+    const warn = [
+        ...(data.fabric.provisional || []).map(x => `Provisional: ${x}`),
+        ...(prices && inv?.at_risk > 0 ? [`Money still open: ${inr(inv.at_risk)} (${inv.findings.filter(x => x.counts && x.value > 0).length} action(s) — supplier claims, fabric to return, trims unaccounted)`] : []),
+        ...(assume ? ['The trims are an estimate — kits not handed in 3.0 counted as handed in full'] : []),
+    ];
+    const d = prices && a && a.totals?.money?.actual != null && actualOf(data) != null ? r2(actualOf(data) - a.totals.money.actual) : null;
+    const tone = !a ? 'bg-white border-slate-200' : a.same ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200';
+    const t = data.cost_sheet?.total;
+    return (
+        <div className={`mb-4 border rounded-xl px-4 py-3 ${tone} print:hidden`}>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="text-sm text-slate-800">
+                    {!a ? <p><b className="text-slate-900">Material cost not approved.</b> <span className="text-slate-600">The figures here are live — every slip, return, invoice and check moves them. Approving keeps a copy that stays put{data.approvals_count ? ` (${data.approvals_count} earlier cop${data.approvals_count === 1 ? 'y' : 'ies'}, none standing)` : ''}.</span></p>
+                        : <><p className="font-black text-slate-900 flex items-center gap-1.5">{a.same && <CheckCircle2 size={16} className="text-emerald-700" />}Approved v{a.version_no} as at {when(a.approved_at)} by {who(a)}{a.same ? ' — the live figures still match.' : '.'}</p>
+                            {!a.same && <p className="text-amber-900">{a.assume_differs ? (a.assume_kits ? 'It was approved with kits not handed in 3.0 counted as handed in full — tick that box to compare.' : 'It was approved without the kit estimate — untick that box to compare.')
+                                : d != null && Math.abs(d) >= 0.5 ? <>The live figures have moved since: {inr(actualOf(data))} now against {inr(a.totals.money.actual)} approved (<b>{inrS(d)}</b>).</> : 'The live figures have moved since (garments through the stages, quantities or rates) — open the copy to see what was approved.'}</p>}
+                            {a.note && <p className="text-slate-600">Note: {a.note}</p>}</>}
+                </div>
+                <div className="flex flex-wrap gap-2 shrink-0">
+                    {a && <button type="button" onClick={() => openCopy(a.id)} className={`${btn} bg-white text-indigo-700 border-indigo-300 hover:bg-indigo-50`}>Open the approved copy</button>}
+                    {canApprove && (!a || !a.same) && !a?.assume_differs && <button type="button" onClick={() => { setMode(mode === 'approve' ? null : 'approve'); setErr(null); }} className={`${btn} bg-emerald-700 text-white border-emerald-700 hover:bg-emerald-800`}>{a ? 'Approve the live figures' : 'Approve as at now'}</button>}
+                    {canApprove && a && <button type="button" onClick={() => { setMode(mode === 'withdraw' ? null : 'withdraw'); setErr(null); setNote(''); }} className={`${btn} bg-white text-rose-700 border-rose-300 hover:bg-rose-50`}>Withdraw</button>}
+                    {data.approvals_count > 0 && <button type="button" onClick={showHist} className={`${btn} bg-white text-slate-700 border-slate-300 hover:bg-slate-50`}>{hist ? 'Hide' : 'All'} approved copies ({data.approvals_count})</button>}
+                </div>
+            </div>
+            {mode === 'approve' && <div className="mt-3 pt-3 border-t border-slate-200">
+                <p className="text-sm font-bold text-slate-900">You approve the figures on this screen, as at now.</p>
+                <p className="text-xs text-slate-600">Later slips, returns, invoices and checks will not change the approved copy; this page will show them as a difference. If the figures move before you press Approve, you are asked to reload.</p>
+                <div className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-sm tabular-nums">
+                    {prices && t && <><span>Actual <b>{inr(t.actual_value)}</b></span><span>Planned <b>{inr(t.planned_value)}</b></span><span>Against plan <b className={diffTone(t.diff_value)}>{inrS(t.diff_value)} · {pctS(t.diff_pct)}</b></span></>}
+                    <span>Cut <b>{fmt(data.order.cut, 0)}</b> of {fmt(data.order.ordered, 0)}</span><span>Dispatched <b>{fmt(data.flow?.total?.dispatched || 0, 0)}</b></span>
+                    {inv && <span>Actions <b>{inv.findings.length}</b>{inv.counts?.high ? ` (${inv.counts.high} high)` : ''}</span>}
+                </div>
+                {warn.length > 0 && <ul className="mt-2 text-sm text-amber-900 list-disc pl-5">{warn.map((w, i) => <li key={i}>{w}</li>)}</ul>}
+                <label className="block mt-2 text-xs font-bold text-slate-700">Note {warn.length ? <span className="text-rose-700">— required: say why you approve now</span> : <span className="font-normal text-slate-500">(optional)</span>}
+                    <textarea value={note} onChange={e => setNote(e.target.value)} rows={2} maxLength={1000} className="mt-1 w-full px-3 py-2 text-sm font-normal border border-slate-300 rounded-lg" placeholder={warn.length ? 'e.g. interim sign-off for the month end; LT GREY bill chased by purchasing' : ''} /></label>
+                <div className="mt-2 flex gap-2">
+                    <button type="button" disabled={busy || !detail || (warn.length > 0 && !note.trim())} onClick={() => act(() => reconciliationsApi.approveOrder(orderId, { fingerprint: data.fingerprint, assume, note: note.trim() || undefined }))}
+                        className="px-4 py-2 rounded-lg text-sm font-bold bg-emerald-700 text-white disabled:opacity-40">{busy ? 'Approving…' : !detail ? 'Loading the rows…' : 'Approve'}</button>
+                    <button type="button" onClick={() => setMode(null)} className="px-4 py-2 rounded-lg text-sm font-bold text-slate-600">Cancel</button>
+                </div>
+            </div>}
+            {mode === 'withdraw' && a && <div className="mt-3 pt-3 border-t border-slate-200">
+                <p className="text-sm font-bold text-slate-900">Withdraw approval v{a.version_no}?</p>
+                <p className="text-xs text-slate-600">The copy is kept (marked withdrawn); the order then has no approved figures until someone approves again.</p>
+                <label className="block mt-2 text-xs font-bold text-slate-700">Reason <span className="text-rose-700">— required</span>
+                    <input value={note} onChange={e => setNote(e.target.value)} maxLength={1000} className="mt-1 w-full px-3 py-2 text-sm font-normal border border-slate-300 rounded-lg" placeholder="e.g. invoice 62 corrected by the supplier" /></label>
+                <div className="mt-2 flex gap-2">
+                    <button type="button" disabled={busy || !note.trim()} onClick={() => act(() => reconciliationsApi.withdrawOrderApproval(orderId, a.id, note.trim()))} className="px-4 py-2 rounded-lg text-sm font-bold bg-rose-700 text-white disabled:opacity-40">{busy ? 'Withdrawing…' : 'Withdraw'}</button>
+                    <button type="button" onClick={() => setMode(null)} className="px-4 py-2 rounded-lg text-sm font-bold text-slate-600">Cancel</button>
+                </div>
+            </div>}
+            <Hist /><Err />
         </div>);
 }
 
@@ -675,9 +827,13 @@ function SupplySection({ f, prices, detail, onOpen }) {
 }
 
 // Excel: summary, investigation, fabric, samples, trims — and, with the drill-down loaded, every row behind every figure.
-function download(data, detail, prices) {
+function download(data, detail, prices, copy = null) {
     const wb = XLSX.utils.book_new();
     const m = data.money, fm = data.fabric.money;
+    // which figures these are (23 Dec 2026): an approved copy, or the live figures and whether they match the approval
+    const stamp = copy ? `Approved copy v${copy.version_no} (${copy.status.toLowerCase()}) — figures as at ${when(copy.approved_at)}, approved by ${copy.approved_by || '—'}${copy.role_label ? ` (${copy.role_label})` : ''}${copy.note ? ` · note: ${copy.note}` : ''}`
+        : data.approval ? `Live figures, ${when(new Date())} — approved v${data.approval.version_no} on ${when(data.approval.approved_at)}: ${data.approval.same ? 'still the same' : 'the figures have moved since'}` : `Live figures, ${when(new Date())} — not approved`;
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([{ Order: data.order.order_no, Customer: data.order.customer || '', Figures: stamp }]), 'About');
     if (prices && data.cost_sheet) {
         const cs = data.cost_sheet;
         const row = (r) => ({ Material: r.label, 'Planned qty': r.planned_qty ?? '', 'Actual qty': r.actual_qty ?? '', Unit: r.uom || '', 'Planned ₹': r.planned_value, 'Actual ₹': r.actual_value, 'Difference ₹': r.diff_value, '%': r.diff_pct, '₹ a garment': r.per_garment_actual, 'Planned a garment': r.per_garment_planned });
@@ -738,5 +894,5 @@ function download(data, detail, prices) {
         }
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(out), 'Rows behind');
     }
-    XLSX.writeFile(wb, `reconciliation-${data.order.order_no.replace(/\//g, '-')}.xlsx`);
+    XLSX.writeFile(wb, `reconciliation-${data.order.order_no.replace(/\//g, '-')}${copy ? `-approved-v${copy.version_no}` : ''}.xlsx`);
 }

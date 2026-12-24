@@ -16,4 +16,9 @@ export const reconciliationsApi = {
     materialOrders: () => api.get('/v3/reconciliations/material-orders'),   // sales order reconciliation: fabric + trims (2 Dec 2026)
     orderMaterial: (orderId, assume) => api.get(`/v3/reconciliations/orders/${orderId}/material`, { params: { assume: assume ? 1 : undefined } }),
     orderMaterialDetail: (orderId, assume) => api.get(`/v3/reconciliations/orders/${orderId}/material/detail`, { params: { assume: assume ? 1 : undefined } }),   // rows behind every figure + investigation
+    // the order's material cost approved as at a moment (23 Dec 2026, migration 132)
+    orderApprovals: (orderId) => api.get(`/v3/reconciliations/orders/${orderId}/approvals`),
+    orderApproval: (orderId, id) => api.get(`/v3/reconciliations/orders/${orderId}/approvals/${id}`),   // { approval, material, detail }
+    approveOrder: (orderId, data) => api.post(`/v3/reconciliations/orders/${orderId}/approve`, data),   // { fingerprint, assume, note }
+    withdrawOrderApproval: (orderId, id, reason) => api.post(`/v3/reconciliations/orders/${orderId}/approvals/${id}/withdraw`, { reason }),
 };
