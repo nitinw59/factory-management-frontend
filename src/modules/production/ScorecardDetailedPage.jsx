@@ -89,7 +89,7 @@ export default function ScorecardDetailedPage() {
         setLoading(true);
         const { startDate: sd, endDate: ed } = getMonthRange(selectedMonth);
         try {
-            const [rangeRes, salaryRes, monthlyTargetRes, dailyByTypeRes] = await Promise.allSettled([
+            const [rangeRes, salaryRes, monthlyTargetRes] = await Promise.allSettled([
                 productionManagerApi.getRangeSummary({
                     start_date: sd, end_date: ed, line_type_id: selectedLineTypeId,
                 }),
@@ -97,22 +97,30 @@ export default function ScorecardDetailedPage() {
                 productionManagerApi.getMonthlyTarget({
                     line_type_id: selectedLineTypeId, month: selectedMonth,
                 }),
-                // One range-summary call per line type (a handful, system-wide) —
-                // reuses the same endpoint the card above already calls, just for
-                // every type instead of only the selected one, so the "by day ×
-                // line type" grid doesn't need its own backend endpoint.
-                Promise.all(lineTypes.map(t =>
-                    productionManagerApi.getRangeSummary({ start_date: sd, end_date: ed, line_type_id: t.id })
-                        .then(res => [t.id, res.data?.by_day || [], res.data?.totals?.output_unit])
-                        .catch(() => [t.id, [], null])
-                )),
             ]);
-
+            // the selected type's card, salary and target show at once; the daily grid fills in after the other types
             setRangeSummary(rangeRes.status === 'fulfilled' ? rangeRes.value.data : null);
             setSalaryData(salaryRes.status === 'fulfilled' ? salaryRes.value.data : null);
             setSalaryFailed(salaryRes.status !== 'fulfilled');
             setSalaryHidden(salaryRes.status !== 'fulfilled' && salaryRes.reason?.response?.status === 403);
             setMonthlyTarget(monthlyTargetRes.status === 'fulfilled' ? monthlyTargetRes.value.data : null);
+            // One range-summary per line type for the "by day × line type" grid (same endpoint as the card above).
+            // 24 Dec 2026 (production slowdown): one type after another, not all at once — each runs a dozen ~1 s queries
+            // and all of them together held every database connection of the backend (10) for several seconds, so every
+            // other screen in the factory waited. The selected type reuses the answer above instead of being read twice.
+            const daily = [];
+            for (const t of lineTypes) {
+                if (String(t.id) === String(selectedLineTypeId) && rangeRes.status === 'fulfilled') {
+                    daily.push([t.id, rangeRes.value.data?.by_day || [], rangeRes.value.data?.totals?.output_unit]);
+                    continue;
+                }
+                try {
+                    const res = await productionManagerApi.getRangeSummary({ start_date: sd, end_date: ed, line_type_id: t.id });
+                    daily.push([t.id, res.data?.by_day || [], res.data?.totals?.output_unit]);
+                } catch { daily.push([t.id, [], null]); }
+            }
+            const dailyByTypeRes = { status: 'fulfilled', value: daily };
+
             setDailySeriesByType(
                 dailyByTypeRes.status === 'fulfilled' ? Object.fromEntries(dailyByTypeRes.value.map(([id, days]) => [id, days])) : null
             );

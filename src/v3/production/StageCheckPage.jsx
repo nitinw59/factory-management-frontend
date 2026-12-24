@@ -165,7 +165,11 @@ export default function StageCheckPage() {
     const loadBatch = useCallback(() => { if (openId && stage && !isGarment) productionApi.batchStage(openId, stageId).then(res => setView(res.data)).catch(err => setError(apiError(err, 'Failed to load the batch.'))); }, [openId, stageId, stage, isGarment]);
     useEffect(() => { setView(null); setInspect(null); setOpenParts(new Set()); loadBatch(); }, [loadBatch]);
     // Live: another checker, a re-cut, a load — re-read the queue, the open batch and the numbers (~2 s after a change).
-    const live = useV3Live(() => { loadQueue(); loadBatch(); loadRework(); setTick(t => t + 1); }, Boolean(stageId));
+    // 24 Dec 2026 (production slowdown): the batch list at most every 15 s on other people's changes — every scan in the
+    // factory used to make every open checker screen re-read it ~2 s later. The open batch and the numbers stay quick, and
+    // your own check still reloads the list at once (done() below).
+    const live = useV3Live(() => { loadBatch(); loadRework(); setTick(t => t + 1); }, Boolean(stageId));
+    useV3Live(loadQueue, Boolean(stageId), { minGapMs: 15 * 1000 });
     // Scanner and sounds: garment stages only — the stages before Assembly (the universal portal) have no scanner.
     const canScan = isGarment;
     const scannerMode = isGarment && mode === 'SCANNER';
