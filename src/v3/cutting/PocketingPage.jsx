@@ -12,9 +12,9 @@
 // for the table; cut: filled in; cancelled: marked UNDONE / PLAN DROPPED (cutPrint.exportPocketLaySlip).
 // 14 Dec 2026 (owner: "on table row 'still to cut' make every cell editable which has quantity still to cut" — cover from any
 // other size): Still to cut boxes for the cutting manager → CoverDialog; Moved between sizes row; Size moves list with Undo.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Plus, Ban, Trash2, Scissors, Undo2, ClipboardList, Pencil, Printer, FileDown } from 'lucide-react';
+import { ArrowLeft, Plus, Ban, Trash2, Scissors, Undo2, ClipboardList, Pencil, Printer, FileDown, ChevronRight, ChevronDown } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { drawPdfLetterhead, loadLetterhead } from '../components/letterhead';
@@ -165,6 +165,7 @@ const OverUnder = ({ over, under, zero = 'text-emerald-700' }) => (!over && !und
     : <>{over > 0 && <span className="text-amber-700">+{nI(over)}</span>}{over > 0 && under < 0 && <span className="text-slate-400"> / </span>}{under < 0 && <span className="text-rose-700">−{nI(-under)}</span>}</>);
 
 function StockGrid({ f, sizes, onCover }) {
+    const [byColour, setByColour] = useState(false);   // Order needs opened by colour (27 Dec 2026, owner: "expand order needs row to show requirement by each color")
     const partIds = [...new Set(f.cells.map(c => c.part_id))];
     const sig = (pid) => JSON.stringify(f.cells.filter(c => c.part_id === pid).map(c => [c.size_id, c.need, c.batch_need, c.cut, c.moved, c.handed, c.replaced, c.left, c.to_cut]));
     const groups = [];
@@ -210,9 +211,23 @@ function StockGrid({ f, sizes, onCover }) {
                                 }
                                 const total = sizeList.reduce((a, s) => a + (cellOf(s.id)?.[k] || 0), 0);
                                 const strong = k === 'left' || k === 'to_cut';
-                                return (
+                                // Order needs by line × colour: the colours of the order that use this fabric for the part
+                                const colourRows = [];
+                                if (k === 'need') for (const s of sizeList) for (const e of cellOf(s.id)?.need_by_colour || []) {
+                                    const key = `${e.line_id}|${e.colour_id}`;
+                                    let r = colourRows.find(x => x.key === key);
+                                    if (!r) colourRows.push(r = { key, line_no: e.line_no, colour: e.colour, by: {}, garments: {} });
+                                    r.by[s.id] = (r.by[s.id] || 0) + e.need; r.garments[s.id] = (r.garments[s.id] || 0) + e.garments;
+                                }
+                                const manyLines = new Set(colourRows.map(r => r.line_no)).size > 1;
+                                const perG = cellOf(sizeList[0]?.id)?.per_garment;
+                                const toggle = k === 'need' && colourRows.length > 0;
+                                const main = (
                                     <tr key={k} className={`border-t border-slate-100 tabular-nums ${k === 'to_cut' ? 'bg-slate-50/60' : ''}`}>
-                                        <td className={`px-3 py-1 text-left whitespace-nowrap ${strong ? 'font-semibold text-slate-800' : 'text-slate-600'}`}>{label}{k === 'to_cut' && onCover && total > 0 && <span className="block text-[10px] font-normal text-slate-500">click a figure to cover from other sizes</span>}</td>
+                                        <td className={`px-3 py-1 text-left whitespace-nowrap ${strong ? 'font-semibold text-slate-800' : 'text-slate-600'}`}>{toggle
+                                            ? <button type="button" onClick={() => setByColour(!byColour)} className="inline-flex items-center gap-1 text-slate-700 hover:text-indigo-700" title="Show the order's need by colour">
+                                                {byColour ? <ChevronDown size={13} /> : <ChevronRight size={13} />}{label}<span className="text-[10px] font-normal text-slate-500">· {colourRows.length} colour{colourRows.length === 1 ? '' : 's'}</span></button>
+                                            : label}{k === 'to_cut' && onCover && total > 0 && <span className="block text-[10px] font-normal text-slate-500">click a figure to cover from other sizes</span>}</td>
                                         {sizeList.map(s => {
                                             const c = cellOf(s.id);
                                             const v = c?.[k] || 0;
@@ -223,6 +238,18 @@ function StockGrid({ f, sizes, onCover }) {
                                         })}
                                         <td className={`px-3 py-1 text-right font-bold ${k === 'to_cut' ? (total ? 'text-rose-700' : 'text-emerald-700') : ''}`}>{k === 'to_cut' && !total ? '✓' : nI(total)}</td>
                                     </tr>
+                                );
+                                if (!toggle || !byColour) return main;
+                                return (
+                                    <Fragment key={k}>{main}
+                                        {colourRows.map(r => (
+                                            <tr key={r.key} className="tabular-nums bg-indigo-50/30 text-xs">
+                                                <td className="pl-8 pr-3 py-0.5 text-left whitespace-nowrap text-slate-600">{manyLines ? `Line ${r.line_no} · ` : ''}{r.colour}</td>
+                                                {sizeList.map(s => <td key={s.id} className="px-2 py-0.5 text-right text-slate-600" title={r.garments[s.id] ? `${nI(r.garments[s.id])} garments${perG ? ` × ${perG}` : ''}` : ''}>{r.by[s.id] ? nI(r.by[s.id]) : '·'}</td>)}
+                                                <td className="px-3 py-0.5 text-right font-semibold text-slate-700">{nI(Object.values(r.by).reduce((a, v) => a + v, 0))}</td>
+                                            </tr>
+                                        ))}
+                                    </Fragment>
                                 );
                             })}
                         </tbody>
@@ -265,16 +292,22 @@ function CoverDialog({ orderId, f, sizes, group, size, qty, onClose, onSaved }) 
         }
         setGive(next);
     };
-    const warnings = donors.filter(d => d.g > 0).flatMap(d => [
+    // 27 Dec 2026 (owner: "can we warn the size move"): what the sizes give is what moves — less (or more) than "Pieces to cover"
+    // is a warning, not a block (SO 0011: only size 42 over by 64, so Fill found 64 of 136 and Move stayed greyed out). Still
+    // refused: more than a size has in stock, more than the receiving size still has to cut.
+    const warnings = [
+        ...(given > 0 && want > 0 && given < want && given <= target.to_cut ? [`The sizes give ${nI(given)} of the ${nI(want)} — size ${size.name} will still have ${nI(target.to_cut - given)} to cut.`] : []),
+        ...(given > want && given <= target.to_cut ? [`The sizes give ${nI(given)}, more than the ${nI(want)} set — ${nI(given)} move.`] : []),
+    ...donors.filter(d => d.g > 0).flatMap(d => [
         ...(d.after < 0 ? [`Size ${d.s.name} will then be ${nI(-d.after)} short of the order${d.diff > 0 ? ` (it is ${nI(d.diff)} over now)` : ''}.`] : []),
         ...(d.owed > 0 && d.c.left - d.g < d.owed ? [`Batches already cut still need ${nI(d.owed)} of size ${d.s.name}, not handed yet — ${nI(d.c.left - d.g)} would be left for them.`] : []),
-    ]);
-    const bad = want <= 0 || want > target.to_cut || given !== want || donors.some(d => d.tooMuch) || !parts.length || !reason.trim();
+    ])];
+    const bad = given <= 0 || given > target.to_cut || donors.some(d => d.tooMuch) || !parts.length || !reason.trim();
     const save = async () => {
         setBusy(true); setError('');
         try {
             const r = await cuttingApi.pocketSizeMove(orderId, { fabric_item_id: f.item_id, part_ids: parts, to_size_id: size.id, from: donors.filter(d => d.g > 0).map(d => ({ size_id: d.s.id, qty: d.g })), reason: reason.trim() });
-            onSaved(r.data, `Size ${size.name}: ${nI(want)} piece${want === 1 ? '' : 's'} covered from ${donors.filter(d => d.g > 0).map(d => `${d.s.name} (${nI(d.g)})`).join(', ')}${parts.length > 1 ? ` — each of ${parts.length} parts` : ''}.`);
+            onSaved(r.data, `Size ${size.name}: ${nI(given)} piece${given === 1 ? '' : 's'} covered from ${donors.filter(d => d.g > 0).map(d => `${d.s.name} (${nI(d.g)})`).join(', ')}${parts.length > 1 ? ` — each of ${parts.length} parts` : ''}.`);
         } catch (err) { setError(apiError(err, 'Failed.')); } finally { setBusy(false); }
     };
     const num = 'px-2 py-1 text-right tabular-nums';
@@ -308,7 +341,7 @@ function CoverDialog({ orderId, f, sizes, group, size, qty, onClose, onSaved }) 
                             <td className="px-2 py-1.5 whitespace-nowrap">Total · {donors.length} sizes</td>
                             <td className={num}>{nI(sumBy(donors.map(d => d.c), 'need'))}</td><td className={num}>{nI(sumBy(donors.map(d => d.c), 'cut'))}</td>{anyMoved && <td className={num}>{signed(sumBy(donors.map(d => d.c), 'moved'))}</td>}
                             <td className={num}><OverUnder {...overUnder(donors.map(d => d.diff))} /></td><td className={num}>{nI(sumBy(donors.map(d => d.c), 'left'))}</td>
-                            <td className={`${num} ${given === want && want > 0 ? 'text-emerald-700' : 'text-rose-700'}`}>{nI(given)} / {nI(want)}</td>
+                            <td className={`${num} ${given > target.to_cut ? 'text-rose-700' : given === want && want > 0 ? 'text-emerald-700' : 'text-amber-700'}`}>{nI(given)} / {nI(want)}</td>
                             <td className={num}><OverUnder {...overUnder(donors.filter(d => d.g).map(d => d.after))} zero="text-slate-400" /></td>
                         </tr></tfoot>
                     </table>
@@ -316,13 +349,13 @@ function CoverDialog({ orderId, f, sizes, group, size, qty, onClose, onSaved }) 
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                     <button type="button" className="font-bold text-indigo-700 hover:underline" onClick={fill}>Fill from the most over-cut sizes</button>
                     <button type="button" className="font-bold text-slate-500 hover:underline" onClick={() => setGive({})}>Clear</button>
-                    {want > target.to_cut && <span className="font-semibold text-rose-700">Size {size.name} has only {nI(target.to_cut)} still to cut.</span>}
-                    {want > 0 && given !== want && <span className="font-semibold text-rose-700">The sizes give {nI(given)} — make it {nI(want)}.</span>}
+                    {given > target.to_cut && <span className="font-semibold text-rose-700">Size {size.name} has only {nI(target.to_cut)} still to cut — the sizes give {nI(given)}.</span>}
+                    {donors.some(d => d.tooMuch) && <span className="font-semibold text-rose-700">A size gives more than it has in stock.</span>}
                 </div>
                 {warnings.length > 0 && <div className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 space-y-0.5">{warnings.map(w => <p key={w}>{w}</p>)}</div>}
                 <Field label="Reason (shows on the size moves list)"><input className={inputCls} value={reason} onChange={e => setReason(e.target.value)} placeholder="e.g. size 32 pocket fits size 30 — checked with the sampling master" /></Field>
                 <ErrorBox text={error} />
-                <div className="flex justify-end gap-2"><SecondaryButton onClick={onClose}>Back</SecondaryButton><PrimaryButton onClick={save} busy={busy} disabled={busy || bad}>Move pieces</PrimaryButton></div>
+                <div className="flex justify-end gap-2"><SecondaryButton onClick={onClose}>Back</SecondaryButton><PrimaryButton onClick={save} busy={busy} disabled={busy || bad}>Move {given > 0 ? `${nI(given)} piece${given === 1 ? '' : 's'}` : 'pieces'}</PrimaryButton></div>
             </div>
         </Modal>
     );
