@@ -1,7 +1,6 @@
 // One trim item's places in the store (27 Dec 2026, migration 134): its main place (holds the rest of the stock), other places
-// with a quantity (split), what is on the move list for it, its history. The trim store changes the main place, moves part of
-// the stock, corrects the count at another place, or puts the item back on its type's home. Nothing shows at a new place until
-// store staff tick the move Moved — unless the store says the stock is already there.
+// with a quantity, what is on the move list for it (a type's home), its history. The trim store moves stock from one place to
+// another (recorded at once), corrects the count at another place, or — with no stock — sets where new stock goes.
 import { useCallback, useEffect, useState } from 'react';
 import Modal from '../../shared/Modal';
 import SearchableSelect from '../../shared/SearchableSelect';
@@ -9,8 +8,8 @@ import { trimLocationsApi, itemLabel, placeText } from '../api/trimLocationsApi'
 import { apiError } from '../api/mastersApi';
 import { Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading, fmtQty } from '../components/ui';
 
-const KIND = { ALL: 'Everything', PART: 'Part', SET: 'Recorded', COUNT: 'Count' };
-const SOURCE = { TYPE_HOME: "type's home", ITEM: 'own place', SPLIT: 'split', COUNT: 'count' };
+const KIND = { ALL: 'Everything', PART: 'Moved', SET: 'Recorded', COUNT: 'Count' };
+const SOURCE = { TYPE_HOME: "type's home", ITEM: 'own place', SPLIT: '', COUNT: 'count' };
 const when = (t) => (t ? new Date(t).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const TH = 'px-3 py-2 text-left text-[11px] font-bold text-slate-500 uppercase tracking-wider';
 const TD = 'px-3 py-2';
@@ -28,8 +27,7 @@ export default function TrimItemPlaces({ itemId, onClose, onChanged, canEdit }) 
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
     const [mainTo, setMainTo] = useState('');
-    const [unrecorded, setUnrecorded] = useState('');
-    const [part, setPart] = useState({ from: '', to: '', qty: '', note: '', already: false });
+    const [part, setPart] = useState({ from: '', to: '', qty: '', note: '' });
     const [count, setCount] = useState(null);   // { location_id, code, qty }
 
     const load = useCallback(() => {
@@ -43,9 +41,13 @@ export default function TrimItemPlaces({ itemId, onClose, onChanged, canEdit }) 
     };
     if (!it) return <Modal title="Item places" onClose={onClose}><div className="w-[min(860px,90vw)]">{error ? <ErrorBox text={error} /> : <Loading />}</div></Modal>;
 
-    const noPlace = !it.location_id && it.main_qty > 0;
-    const fromOptions = [{ id: '', code: `${placeText(it.location_code)} (main)`, qty: it.main_qty }, ...it.places.map(p => ({ id: p.location_id, code: p.code, qty: p.qty }))];
-    const fromQty = fromOptions.find(f => f.id === part.from)?.qty ?? 0;
+    // Owner 27 Dec 2026: "move must be simple transition of moving from 1 place to other" — from a place, to a place, how much
+    // (all of it by default), recorded at once. The main place emptied → the new place is the main place (backend settleMain).
+    const fromOptions = [...(it.main_qty > 0 ? [{ id: '', code: it.location_code ? `${it.location_code} (main)` : 'not recorded', qty: it.main_qty }] : []),
+        ...it.places.map(p => ({ id: p.location_id, code: p.code, qty: p.qty }))];
+    const fromSel = fromOptions.some(f => f.id === part.from) ? part.from : (fromOptions[0]?.id ?? '');
+    const fromQty = fromOptions.find(f => f.id === fromSel)?.qty ?? 0;
+    const moveQty = part.qty === '' ? fromQty : Number(part.qty);
     const total = it.main_qty + it.elsewhere;
 
     return (
@@ -84,37 +86,28 @@ export default function TrimItemPlaces({ itemId, onClose, onChanged, canEdit }) 
                 )}
 
                 {canEdit && (
-                    <div className="grid grid-cols-2 gap-3">
-                        <div className="rounded-lg border border-slate-200 p-3 space-y-2">
-                            <div className="font-bold text-slate-700">Main place</div>
-                            <LocationSelect locations={locations} value={mainTo} onChange={setMainTo} exclude={it.location_id ? [it.location_id] : []} placeholder="Keep it at…" />
-                            {noPlace && mainTo && (
-                                <div className="space-y-1 text-xs">
-                                    <label className="flex items-center gap-2"><input type="radio" checked={unrecorded === 'THERE'} onChange={() => setUnrecorded('THERE')} /> The stock is already there — record it now</label>
-                                    <label className="flex items-center gap-2"><input type="radio" checked={unrecorded === 'MOVE'} onChange={() => setUnrecorded('MOVE')} /> Put it on the move list</label>
-                                </div>
-                            )}
-                            <p className="text-xs text-slate-500">The main stock goes on the move list{it.main_qty > 0 ? '' : ' — no stock: recorded at once'}. Other places stay. The item keeps this place when the type's home changes.</p>
-                            <div className="flex gap-2">
-                                <PrimaryButton busy={busy} disabled={busy || !mainTo || (noPlace && !unrecorded)} onClick={() => run(() => trimLocationsApi.setItemLocation(it.item_id, { location_id: mainTo, unrecorded: unrecorded || undefined }), () => { setMainTo(''); setUnrecorded(''); })}>Save main place</PrimaryButton>
-                                {it.own_location && it.type_home_id && <SecondaryButton disabled={busy} onClick={() => run(() => trimLocationsApi.setItemLocation(it.item_id, { follow_type: true }))}>Back to {it.type_home_code}</SecondaryButton>}
-                            </div>
-                        </div>
-                        <div className="rounded-lg border border-slate-200 p-3 space-y-2">
-                            <div className="font-bold text-slate-700">Move part of the stock (split)</div>
-                            <div className="grid grid-cols-2 gap-2">
-                                <select className={inputCls} value={part.from} onChange={e => setPart({ ...part, from: e.target.value })}>
+                    <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+                        <div className="font-bold text-slate-700">{fromOptions.length ? 'Move stock' : 'Where new stock goes'}</div>
+                        {fromOptions.length ? (<>
+                            <div className="grid grid-cols-[1.2fr_1fr_170px_1fr_auto] gap-2 items-start">
+                                <select className={inputCls} value={fromSel} onChange={e => setPart({ ...part, from: e.target.value, qty: '' })}>
                                     {fromOptions.map(f => <option key={f.id || 'main'} value={f.id}>From {f.code} · {fmtQty(f.qty)}</option>)}
                                 </select>
-                                <LocationSelect locations={locations} value={part.to} onChange={v => setPart({ ...part, to: v })} exclude={[part.from || it.location_id].filter(Boolean)} placeholder="To…" />
-                                <input className={inputCls} inputMode="decimal" placeholder={`Quantity (${it.uom}), at most ${fmtQty(fromQty)}`} value={part.qty} onChange={e => setPart({ ...part, qty: e.target.value })} />
+                                <LocationSelect locations={locations} value={part.to} onChange={v => setPart({ ...part, to: v })} exclude={[fromSel || it.location_id].filter(Boolean)} placeholder="To…" />
+                                <input className={inputCls} inputMode="decimal" placeholder={`All ${fmtQty(fromQty)} ${it.uom}`} value={part.qty} onChange={e => setPart({ ...part, qty: e.target.value })} />
                                 <input className={inputCls} placeholder="Note (optional)" value={part.note} onChange={e => setPart({ ...part, note: e.target.value })} />
+                                <PrimaryButton busy={busy} disabled={busy || !part.to || !(moveQty > 0) || moveQty > fromQty + 1e-9}
+                                    onClick={() => run(() => trimLocationsApi.split(it.item_id, { from_location_id: fromSel || null, to_location_id: part.to, qty: moveQty, note: part.note || undefined, already_there: true }),
+                                        () => setPart({ from: '', to: '', qty: '', note: '' }))}>Move {moveQty > 0 ? `${fmtQty(moveQty)} ${it.uom}` : ''}</PrimaryButton>
                             </div>
-                            <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={part.already} onChange={e => setPart({ ...part, already: e.target.checked })} /> It is already on that shelf — record it now</label>
-                            <PrimaryButton busy={busy} disabled={busy || !part.to || !(Number(part.qty) > 0)}
-                                onClick={() => run(() => trimLocationsApi.split(it.item_id, { from_location_id: part.from || null, to_location_id: part.to, qty: Number(part.qty), note: part.note || undefined, already_there: part.already }),
-                                    () => setPart({ from: '', to: '', qty: '', note: '', already: false }))}>{part.already ? 'Record' : 'Put on the move list'}</PrimaryButton>
-                        </div>
+                            <p className="text-xs text-slate-500">Recorded at once. Leave the quantity empty to move all of it. When nothing is left at the main place, the new place becomes the main place (new stock goes there).</p>
+                        </>) : (
+                            <div className="flex items-start gap-2">
+                                <div className="w-72"><LocationSelect locations={locations} value={mainTo} onChange={setMainTo} exclude={it.location_id ? [it.location_id] : []} placeholder="Keep it at…" /></div>
+                                <PrimaryButton busy={busy} disabled={busy || !mainTo} onClick={() => run(() => trimLocationsApi.setItemLocation(it.item_id, { location_id: mainTo }), () => setMainTo(''))}>Save</PrimaryButton>
+                                <p className="text-xs text-slate-500 self-center">No stock now — the place new stock goes to.</p>
+                            </div>
+                        )}
                     </div>
                 )}
                 <ErrorBox text={error} />
@@ -123,7 +116,7 @@ export default function TrimItemPlaces({ itemId, onClose, onChanged, canEdit }) 
                     <div>
                         <div className="font-bold text-slate-700 mb-1">On the move list</div>
                         <ul className="space-y-1">{it.open_moves.map(m => (
-                            <li key={m.id} className="rounded-lg bg-indigo-50 px-3 py-1.5 text-indigo-900">{KIND[m.kind]} {m.kind === 'PART' ? `${fmtQty(m.qty)} ${it.uom} ` : ''}from {placeText(m.from_code)} → <b>{m.to_code}</b> · {SOURCE[m.source]} · {m.requested_by} {when(m.requested_at)}</li>
+                            <li key={m.id} className="rounded-lg bg-indigo-50 px-3 py-1.5 text-indigo-900">{KIND[m.kind]} {m.kind === 'PART' ? `${fmtQty(m.qty)} ${it.uom} ` : ''}from {placeText(m.from_code)} → <b>{m.to_code}</b> · {SOURCE[m.source] || 'part'} · {m.requested_by} {when(m.requested_at)}</li>
                         ))}</ul>
                     </div>
                 )}
@@ -135,7 +128,7 @@ export default function TrimItemPlaces({ itemId, onClose, onChanged, canEdit }) 
                             <tbody>{it.history.map(h => (
                                 <tr key={h.id} className="border-t border-slate-100">
                                     <td className={`${TD} whitespace-nowrap`}>{when(h.done_at || h.cancelled_at)}</td>
-                                    <td className={TD}>{h.status === 'CANCELLED' ? <span className="text-slate-400 line-through">{KIND[h.kind]}</span> : KIND[h.kind]} <span className="text-slate-500">· {SOURCE[h.source]}</span>
+                                    <td className={TD}>{h.status === 'CANCELLED' ? <span className="text-slate-400 line-through">{KIND[h.kind]}</span> : KIND[h.kind]} {SOURCE[h.source] && <span className="text-slate-500">· {SOURCE[h.source]}</span>}
                                         {h.status === 'CANCELLED' && <div className="text-xs text-slate-500">Cancelled: {h.cancel_reason}</div>}{h.note && <div className="text-xs text-slate-500">{h.note}</div>}</td>
                                     <td className={TD}>{h.kind === 'COUNT' ? h.from_code : `${placeText(h.from_code)} → ${h.to_code}`}</td>
                                     <td className={`${TD} text-right tabular-nums`}>{h.qty != null ? fmtQty(h.qty) : ''}</td>

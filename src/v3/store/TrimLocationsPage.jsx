@@ -47,14 +47,15 @@ export default function TrimLocationsPage() {
     const loadRes = useCallback(() => {
         if (!locId && !q) { setRes(null); return; }
         setRes(undefined);
-        trimLocationsApi.search(locId ? { location_id: locId, q: q || undefined } : { q }).then(r => setRes(r.data)).catch(err => { setRes(null); setError(apiError(err, 'Search failed.')); });
+        // owner 27 Dec 2026: with a rack picked the search only looked in that rack — a search is always over all the trims (a
+        // rack picked clears it, and searching clears the rack)
+        trimLocationsApi.search(locId ? { location_id: locId } : { q }).then(r => setRes(r.data)).catch(err => { setRes(null); setError(apiError(err, 'Search failed.')); });
     }, [locId, q]);
     useEffect(() => { trimLocationsApi.permissions().then(r => setPerm(r.data)).catch(() => setPerm({ view: false, edit: false })); loadList(); }, [loadList]);
     useEffect(() => { loadRes(); }, [loadRes]);
     useEffect(() => { setText(q); }, [q]);
 
     const locs = useMemo(() => list?.locations || [], [list]);
-    const sel = locs.find(l => l.id === locId);
     const tot = useMemo(() => locs.reduce((a, l) => ({ main: a.main + l.main_items, other: a.other + l.other_items, arriving: a.arriving + l.arriving, leaving: a.leaving + l.leaving }), { main: 0, other: 0, arriving: 0, leaving: 0 }), [locs]);
     const changed = () => { loadList(); loadRes(); };
 
@@ -88,7 +89,7 @@ export default function TrimLocationsPage() {
                         <table className="w-full text-sm">
                             <thead className="bg-slate-50"><tr><th className={TH}>Location</th><th className={`${TH} text-right`} title="Items whose main place it is">Main</th><th className={`${TH} text-right`} title="Items with part of their stock here">Part</th><th className={`${TH} text-right`}>In</th><th className={`${TH} text-right`}>Out</th></tr></thead>
                             <tbody>{locs.map(l => (
-                                <tr key={l.id} onClick={() => set({ location: l.id, q: '' })} className={`border-t border-slate-100 cursor-pointer ${l.id === locId ? 'bg-indigo-50' : 'hover:bg-slate-50'}`}>
+                                <tr key={l.id} onClick={() => { setText(''); set({ location: l.id, q: '' }); }} className={`border-t border-slate-100 cursor-pointer ${l.id === locId ? 'bg-indigo-50' : 'hover:bg-slate-50'}`}>
                                     <td className={TD}><div className="font-semibold text-slate-800 flex items-center gap-1.5"><MapPin size={13} className="text-slate-400" />{l.code}</div>
                                         {(l.name || l.home_of) && <div className="text-xs text-slate-500">{l.name}{l.name && l.home_of ? ' · ' : ''}{l.home_of ? `home of ${l.home_of}` : ''}</div>}</td>
                                     <td className={`${TD} text-right tabular-nums`}>{l.main_items || ''}</td><td className={`${TD} text-right tabular-nums`}>{l.other_items || ''}</td>
@@ -102,9 +103,9 @@ export default function TrimLocationsPage() {
                 </div>
 
                 <div className="min-w-0">
-                    <form className="flex gap-2 mb-3" onSubmit={e => { e.preventDefault(); set({ q: text.trim() }); }}>
+                    <form className="flex gap-2 mb-3" onSubmit={e => { e.preventDefault(); set({ q: text.trim(), location: '' }); }}>
                         <div className="relative flex-1"><Search size={15} className="absolute left-3 top-2.5 text-slate-400" />
-                            <input className={`${inputCls} pl-9`} placeholder={sel ? `Filter ${sel.code} by item code, brand, description…` : 'Find an item: code, brand, description or type…'} value={text} onChange={e => setText(e.target.value)} /></div>
+                            <input className={`${inputCls} pl-9`} placeholder="Find an item in all the trim stock: code, brand, description or type…" value={text} onChange={e => setText(e.target.value)} /></div>
                         <PrimaryButton type="submit">Search</PrimaryButton>
                         {(locId || q) && <SecondaryButton type="button" onClick={() => { setText(''); set({ location: '', q: '' }); }}>Clear</SecondaryButton>}
                     </form>
@@ -139,7 +140,7 @@ function LocationRows({ res, onOpen }) {
     const here = rows.filter(r => ['MAIN', 'OTHER'].includes(r.how));
     const groups = []; for (const r of rows) { if (!groups.length || groups[groups.length - 1].type !== r.type_name) groups.push({ type: r.type_name, rows: [] }); groups[groups.length - 1].rows.push(r); }
     return (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
             <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-baseline gap-x-3">
                 <span className="text-lg font-black text-slate-800">{res.location.code}</span>{res.location.name && <span className="text-slate-500">{res.location.name}</span>}
                 {res.home_of.length > 0 && <span className="text-xs text-slate-500">Home of {res.home_of.map(h => h.name).join(', ')}</span>}
@@ -153,7 +154,7 @@ function LocationRows({ res, onOpen }) {
                         <tr key={`g-${g.type}`} className="border-t-2 border-slate-200 bg-slate-50/60"><td colSpan={5} className={`${TD} text-xs font-black uppercase tracking-wider text-slate-600`}>{g.type} · {g.rows.length}</td></tr>,
                         ...g.rows.map((r, i) => (
                             <tr key={`${r.item_id}-${r.how}-${r.move_id || i}`} onClick={() => onOpen(r.item_id)} className="border-t border-slate-100 cursor-pointer hover:bg-slate-50">
-                                <td className={`${TD} font-semibold text-slate-800 whitespace-nowrap`}>{itemLabel(r)}</td>
+                                <td className={`${TD} font-semibold text-slate-800`}>{itemLabel(r)}</td>
                                 <td className={`${TD} text-slate-500`}>{r.description || ''}</td>
                                 <td className={`${TD} whitespace-nowrap`}><span className={`px-2 py-0.5 rounded-md text-xs font-semibold ${HOW[r.how].cls}`}>{HOW[r.how].label}</span>
                                     {r.how === 'OTHER' && <span className="ml-1 text-xs text-slate-500">main at {placeText(r.other_code)}</span>}
