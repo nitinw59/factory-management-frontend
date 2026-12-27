@@ -20,7 +20,7 @@
 // no repeated trim type; Units, GST / HSN, one "Last moved"; a "Missing GST / HSN" chip. Clicking a quality opens its placeholders.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Plus, Pencil, History, Copy, FileSpreadsheet, ChevronDown, ChevronRight, Send, CheckCircle2, XCircle, Undo2, Clock, X, Ruler, AlertTriangle, Link2, RefreshCw } from 'lucide-react';
+import { Plus, Pencil, History, Copy, FileSpreadsheet, ChevronDown, ChevronRight, Send, CheckCircle2, XCircle, Undo2, Clock, X, Ruler, AlertTriangle, Link2, RefreshCw, MapPin } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { DtmChip } from '../boms/dtmShared';
 import Modal from '../../shared/Modal';
@@ -28,6 +28,7 @@ import { mastersApi, apiError } from '../api/mastersApi';
 import { PageHeader, SearchInput, Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, ActiveBadge, Loading, fmtQty, useMastersPermissions } from '../components/ui';
 import GstSelect from '../components/GstSelect';
 import TrimItemPlaces from '../store/TrimItemPlaces';
+import TypeHomeModal from '../store/TypeHomeModal';
 import { trimLocationsApi } from '../api/trimLocationsApi';
 import { PURCHASE_UNITS, FIXED_UNITS, isListedUnit, unitsText, unitPreview } from './purchaseUnits';
 import { todayLocal, fmtDate } from '../salesOrders/SalesOrderStatusBadge';
@@ -125,7 +126,14 @@ export default function TrimItemsPage() {
     // where it is kept (27 Dec 2026, migration 134): the place column opens the item's places
     const [placesItem, setPlacesItem] = useState('');
     const [locPerm, setLocPerm] = useState(null);
-    useEffect(() => { trimLocationsApi.permissions().then(r => setLocPerm(r.data)).catch(() => setLocPerm(null)); }, []);
+    const [locations, setLocations] = useState([]);
+    const [homeOf, setHomeOf] = useState(null);   // a type whose home is being set from its heading row (27 Dec 2026)
+    useEffect(() => {
+        trimLocationsApi.permissions().then(r => {
+            setLocPerm(r.data);
+            if (r.data.ready && r.data.view) trimLocationsApi.locations().then(x => setLocations(x.data.locations)).catch(() => setLocations([]));
+        }).catch(() => setLocPerm(null));
+    }, []);
     const [exportOpen, setExportOpen] = useState(false);
     const [requests, setRequests] = useState([]);
     const [notice, setNotice] = useState('');
@@ -319,7 +327,7 @@ export default function TrimItemsPage() {
                     <table className="w-full text-sm min-w-[1080px]">
                         <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider shadow-[0_1px_0_#e2e8f0]">
                             <tr>
-                                <th className="px-2.5 py-2.5 min-w-[260px]">Brand · code</th><th className="px-2.5 py-2.5">Specs</th><th className="px-2.5 py-2.5">Units</th><th className="px-2.5 py-2.5">GST · HSN</th>
+                                <th className="px-2.5 py-2.5 min-w-[200px]">Brand · code</th><th className="px-2.5 py-2.5">Specs</th><th className="px-2.5 py-2.5">Units</th><th className="px-2.5 py-2.5">GST · HSN</th>
                                 <th className="px-2.5 py-2.5 text-right">On hand</th><th className="px-2.5 py-2.5 text-right">Allocated</th><th className="px-2.5 py-2.5 text-right">Free</th><th className="px-2.5 py-2.5 text-right">On order</th>
                                 <th className="px-2.5 py-2.5">Last moved</th><th className="px-2.5 py-2.5">Location</th><th className="px-2.5 py-2.5">Status</th><th className="px-2.5 py-2.5 w-24" />
                             </tr>
@@ -334,6 +342,17 @@ export default function TrimItemsPage() {
                                         {g.uom && g.onHand > 0 && <span className="ml-2 text-xs font-semibold text-slate-600">· {fmtQty(g.onHand)} {UOM_LABEL[g.uom]} on hand</span>}
                                         {g.reserved > 0 && <span className="ml-2 text-xs font-bold text-indigo-700">· {g.reserved} reserved{g.uom ? ` (${fmtQty(g.allocated)} ${UOM_LABEL[g.uom]}, ${fmtQty(g.free)} free)` : ''}</span>}
                                         {g.onOrder > 0 && <span className="ml-2 text-xs font-bold text-sky-700">· {g.onOrder} on order</span>}
+                                        {locPerm?.ready && locPerm?.view && (() => {
+                                            const t = types.find(x => String(x.id) === g.id);
+                                            if (!t) return null;
+                                            const home = t.home_location_id ? locations.find(l => l.id === String(t.home_location_id))?.code || '…' : null;
+                                            return <span className="ml-3 inline-flex items-center gap-2 text-xs align-middle">
+                                                {home && <span className="font-semibold text-slate-600"><MapPin size={12} className="inline -mt-0.5 mr-0.5 text-slate-400" />Home {home}</span>}
+                                                {locPerm.edit && <button type="button" onClick={(e) => { e.stopPropagation(); setHomeOf(t); }}
+                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-indigo-200 bg-white font-semibold text-indigo-700 hover:bg-indigo-50">
+                                                    <MapPin size={12} />{home ? 'Change location' : 'Set location'}</button>}
+                                            </span>;
+                                        })()}
                                     </td>
                                 </tr>
                                 {isOpen(g) && g.items.map(it => {
@@ -485,6 +504,8 @@ export default function TrimItemsPage() {
             )}
 
             {familyItem && <SizeFamilyModal item={familyItem} onClose={() => setFamilyItem(null)} onChanged={load} />}
+            {homeOf && <TypeHomeModal type={homeOf} locations={locations} onClose={() => setHomeOf(null)}
+                onDone={() => { setHomeOf(null); load(); trimLocationsApi.locations().then(x => setLocations(x.data.locations)).catch(() => {}); }} />}
             {placesItem && <TrimItemPlaces itemId={placesItem} canEdit={locPerm?.edit} onClose={() => setPlacesItem('')} onChanged={load} />}
             {ledgerItem && <LedgerModal item={ledgerItem} canAdjust={perms.stock} onClose={() => setLedgerItem(null)} onChanged={load} />}
         </div>
