@@ -345,6 +345,8 @@ const V3PackOrderPage = lazyPage(() => import('./v3/packing/PackOrderPage'));
 const V3DispatchPage = lazyPage(() => import('./v3/packing/DispatchPage'));
 const V3OrderClosePage = lazyPage(() => import('./v3/orders/OrderClosePage'));   // Ship & close (20 Oct 2026, phase 7)
 const V3StoreItemsPage = lazyPage(() => import('./v3/store/StoreItemsPage'));
+const V3TrimLocationsPage = lazyPage(() => import('./v3/store/TrimLocationsPage'));   // trim locations: search by location (27 Dec 2026, migration 134)
+const V3TrimMovesPage = lazyPage(() => import('./v3/store/TrimMovesPage'));           // trim move list
 const V3StoreItemPage = lazyPage(() => import('./v3/store/StoreItemPage'));
 const V3StoreOpeningStockPage = lazyPage(() => import('./v3/store/StoreOpeningStockPage'));
 const V3IssueSlipsPage = lazyPage(() => import('./v3/store/IssueSlipsPage'));
@@ -533,6 +535,8 @@ const appRoutes = (
           <Route path="maintenance/pm" element={<V3PmPage />} />
           <Route path="maintenance/pm/services/:id" element={<V3PmServicePage />} />
           <Route path="maintenance/pm-schedules" element={<V3PmSchedulesPage />} />
+          <Route path="store/trim-locations" element={<V3TrimLocationsPage />} />
+          <Route path="store/trim-moves" element={<V3TrimMovesPage />} />
           <Route path="store/items" element={<V3StoreItemsPage />} />
           <Route path="store/items/:id" element={<V3StoreItemPage />} />
           <Route path="store/opening-stock" element={<V3StoreOpeningStockPage />} />

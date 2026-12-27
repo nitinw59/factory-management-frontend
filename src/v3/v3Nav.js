@@ -2,7 +2,7 @@
 // answers for (controllers/v3/access.js pageRoles). The layout shows only the
 // pages the user may open; the home page shows them as tiles; the page guard
 // maps any /v3 address (detail pages too) to its key by the longest prefix.
-import { Home, Radar, Building2, Ruler, Network, MonitorSmartphone, Bug, Landmark, Palette, SlidersHorizontal, Tags, Package, ClipboardList, Layers, Shirt, Route, ClipboardCheck, FileText, Calculator, Settings2, Boxes, ShoppingCart, FileCheck, Gauge, Warehouse, CalendarDays, Truck, ShoppingBag, PackageCheck, PackageOpen, BadgeCheck, Wrench, PackageMinus, ListRestart, ClipboardPlus, PackageX, Receipt, BarChart3, Forklift, Scissors, ScanLine, RotateCcw, Container, UserCog, Inbox, Activity, LifeBuoy, LayoutDashboard, Ban, KeyRound, Scale, Undo2, Map as MapIcon, FileMinus, Timer, Cog, Users, IdCard, PhoneCall, UserPlus, UserX, CalendarCheck, Contact, Clock3, Upload, CalendarClock, ListChecks, Percent } from 'lucide-react';
+import { Home, MapPin, ArrowRightLeft, Radar, Building2, Ruler, Network, MonitorSmartphone, Bug, Landmark, Palette, SlidersHorizontal, Tags, Package, ClipboardList, Layers, Shirt, Route, ClipboardCheck, FileText, Calculator, Settings2, Boxes, ShoppingCart, FileCheck, Gauge, Warehouse, CalendarDays, Truck, ShoppingBag, PackageCheck, PackageOpen, BadgeCheck, Wrench, PackageMinus, ListRestart, ClipboardPlus, PackageX, Receipt, BarChart3, Forklift, Scissors, ScanLine, RotateCcw, Container, UserCog, Inbox, Activity, LifeBuoy, LayoutDashboard, Ban, KeyRound, Scale, Undo2, Map as MapIcon, FileMinus, Timer, Cog, Users, IdCard, PhoneCall, UserPlus, UserX, CalendarCheck, Contact, Clock3, Upload, CalendarClock, ListChecks, Percent } from 'lucide-react';
 
 export const NAV = [
     { section: 'Home' },
@@ -62,6 +62,8 @@ export const NAV = [
     { to: '/v3/masters/fabric-stock', label: 'Fabric stock', icon: Warehouse, key: 'masters.fabricStock', text: 'Rolls in stock: who holds them, dye lot, width, location' },
     // The trim store's stock page (the Trim items & stock master) — in its place for them, not twice in the menu.
     { to: '/v3/masters/trim-items?stock=1', label: 'Trim stock', icon: Package, key: 'store.trimStock', replaces: 'masters.trimItems', text: 'Trim items with stock on hand and each item\'s ledger' },
+    { to: '/v3/store/trim-locations', label: 'Trim locations', icon: MapPin, key: 'store.trimLocations', text: 'Racks and bins of the trim store: what is kept where — search by location or by item; a type\'s home, split places' },
+    { to: '/v3/store/trim-moves', label: 'Trim move list', icon: ArrowRightLeft, key: 'store.trimMoves', text: 'What to carry in the trim store — tick Moved when it is on its new shelf' },
     { to: '/v3/material-issue', label: 'Issue fabric', icon: Forklift, key: 'issue.materialIssue', text: 'Fabric to cutting: what to send, slips, what cutting has received' },
     { to: '/v3/roll-checks', label: 'Roll checks', icon: Ruler, key: 'issue.rollChecks', text: 'Width and shade band per roll — the cutting planner asks; the fabric store measures rolls in stock, the cutting manager rolls at cutting' },
     { to: '/v3/trim-orders', label: 'Trim orders & kits', icon: Package, key: 'store.trimKits', text: 'A trim order per cut batch; the store prepares it in kits, the line loader counts and signs each kit' },

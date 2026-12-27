@@ -27,6 +27,8 @@ import Modal from '../../shared/Modal';
 import { mastersApi, apiError } from '../api/mastersApi';
 import { PageHeader, SearchInput, Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, ActiveBadge, Loading, fmtQty, useMastersPermissions } from '../components/ui';
 import GstSelect from '../components/GstSelect';
+import TrimItemPlaces from '../store/TrimItemPlaces';
+import { trimLocationsApi } from '../api/trimLocationsApi';
 import { PURCHASE_UNITS, FIXED_UNITS, isListedUnit, unitsText, unitPreview } from './purchaseUnits';
 import { todayLocal, fmtDate } from '../salesOrders/SalesOrderStatusBadge';
 
@@ -49,7 +51,7 @@ const TONE = { emerald: 'border-emerald-300 text-emerald-700', slate: 'border-sl
 const UI_KEY = 'v3.trimstock.ui';
 const readUi = () => { try { return JSON.parse(sessionStorage.getItem(UI_KEY) || 'null') || {}; } catch { return {}; } };
 const writeUi = (patch) => { try { sessionStorage.setItem(UI_KEY, JSON.stringify({ ...readUi(), ...patch })); } catch { /* private mode */ } };
-const COLS = 11;
+const COLS = 12;
 const gstOf = (x) => (x.gst_pct == null || x.gst_pct === '' ? null : Number(x.gst_pct));
 
 const inPurchaseUnits = (it) => {
@@ -69,6 +71,7 @@ function exportExcel(list, scope) {
         'Usage unit': it.usage_uom, 'Purchase unit': it.purchase_uom, 'Usage per purchase unit': Number(it.usage_per_purchase_uom),
         'On hand (usage unit)': Number(it.on_hand || 0), 'On hand (purchase units)': r2(Number(it.on_hand || 0) / Number(it.usage_per_purchase_uom || 1)),
         Allocated: Number(it.allocated || 0), Free: Number(it.free ?? it.on_hand ?? 0), 'On order (sent POs)': Number(it.on_order || 0),
+        'Main place': it.place?.location_code || '', 'Other places': (it.place?.other_places || []).map(p => `${p.code} ${p.qty}`).join(', '),
         'Last received': it.last_in || '', 'Last issued': it.last_issue || '', 'Needed by an open order': it.needed ? 'yes' : '', 'Never moved': it.has_movements ? '' : 'yes',
         'Opening stock entered': it.has_opening ? 'yes' : 'no', 'DTM quality': it.is_dtm_quality ? 'yes' : '', 'HSN code': it.hsn_code || '', 'GST %': it.gst_pct != null && it.gst_pct !== '' ? Number(it.gst_pct) : '',
         Status: it.is_active ? 'Active' : 'Inactive',
@@ -119,6 +122,10 @@ export default function TrimItemsPage() {
     const [saving, setSaving] = useState(false);
     const [formError, setFormError] = useState('');
     const [ledgerItem, setLedgerItem] = useState(null);
+    // where it is kept (27 Dec 2026, migration 134): the place column opens the item's places
+    const [placesItem, setPlacesItem] = useState('');
+    const [locPerm, setLocPerm] = useState(null);
+    useEffect(() => { trimLocationsApi.permissions().then(r => setLocPerm(r.data)).catch(() => setLocPerm(null)); }, []);
     const [exportOpen, setExportOpen] = useState(false);
     const [requests, setRequests] = useState([]);
     const [notice, setNotice] = useState('');
@@ -314,7 +321,7 @@ export default function TrimItemsPage() {
                             <tr>
                                 <th className="px-2.5 py-2.5 min-w-[260px]">Brand · code</th><th className="px-2.5 py-2.5">Specs</th><th className="px-2.5 py-2.5">Units</th><th className="px-2.5 py-2.5">GST · HSN</th>
                                 <th className="px-2.5 py-2.5 text-right">On hand</th><th className="px-2.5 py-2.5 text-right">Allocated</th><th className="px-2.5 py-2.5 text-right">Free</th><th className="px-2.5 py-2.5 text-right">On order</th>
-                                <th className="px-2.5 py-2.5">Last moved</th><th className="px-2.5 py-2.5">Status</th><th className="px-2.5 py-2.5 w-24" />
+                                <th className="px-2.5 py-2.5">Last moved</th><th className="px-2.5 py-2.5">Location</th><th className="px-2.5 py-2.5">Status</th><th className="px-2.5 py-2.5 w-24" />
                             </tr>
                         </thead>
                         {groups.length === 0 && <tbody><tr><td colSpan={COLS} className="px-4 py-8 text-center text-slate-400">{(items || []).length ? 'Nothing here — try another chip or clear the search.' : 'No trim items.'}</td></tr></tbody>}
@@ -369,6 +376,13 @@ export default function TrimItemsPage() {
                                             <td className="px-2.5 py-2.5 text-xs text-slate-600 whitespace-nowrap">{!it.last_in && !it.last_issue ? '—' : <>
                                                 <span className="block">In {it.last_in ? fmtDate(it.last_in) : '—'}</span>
                                                 <span className="block">Out {it.last_issue ? fmtDate(it.last_issue) : Number(it.on_hand) > 0 ? <span className="text-amber-700">never</span> : '—'}</span></>}</td>
+                                            <td className="px-2.5 py-2.5 text-xs whitespace-nowrap">{!it.place || it.is_size_family || it.is_dtm_quality ? <span className="text-slate-400">—</span> : (
+                                                <button type="button" onClick={() => setPlacesItem(String(it.id))} className="text-left hover:underline" title="Where it is kept">
+                                                    {it.place.location_code ? <span className="block font-semibold text-slate-800">{it.place.location_code}</span>
+                                                        : <span className={`block ${Number(it.on_hand) > 0 ? 'font-semibold text-amber-700' : 'text-slate-400'}`}>{Number(it.on_hand) > 0 ? 'not recorded' : 'none'}</span>}
+                                                    {it.place.other_places.length > 0 && <span className="block text-slate-500">+ {it.place.other_places.map(p => p.code).join(', ')}</span>}
+                                                    {it.place.open_moves > 0 && <span className="block font-semibold text-indigo-700">{it.place.open_moves} to move</span>}
+                                                </button>)}</td>
                                             <td className="px-2.5 py-2.5"><ActiveBadge active={it.is_active} /></td>
                                             <td className="px-2.5 py-2.5 text-right whitespace-nowrap">
                                                 <button type="button" onClick={() => setLedgerItem(it)} className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100" aria-label={`Stock history of ${it.brand} ${it.code}`}><History size={15} /></button>
@@ -471,6 +485,7 @@ export default function TrimItemsPage() {
             )}
 
             {familyItem && <SizeFamilyModal item={familyItem} onClose={() => setFamilyItem(null)} onChanged={load} />}
+            {placesItem && <TrimItemPlaces itemId={placesItem} canEdit={locPerm?.edit} onClose={() => setPlacesItem('')} onChanged={load} />}
             {ledgerItem && <LedgerModal item={ledgerItem} canAdjust={perms.stock} onClose={() => setLedgerItem(null)} onChanged={load} />}
         </div>
     );
