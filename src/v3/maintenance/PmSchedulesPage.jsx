@@ -1,4 +1,4 @@
-// Preventive schedules — the factory admin's page (6 Dec 2026, migration 113; owner: "admin define preventive schedule").
+// Preventive schedules — set by the maintenance store keeper or the factory admin (6 Dec 2026, migration 113; owner: "admin define preventive schedule"; store keeper too since 28 Dec 2026).
 // One schedule per machine type (or one machine's own, replacing its type's): the checklist, every how many days, minutes per
 // machine and the slots it may be done in (lunch time, after shift, Friday). "Start" spreads the machines not started yet over
 // the first cycle in line order, so they don't all fall due on day one. Every change is kept in the schedule's history.
