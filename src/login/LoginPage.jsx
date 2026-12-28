@@ -12,10 +12,9 @@ const LoginPage = () => {
         window.location.href = `${API_BASE_URL}/api/auth/google`;
     };
 
-    // Already authenticated — choose Version 2.0 or 3.0 first (2.0 then
-    // continues to the role-based portal redirect at /init).
+    // Already authenticated — straight to 3.0 (2.0 retired, 28 Dec 2026).
     if (user) {
-        return <Navigate to="/choose-version" replace />;
+        return <Navigate to="/v3" replace />;
     }
 
     return (

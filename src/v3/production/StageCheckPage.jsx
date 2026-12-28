@@ -338,7 +338,7 @@ export default function StageCheckPage() {
                     </div>
                 )}
             </header>
-            {!st.station && !st.can_pick_line && <ErrorBox text="You are not assigned to a workstation. Ask the admin to assign one in 2.0 (workstations)." />}
+            {!st.station && !st.can_pick_line && <ErrorBox text="You are not assigned to a workstation. Ask the admin to assign one (Admin → Workstations)." />}
             {st.station && !st.stage && <ErrorBox text={`Your line ${st.station.line} works a stage 3.0 doesn't run yet.`} />}
             <ErrorBox text={error} />
             {rework?.blocked ? (

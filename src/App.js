@@ -6,6 +6,7 @@ import AdminLayout from './shared/AdminLayout';
 import StoreManagerLayout from './shared/StoreManagerLayout';
 import ProductionManagerLayout from './shared/ProductionManagerLayout';
 import ProtectedRoute from './shared/ProtectedRoute'; 
+import RetiredV2Guard from './shared/RetiredV2Guard';
 import AdminProtectedRoute from './shared/AdminProtectedRoute';
 import StoreManagerProtectedRoute from './shared/StoreManagerProtectedRoute';
 import ProductionManagerProtectedRoute from './shared/ProductionManagerProtectedRoute';
@@ -215,7 +216,6 @@ const BugReportDetailPage = lazyPage(() => import('./modules/bug_reports/BugRepo
 const BugReportAdminDashboardPage = lazyPage(() => import('./modules/bug_reports/BugReportAdminDashboardPage'));
 
 // ─── Version 3.0 (built portal by portal; see backend docs/VERSION_3_OVERVIEW.md) ───
-const VersionChooserPage = lazyPage(() => import('./v3/VersionChooserPage'));
 const V3Layout = lazyPage(() => import('./v3/V3Layout'));
 const V3HomePage = lazyPage(() => import('./v3/masters/V3HomePage'));
 const V3GarmentColoursPage = lazyPage(() => import('./v3/masters/GarmentColoursPage'));
@@ -393,8 +393,8 @@ const appRoutes = (
       <Route element={<ProtectedRoute />}>
         {/* The root path is the main entry point that redirects based on role */}
         <Route path="/init" element={<InitialRedirect />} />
-        {/* After login: choose Version 2.0 (/init → role portal) or 3.0 (/v3) */}
-        <Route path="/choose-version" element={<VersionChooserPage />} />
+        {/* 2.0 retired 28 Dec 2026: login goes straight to 3.0; the old chooser address too */}
+        <Route path="/choose-version" element={<Navigate to="/v3" replace />} />
         {/* Version 3.0 */}
         <Route path="/v3" element={<V3Layout />}>
           <Route index element={<V3HomePage />} />
@@ -918,7 +918,7 @@ function App() {
   return (
     <>
       <OfflineBanner />
-      {appRoutes}
+      <RetiredV2Guard>{appRoutes}</RetiredV2Guard>
     </>
   );
 }

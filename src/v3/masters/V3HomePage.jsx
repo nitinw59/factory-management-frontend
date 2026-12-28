@@ -169,7 +169,7 @@ export default function V3HomePage() {
                 <StoreHome work={work} tracker={me.menu['tracker.orders'] ? orders : []} changed={changed} />
             ) : nothing && pages.length === 0 ? (
                 <div className="bg-white border border-slate-200 rounded-xl p-6 text-sm text-slate-600">
-                    Nothing for your role in 3.0 yet — your work continues in 2.0 (Switch version, top right). The factory admin can give you extra access if you need a 3.0 page.
+                    No pages are open for your role yet. Ask the factory admin to give you the access you need.
                 </div>
             ) : (
                 <div className="space-y-6">

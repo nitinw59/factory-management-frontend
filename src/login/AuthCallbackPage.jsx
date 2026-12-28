@@ -16,10 +16,9 @@ const AuthCallbackPage = () => {
       login(token);
       console.log("AuthCallbackPage: Token saved to global state.");
       console.log("Login successful, token saved.");
-      // 2. Every successful login first chooses Version 2.0 or 3.0
-      // (/choose-version). 2.0 goes on to /init, where <InitialRedirect />
-      // applies the role-based logic as before.
-      navigate('/choose-version', { replace: true });
+      // 2. Every login goes straight to 3.0 (2.0 retired, 28 Dec 2026). /v3
+      // sends floor roles on to their station.
+      navigate('/v3', { replace: true });
 
     } else {
       // If no token is found, redirect back to the login page.

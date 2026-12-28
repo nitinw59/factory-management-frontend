@@ -84,10 +84,14 @@ function TopBar({ me, user, logout, navigate, onMenu, navHidden, onToggleNav, ch
             <div className="ml-auto flex items-center gap-2 shrink-0">
                 <ReportProblemButton />
                 <span className="text-xs text-slate-500 hidden lg:inline">{me?.user?.name || user?.name} · {me?.role_label || user?.role}{extra}</span>
-                <button type="button" onClick={() => navigate('/choose-version')} title="Switch version"
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 border border-slate-200 hover:border-indigo-300 hover:text-indigo-600 px-2.5 py-1.5 rounded-lg">
-                    <ArrowLeftRight size={13} /> <span className="hidden sm:inline">Switch version</span>
-                </button>
+                {/* 2.0 retired 28 Dec 2026: only the factory admin can still open it, for old records
+                    (the same check as RetiredV2Guard, which sends everyone else back to 3.0). */}
+                {user?.role === 'factory_admin' && (
+                    <button type="button" onClick={() => navigate('/init')} title="Open 2.0 — old records only"
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 border border-slate-200 hover:border-indigo-300 hover:text-indigo-600 px-2.5 py-1.5 rounded-lg">
+                        <ArrowLeftRight size={13} /> <span className="hidden sm:inline">Open 2.0 (old records)</span>
+                    </button>
+                )}
                 <button type="button" onClick={logout} title="Log out"
                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 border border-slate-200 hover:border-rose-300 hover:text-rose-600 px-2.5 py-1.5 rounded-lg">
                     <LogOut size={13} /> <span className="hidden sm:inline">Log out</span>
