@@ -18,7 +18,7 @@ export const packingApi = {
     createDispatch: (body) => api.post('/v3/packing/dispatches', body),
     updateDispatch: (id, body) => api.put(`/v3/packing/dispatches/${id}`, body),
     // close (7 Dec 2026, Ship and close): { close_batch_ids, close_reason } — the batches ticked close with the note
-    confirmDispatch: (id, overReason, close = {}) => api.post(`/v3/packing/dispatches/${id}/dispatch`, { over_reason: overReason, ...close }),
+    confirmDispatch: (id, overReason, close = {}, auditReason) => api.post(`/v3/packing/dispatches/${id}/dispatch`, { over_reason: overReason, audit_reason: auditReason, ...close }),
     cancelDispatch: (id, reason) => api.post(`/v3/packing/dispatches/${id}/cancel`, { reason }),
     // Ship and close (7 Dec 2026, migration 114)
     closePreview: (id) => api.get(`/v3/packing/dispatches/${id}/close-preview`),

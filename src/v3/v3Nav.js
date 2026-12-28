@@ -2,7 +2,7 @@
 // answers for (controllers/v3/access.js pageRoles). The layout shows only the
 // pages the user may open; the home page shows them as tiles; the page guard
 // maps any /v3 address (detail pages too) to its key by the longest prefix.
-import { Home, MapPin, ArrowRightLeft, Radar, Building2, Ruler, Network, MonitorSmartphone, Bug, Landmark, Palette, SlidersHorizontal, Tags, Package, ClipboardList, Layers, Shirt, Route, ClipboardCheck, FileText, Calculator, Settings2, Boxes, ShoppingCart, FileCheck, Gauge, Warehouse, CalendarDays, Truck, ShoppingBag, PackageCheck, PackageOpen, BadgeCheck, Wrench, PackageMinus, ListRestart, ClipboardPlus, PackageX, Receipt, BarChart3, Forklift, Scissors, ScanLine, RotateCcw, Container, UserCog, Inbox, Activity, LifeBuoy, LayoutDashboard, Ban, KeyRound, Scale, Undo2, Map as MapIcon, FileMinus, Timer, Cog, Users, IdCard, PhoneCall, UserPlus, UserX, CalendarCheck, Contact, Clock3, Upload, CalendarClock, ListChecks, Percent } from 'lucide-react';
+import { Home, MapPin, ArrowRightLeft, Radar, Building2, Ruler, Network, MonitorSmartphone, Bug, Landmark, Palette, SlidersHorizontal, Tags, Package, ClipboardList, Layers, Shirt, Route, ClipboardCheck, FileText, Calculator, Settings2, Boxes, ShoppingCart, FileCheck, Gauge, Warehouse, CalendarDays, Truck, ShoppingBag, PackageCheck, PackageOpen, BadgeCheck, Wrench, PackageMinus, ListRestart, ClipboardPlus, PackageX, Receipt, BarChart3, Forklift, Scissors, ScanLine, RotateCcw, Container, UserCog, Inbox, Activity, LifeBuoy, LayoutDashboard, Ban, KeyRound, Scale, Undo2, Map as MapIcon, FileMinus, Timer, Cog, Users, IdCard, PhoneCall, UserPlus, UserX, CalendarCheck, Contact, Clock3, Upload, CalendarClock, ListChecks, Percent, ShieldCheck, Link2 } from 'lucide-react';
 
 export const NAV = [
     { section: 'Home' },
@@ -111,6 +111,14 @@ export const NAV = [
     { to: '/v3/packing/dispatches', label: 'Dispatch notes', icon: PackageCheck, key: 'production.dispatch', hidden: true },
     { to: '/v3/insights', label: 'Production insights', icon: Activity, key: 'production.insights', text: 'WIP ageing, quality by stage and line, material cost per order' },
     { to: '/v3/insights/cost', label: 'Order material cost', icon: Activity, key: 'production.insightsCost', hidden: true },
+    // The quality manager's portal (27 Dec 2026, migration 135): QM home, final audits (AQL), defect → operation, operator quality;
+    // defect codes moved here from Admin (owner: "quality manager must also define and create defect type in 2.0 we had this").
+    { section: 'Quality' },
+    { to: '/v3/quality', label: 'Quality home', icon: ShieldCheck, end: true, key: 'quality.home', text: 'What waits on the QM, each line today (DHU, first pass, rework), defects by hour, rework not repaired' },
+    { to: '/v3/quality/audits', label: 'Final audits', icon: ClipboardCheck, key: 'quality.audits', text: 'AQL audits of finished lots before dispatch — sample, findings, pass / fail, re-audit' },
+    { to: '/v3/quality/defect-operations', label: 'Defect → operation', icon: Link2, key: 'quality.defectOperations', text: 'Per style bulletin: which operation causes each defect — so a defect traces to the operator' },
+    { to: '/v3/quality/operators', label: 'Operator quality', icon: Users, key: 'quality.operators', text: 'Defects traced to the operators who did the operation — defects per 100 pieces (report only)' },
+    { to: '/v3/admin/defect-codes', label: 'Defect codes', icon: Bug, key: 'admin.defects', text: 'Defect codes and codes per line type — shared with 2.0; the QM keeps them' },
     { section: 'Setup' },
     { to: '/v3/masters/garment-colours', label: 'Garment colours', icon: Palette, key: 'masters.colours', text: 'Buyer-facing colour names on orders and style BOMs' },
     { to: '/v3/masters/trim-settings', label: 'Colour tones', icon: SlidersHorizontal, key: 'masters.trimSettings', text: 'Tone groups (dark / light) and each colour\'s tone' },
@@ -130,7 +138,6 @@ export const NAV = [
     { to: '/v3/admin/sizes', label: 'Sizes', icon: Ruler, key: 'admin.sizes', text: 'Sizes master, shared with 2.0' },
     { to: '/v3/admin/lines', label: 'Lines & line types', icon: Network, key: 'admin.lines', text: 'Production lines, their workstations, line types — shared with 2.0' },
     { to: '/v3/admin/workstations', label: 'Workstations', icon: MonitorSmartphone, key: 'admin.workstations', text: 'Workstations, operators, approval rights — shared with 2.0' },
-    { to: '/v3/admin/defect-codes', label: 'Defect codes', icon: Bug, key: 'admin.defects', text: 'Defect codes and codes per line type — shared with 2.0' },
     { to: '/v3/admin/company-profile', label: 'Company profile', icon: Landmark, key: 'admin.company', text: 'Legal details, bank, logos — shared with 2.0' },
     { to: '/v3/admin/settings', label: 'Settings', icon: SlidersHorizontal, key: 'admin.settings', text: 'Addresses, documents, purchasing, planning, calendar, production, stores, alerts, approvals' },
 ];

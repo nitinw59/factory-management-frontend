@@ -370,6 +370,17 @@ function ProductionSection({ data, save, busy }) {
                     </Field>
                 </div>
             )}
+            {f.final_audit_dispatch != null && (   /* 27 Dec 2026, migration 135: the quality manager's final audits */
+                <div className="mt-4 grid sm:grid-cols-4 gap-3">
+                    <Field label="Final audit at dispatch" hint="When a dispatch receipt ships a line × colour not covered by a passed final audit (Quality → Final audits). Show: the receipt warns and the history records it. Reason needed: the dispatch officer also gives a reason. Never refused. Default Show.">
+                        <select className={inputCls} value={f.final_audit_dispatch} onChange={e => set({ final_audit_dispatch: e.target.value })}>
+                            <option value="OFF">Off — no warning</option>
+                            <option value="SHOW">Show the warning</option>
+                            <option value="REASON">Warning + reason needed</option>
+                        </select>
+                    </Field>
+                </div>
+            )}
             <p className="mt-4 mb-2 text-xs font-black uppercase tracking-wider text-slate-500">Reconciliation flags (drill-down)</p>
             <div className="grid sm:grid-cols-4 gap-3">
                 {n('rec_short_pct', 'Roll short above (%)', 'Fabric report: a roll short against its label by more than this is flagged (a supplier claim).', { max: 100 })}

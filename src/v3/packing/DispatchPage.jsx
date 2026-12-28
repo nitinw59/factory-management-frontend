@@ -23,7 +23,7 @@ import { DispatchStatus } from './PackingPage';
 import { ShipAndClosePanel } from './BatchClose';
 
 const FIELDS = [['dispatch_date', 'Date', 'date'], ['vehicle_no', 'Vehicle no.'], ['transporter', 'Transporter'], ['lr_no', 'LR no.'], ['invoice_no', 'Invoice no.'], ['destination', 'Destination']];
-const ACTION = { CREATED: 'Created', EDITED: 'Edited', DISPATCHED: 'Dispatched', CANCELLED: 'Cancelled', BATCHES_CLOSED: 'Batch(es) closed', BATCH_REOPENED: 'Batch reopened' };
+const ACTION = { CREATED: 'Created', EDITED: 'Edited', DISPATCHED: 'Dispatched', CANCELLED: 'Cancelled', BATCHES_CLOSED: 'Batch(es) closed', BATCH_REOPENED: 'Batch reopened', AUDIT_WARNING: 'Dispatched without a passed final audit' };
 // a receipt line's key: its source (many-batch receipts) and its order line × colour × size
 const lineKey = (l) => `${l.source_line_id ? `${l.source_stage_type_id}|${l.source_line_id}|${l.source_batch_id}#` : ''}${l.line_id}|${l.colour_id}|${l.size_id}`;
 
@@ -61,7 +61,9 @@ export default function DispatchPage() {
     const pdf = async () => { const lh = await loadLetterhead(); exportDispatchNote(d, lh.company, { logo: lh.logo }); };
     const closeBody = closeIds.size ? { close_batch_ids: [...closeIds], close_reason: closeReason.trim() || undefined } : {};
     const closing = closeIds.size ? ` Batch ${(d.batches || []).filter(b => closeIds.has(String(b.batch_id))).map(b => `#${b.floor_no}`).filter((v, i, a) => a.indexOf(v) === i).join(', ')} close(s) with it — off every line screen.` : '';
-    const dispatchNow = async (overReason) => { const x = await run(() => packingApi.confirmDispatch(id, overReason, closeBody)); if (x) { setCloseIds(new Set()); setCloseReason(''); } return x; };
+    const overAsk = ask?.kind === 'over' && d.over_shipment?.length > 0;
+    const auditAsk = ask?.kind === 'over' && d.audit_reason_needed;
+    const dispatchNow = async (overReason, auditReason) => { const x = await run(() => packingApi.confirmDispatch(id, overReason, closeBody, auditReason)); if (x) { setCloseIds(new Set()); setCloseReason(''); } return x; };
     return (
         <div>
             <Link to="/v3/packing?tab=dispatches" className="inline-flex items-center gap-1 text-sm font-semibold text-slate-500 hover:text-indigo-600 mb-3"><ArrowLeft size={15} /> Dispatch receipts</Link>
@@ -79,6 +81,13 @@ export default function DispatchPage() {
                 <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
                     <p className="font-bold flex items-center gap-1.5"><AlertTriangle size={14} /> More than ordered + {d.tolerance.pct} % would be shipped</p>
                     {d.over_shipment.map(w => <p key={w} className="text-xs">{w}</p>)}
+                </div>
+            )}
+            {d.audit_warnings?.length > 0 && (
+                <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                    <p className="font-bold flex items-center gap-1.5"><AlertTriangle size={14} /> Not covered by a passed final audit</p>
+                    {d.audit_warnings.map(w => <p key={w} className="text-xs">{w}</p>)}
+                    <p className="text-xs mt-1">The quality manager audits the lot in <Link to={`/v3/quality/audits?order=${d.order_id}`} className="font-semibold underline">Final audits</Link>{d.audit_reason_needed ? '; dispatching anyway needs a reason (it is logged).' : '. Dispatching anyway is recorded in the history.'}</p>
                 </div>
             )}
 
@@ -144,8 +153,9 @@ export default function DispatchPage() {
                     <PrimaryButton busy={busy} disabled={busy || !(picked.size || qtyLines.length)} onClick={async () => {
                         const saved = await save();   // fresh warnings for the cartons as saved
                         if (!saved) return;
-                        if (saved.over_shipment?.length) { setAsk({ kind: 'over', text: '' }); return; }
-                        if (window.confirm(`Dispatch ${saved.dispatch_no}? ${saved.qty} garment(s) leave the factory.${closing}`)) dispatchNow();
+                        if (saved.over_shipment?.length || saved.audit_reason_needed) { setAsk({ kind: 'over', text: '', audit: '' }); return; }
+                        const unaudited = saved.audit_warnings?.length ? `\n\nNot covered by a passed final audit:\n${saved.audit_warnings.join('\n')}` : '';
+                        if (window.confirm(`Dispatch ${saved.dispatch_no}? ${saved.qty} garment(s) leave the factory.${closing}${unaudited}`)) dispatchNow();
                     }}><Truck size={14} /> Dispatch</PrimaryButton>
                 </div>
             )}
@@ -158,15 +168,21 @@ export default function DispatchPage() {
             )}
 
             {ask && (
-                <Modal title={ask.kind === 'over' ? 'Dispatch above the tolerance' : `Cancel ${d.dispatch_no}`} onClose={() => setAsk(null)}>
+                <Modal title={ask.kind === 'over' ? (d.over_shipment?.length ? 'Dispatch above the tolerance' : 'Dispatch without a passed final audit') : `Cancel ${d.dispatch_no}`} onClose={() => setAsk(null)}>
                     <div className="space-y-3 w-[min(440px,85vw)]">
-                        {ask.kind === 'over' ? <p className="text-sm text-slate-600">{d.over_shipment.join('; ')}. Give the reason to dispatch anyway (it is logged).</p>
-                            : <p className="text-sm text-slate-600">{d.status === 'DISPATCHED' ? 'The garments count as not dispatched again (the goods came back or the receipt was wrong).' : 'Nothing has left; this receipt is cancelled.'}</p>}
-                        <Field label="Reason *"><textarea className={`${inputCls} min-h-[60px]`} value={ask.text} onChange={e => setAsk({ ...ask, text: e.target.value })} autoFocus /></Field>
+                        {ask.kind !== 'over' && <p className="text-sm text-slate-600">{d.status === 'DISPATCHED' ? 'The garments count as not dispatched again (the goods came back or the receipt was wrong).' : 'Nothing has left; this receipt is cancelled.'}</p>}
+                        {(ask.kind !== 'over' || overAsk) && <>
+                            {ask.kind === 'over' && <p className="text-sm text-slate-600">{d.over_shipment.join('; ')}. Give the reason to dispatch anyway (it is logged).</p>}
+                            <Field label={ask.kind === 'over' ? 'Over-shipment reason *' : 'Reason *'}><textarea className={`${inputCls} min-h-[60px]`} value={ask.text} onChange={e => setAsk({ ...ask, text: e.target.value })} autoFocus /></Field>
+                        </>}
+                        {auditAsk && <>
+                            <p className="text-sm text-slate-600">{d.audit_warnings.join('; ')}. Give the reason to dispatch without a passed final audit (it is logged, the quality manager sees it).</p>
+                            <Field label="Final audit reason *"><textarea className={`${inputCls} min-h-[60px]`} value={ask.audit} onChange={e => setAsk({ ...ask, audit: e.target.value })} autoFocus={!overAsk} /></Field>
+                        </>}
                         <div className="flex justify-end gap-2">
                             <SecondaryButton onClick={() => setAsk(null)}>Back</SecondaryButton>
-                            <PrimaryButton busy={busy} disabled={busy || !ask.text.trim()} onClick={async () => {
-                                const ok = ask.kind === 'over' ? await dispatchNow(ask.text.trim()) : await run(() => packingApi.cancelDispatch(id, ask.text.trim()));
+                            <PrimaryButton busy={busy} disabled={busy || ((ask.kind !== 'over' || overAsk) && !ask.text.trim()) || (auditAsk && !ask.audit.trim())} onClick={async () => {
+                                const ok = ask.kind === 'over' ? await dispatchNow(overAsk ? ask.text.trim() : undefined, auditAsk ? ask.audit.trim() : undefined) : await run(() => packingApi.cancelDispatch(id, ask.text.trim()));
                                 if (ok) setAsk(null);
                             }}>{ask.kind === 'over' ? 'Dispatch' : 'Cancel the receipt'}</PrimaryButton>
                         </div>

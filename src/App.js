@@ -331,6 +331,12 @@ const V3SizesAdminPage = lazyPage(() => import('./v3/admin/SizesPage'));
 const V3LinesAdminPage = lazyPage(() => import('./v3/admin/LinesPage'));
 const V3WorkstationsAdminPage = lazyPage(() => import('./v3/admin/WorkstationsPage'));
 const V3DefectCodesAdminPage = lazyPage(() => import('./v3/admin/DefectCodesPage'));
+// the quality manager's portal (27 Dec 2026, migration 135)
+const V3QualityHomePage = lazyPage(() => import('./v3/quality/QualityHomePage'));
+const V3FinalAuditsPage = lazyPage(() => import('./v3/quality/FinalAuditsPage'));
+const V3FinalAuditPage = lazyPage(() => import('./v3/quality/FinalAuditPage'));
+const V3DefectOperationsPage = lazyPage(() => import('./v3/quality/DefectOperationsPage'));
+const V3OperatorQualityPage = lazyPage(() => import('./v3/quality/OperatorQualityPage'));
 const V3CompanyProfileAdminPage = lazyPage(() => import('./v3/admin/CompanyProfilePage'));
 const V3SettingsPage = lazyPage(() => import('./v3/admin/SettingsPage'));
 const V3OrderTrackerPage = lazyPage(() => import('./v3/tracker/OrderTrackerPage'));
@@ -509,6 +515,11 @@ const appRoutes = (
           <Route path="admin/lines" element={<V3LinesAdminPage />} />
           <Route path="admin/workstations" element={<V3WorkstationsAdminPage />} />
           <Route path="admin/defect-codes" element={<V3DefectCodesAdminPage />} />
+          <Route path="quality" element={<V3QualityHomePage />} />
+          <Route path="quality/audits" element={<V3FinalAuditsPage />} />
+          <Route path="quality/audits/:id" element={<V3FinalAuditPage />} />
+          <Route path="quality/defect-operations" element={<V3DefectOperationsPage />} />
+          <Route path="quality/operators" element={<V3OperatorQualityPage />} />
           <Route path="admin/company-profile" element={<V3CompanyProfileAdminPage />} />
           <Route path="admin/settings" element={<V3SettingsPage />} />
           <Route path="tracker" element={<V3OrderTrackerPage />} />

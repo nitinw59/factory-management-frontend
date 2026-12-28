@@ -34,6 +34,7 @@ export const adminApi = {
     saveWorkstation: (id, data) => (id ? api.put(`/v3/admin/workstations/${id}`, data) : api.post('/v3/admin/workstations', data)),
     archiveWorkstation: (id) => api.delete(`/v3/admin/workstations/${id}`),
     defectCodes: () => api.get('/v3/admin/defect-codes'),
+    defectUsage: (days) => api.get('/v3/admin/defect-codes/usage', { params: { days } }),
     saveDefectCode: (id, data) => (id ? api.put(`/v3/admin/defect-codes/${id}`, data) : api.post('/v3/admin/defect-codes', data)),
     deactivateDefectCode: (id) => api.delete(`/v3/admin/defect-codes/${id}`),
     lineTypeDefects: (lineTypeId) => api.get(`/v3/admin/line-types/${lineTypeId}/defect-codes`),
