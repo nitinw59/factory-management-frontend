@@ -13,6 +13,13 @@ export const maintenanceApi = {
     createMachine: (data) => api.post('/v3/maintenance/machines', data),
     updateMachine: (id, data) => api.put(`/v3/maintenance/machines/${id}`, data),
 
+    // The machine floor map (28 Dec 2026, migration 137)
+    floorMap: () => api.get('/v3/maintenance/floor-map'),
+    floorAreas: () => api.get('/v3/maintenance/floor/areas'),
+    saveFloor: (id, data) => (id ? api.put(`/v3/maintenance/floor/floors/${id}`, data) : api.post('/v3/maintenance/floor/floors', data)),
+    saveArea: (id, data) => (id ? api.put(`/v3/maintenance/floor/areas/${id}`, data) : api.post('/v3/maintenance/floor/areas', data)),
+    seat: (machineId, data) => api.post(`/v3/maintenance/machines/${machineId}/seat`, data),
+
     board: () => api.get('/v3/maintenance/board'),
     jobs: (params) => api.get('/v3/maintenance/jobs', { params }),
     floorJobs: () => api.get('/v3/maintenance/floor-jobs'),

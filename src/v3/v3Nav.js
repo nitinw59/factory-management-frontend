@@ -48,6 +48,9 @@ export const NAV = [
     { to: '/v3/maintenance/needles', label: 'Needle desk', icon: Scale, key: 'maintenance.needles', text: 'Needle exchange, broken needle, scrap box, daily / weekly count' },
     { to: '/v3/maintenance/broken-needles', label: 'Broken-needle register', icon: Ban, key: 'maintenance.brokenNeedles', text: 'Pieces found or not, work held, re-try, QM decision' },
     { to: '/v3/maintenance/machines', label: 'Machines', icon: Cog, key: 'maintenance.machines', text: 'Machine list: type, line, seat, needle, QR labels' },
+    // Machine floor map (28 Dec 2026, migration 137): 2 floors, sewing lines with 2 sides; the floor walk seats each machine by its QR.
+    { to: '/v3/maintenance/floor', label: 'Floor map', icon: MapIcon, end: true, key: 'maintenance.floorMap', text: 'Every machine in its seat on each floor — down, repaired, PM due, live' },
+    { to: '/v3/maintenance/floor/place', label: 'Place machines', icon: MapPin, key: 'maintenance.place', text: 'Floor walk: pick the seat, scan the machine QR' },
     { to: '/v3/maintenance/pm-schedules', label: 'PM schedules', icon: ListChecks, key: 'maintenance.pmSettings', text: 'What to check on each machine type, how often, which slots' },
     { to: '/v3/maintenance/reports', label: 'Maintenance reports', icon: BarChart3, key: 'maintenance.reports', text: 'Downtime, repeat breakdowns, mechanics, spares, needles' },
     { to: '/v3/maintenance/report', label: 'Machine down', icon: ScanLine, key: 'maintenance.report', text: 'Scan a machine QR and report it to maintenance; confirm a repair' },

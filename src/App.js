@@ -373,6 +373,8 @@ const V3MyJobsPage = lazyPage(() => import('./v3/maintenance/MyJobsPage'));
 const V3PmPage = lazyPage(() => import('./v3/maintenance/PmPage'));
 const V3PmSchedulesPage = lazyPage(() => import('./v3/maintenance/PmSchedulesPage'));
 const V3PmServicePage = lazyPage(() => import('./v3/maintenance/PmServicePage'));
+const V3FloorMapPage = lazyPage(() => import('./v3/maintenance/FloorMapPage'));
+const V3PlaceMachinesPage = lazyPage(() => import('./v3/maintenance/PlaceMachinesPage'));
 const V3PurchaseRequisitionsPage = lazyPage(() => import('./v3/planning/PurchaseRequisitionsPage'));
 const V3PurchaseRequisitionPage = lazyPage(() => import('./v3/planning/PurchaseRequisitionPage'));
 
@@ -548,6 +550,8 @@ const appRoutes = (
           <Route path="maintenance/pm" element={<V3PmPage />} />
           <Route path="maintenance/pm/services/:id" element={<V3PmServicePage />} />
           <Route path="maintenance/pm-schedules" element={<V3PmSchedulesPage />} />
+          <Route path="maintenance/floor" element={<V3FloorMapPage />} />
+          <Route path="maintenance/floor/place" element={<V3PlaceMachinesPage />} />
           <Route path="store/trim-locations" element={<V3TrimLocationsPage />} />
           <Route path="store/trim-moves" element={<V3TrimMovesPage />} />
           <Route path="store/items" element={<V3StoreItemsPage />} />
