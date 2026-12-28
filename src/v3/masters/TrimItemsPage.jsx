@@ -225,6 +225,9 @@ export default function TrimItemsPage() {
     const pick = (k) => { setView(k); setOpen(null); if (scroller.current) scroller.current.scrollTop = 0; };
 
     const editingType = editing ? types.find(t => String(t.id) === String(editing.trim_type_id)) : null;
+    // a type bought in its usage unit (thread in metres — 28 Dec 2026): purchase unit = usage unit, conversion 1, not editable
+    const usageOnly = editingType?.buy_in_usage_unit === true;
+    const toSave = () => (usageOnly ? { ...editing, purchase_uom: editing.usage_uom, usage_per_purchase_uom: 1 } : editing);
 
     const startNew = () => {
         const t = types.find(x => x.is_active);
@@ -256,16 +259,16 @@ export default function TrimItemsPage() {
         setSaving(true); setFormError('');
         try {
             if (requestMode) {
-                await mastersApi.requestTrimItem({ ...editing, kind: editing.id ? 'EDIT' : 'NEW', trim_item_id: editing.id || undefined, note: editing.note || '' });
+                await mastersApi.requestTrimItem({ ...toSave(), kind: editing.id ? 'EDIT' : 'NEW', trim_item_id: editing.id || undefined, note: editing.note || '' });
                 setNotice(editing.id ? `Change to ${editing.brand} · ${editing.code} sent for approval.` : `New item ${editing.brand} · ${editing.code} sent for approval.`);
                 setEditing(null); loadRequests();
                 return;
             }
             if (editing.id) {
-                const { data } = await mastersApi.updateTrimItem(editing.id, editing);
+                const { data } = await mastersApi.updateTrimItem(editing.id, toSave());
                 const synced = data?.stand_ins_synced || [];
                 setSavedNote(synced.length ? `${editing.brand} · ${editing.code} saved. Its ${synced.length} DTM placeholder(s) follow — they buy as ${unitsText(data)}, with its GST and HSN: ${synced.slice(0, 8).map(x => x.code).join(', ')}${synced.length > 8 ? ` and ${synced.length - 8} more` : ''}. Requisitions and POs already made keep their unit.` : '');
-            } else await mastersApi.createTrimItem(editing);
+            } else await mastersApi.createTrimItem(toSave());
             setEditing(null); load();
         } catch (err) {
             setFormError(apiError(err, 'Failed to save.'));
@@ -467,19 +470,19 @@ export default function TrimItemsPage() {
                                     <option value="pcs">pieces</option><option value="m">metres</option>
                                 </select>
                             </Field>
-                            <Field label="Purchase unit *" hint="What the supplier sells it in.">
-                                <select className={inputCls} value={editing.purchase_uom || ''} onChange={e => { const unit = e.target.value; const fx = FIXED_UNITS[unit]; setEditing({ ...editing, purchase_uom: unit, ...(fx && fx.usage === editing.usage_uom ? { usage_per_purchase_uom: fx.factor } : {}) }); }}>
+                            <Field label="Purchase unit *" hint={usageOnly ? `${editingType.name} is bought in ${UOM_LABEL[editing.usage_uom]} (Trim types).` : 'What the supplier sells it in.'}>
+                                <select className={inputCls} value={usageOnly ? editing.usage_uom : (editing.purchase_uom || '')} disabled={usageOnly} onChange={e => { const unit = e.target.value; const fx = FIXED_UNITS[unit]; setEditing({ ...editing, purchase_uom: unit, ...(fx && fx.usage === editing.usage_uom ? { usage_per_purchase_uom: fx.factor } : {}) }); }}>
                                     {!editing.purchase_uom && <option value="">Pick</option>}
                                     {PURCHASE_UNITS.map(u => <option key={u} value={u}>{u}</option>)}
                                     {editing.purchase_uom && !isListedUnit(editing.purchase_uom) && <option value={editing.purchase_uom}>{editing.purchase_uom} (old spelling)</option>}
                                 </select>
                             </Field>
-                            <Field label={`${UOM_LABEL[editing.usage_uom]} per ${editing.purchase_uom || 'unit'} *`} hint={FIXED_UNITS[editing.purchase_uom] ? 'Fixed for this unit.' : 'e.g. 5000 m per cone.'}>
-                                <input className={inputCls} type="number" min="0" step="any" value={editing.usage_per_purchase_uom} disabled={Boolean(FIXED_UNITS[editing.purchase_uom]) && FIXED_UNITS[editing.purchase_uom].usage === editing.usage_uom} onChange={e => setEditing({ ...editing, usage_per_purchase_uom: e.target.value })} />
+                            <Field label={`${UOM_LABEL[editing.usage_uom]} per ${usageOnly ? editing.usage_uom : (editing.purchase_uom || 'unit')} *`} hint={usageOnly ? 'Always 1.' : FIXED_UNITS[editing.purchase_uom] ? 'Fixed for this unit.' : 'e.g. 5000 m per cone.'}>
+                                <input className={inputCls} type="number" min="0" step="any" value={usageOnly ? 1 : editing.usage_per_purchase_uom} disabled={usageOnly || (Boolean(FIXED_UNITS[editing.purchase_uom]) && FIXED_UNITS[editing.purchase_uom].usage === editing.usage_uom)} onChange={e => setEditing({ ...editing, usage_per_purchase_uom: e.target.value })} />
                             </Field>
                         </div>
                         {(() => {
-                            const pv = unitPreview(editing.purchase_uom, editing.usage_per_purchase_uom, editing.usage_uom);
+                            const pv = usageOnly ? {} : unitPreview(editing.purchase_uom, editing.usage_per_purchase_uom, editing.usage_uom);
                             const n = editing.id ? (dtm.byBase.get(String(editing.id)) || []).length : 0;
                             return (pv.text || pv.problem || n > 0) && <div className="-mt-1 space-y-1 text-xs">
                                 {pv.text && <p className="text-slate-700 bg-slate-50 border border-slate-200 rounded px-2 py-1.5">→ {pv.text}</p>}
