@@ -134,6 +134,7 @@ export const NAV = [
     { to: '/v3/planning/settings', label: 'Planning settings', icon: Settings2, key: 'planning.settings', text: 'Cut allowance and lead times' },
     { section: 'Admin' },
     { to: '/v3/admin/access', label: 'Users & access', icon: UserCog, key: 'admin.access', text: 'Add / edit users (shared with 2.0) and extra 3.0 roles' },
+    { to: '/v3/admin/users-online', label: 'Users online', icon: Activity, key: 'admin.presence', text: 'Who is using the app now, who left in the last hour, the day through quarter hours' },
     { to: '/v3/admin/customers', label: 'Customers', icon: Building2, key: 'admin.customers', text: 'Customer master, shared with 2.0' },
     { to: '/v3/admin/sizes', label: 'Sizes', icon: Ruler, key: 'admin.sizes', text: 'Sizes master, shared with 2.0' },
     { to: '/v3/admin/lines', label: 'Lines & line types', icon: Network, key: 'admin.lines', text: 'Production lines, their workstations, line types — shared with 2.0' },

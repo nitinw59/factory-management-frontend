@@ -339,6 +339,7 @@ const V3DefectOperationsPage = lazyPage(() => import('./v3/quality/DefectOperati
 const V3OperatorQualityPage = lazyPage(() => import('./v3/quality/OperatorQualityPage'));
 const V3CompanyProfileAdminPage = lazyPage(() => import('./v3/admin/CompanyProfilePage'));
 const V3SettingsPage = lazyPage(() => import('./v3/admin/SettingsPage'));
+const V3UsersOnlinePage = lazyPage(() => import('./v3/admin/UsersOnlinePage'));
 const V3OrderTrackerPage = lazyPage(() => import('./v3/tracker/OrderTrackerPage'));
 const V3OrderTrackPage = lazyPage(() => import('./v3/tracker/OrderTrackPage'));
 const V3InsightsPage = lazyPage(() => import('./v3/insights/InsightsPage'));
@@ -522,6 +523,7 @@ const appRoutes = (
           <Route path="quality/operators" element={<V3OperatorQualityPage />} />
           <Route path="admin/company-profile" element={<V3CompanyProfileAdminPage />} />
           <Route path="admin/settings" element={<V3SettingsPage />} />
+          <Route path="admin/users-online" element={<V3UsersOnlinePage />} />
           <Route path="tracker" element={<V3OrderTrackerPage />} />
           <Route path="tracker/orders/:id" element={<V3OrderTrackPage />} />
           <Route path="insights" element={<V3InsightsPage />} />

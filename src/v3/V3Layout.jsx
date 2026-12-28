@@ -15,7 +15,7 @@ import { workApi } from './api/workApi';
 import { apiError } from './api/mastersApi';
 import { NAV, keyForPath, visibleNav, trailFor } from './v3Nav';
 import { V3AccessContext } from './V3Access';
-import { useV3Live } from './live';
+import { useV3Live, usePresence } from './live';
 import TagInbox from './components/TagInbox';
 
 const store = {
@@ -239,6 +239,7 @@ export default function V3Layout() {
     const loadApprovals = useCallback(() => { workApi.approvals().then(res => setApprovals(res.data.items.length)).catch(() => {}); }, []);
     useEffect(() => { if (approver) loadApprovals(); }, [approver, location.pathname, loadApprovals]);
     useV3Live(loadApprovals, approver);   // live: re-count when 3.0 work changes
+    usePresence(location.pathname, keyForPath(location.pathname), !!me);   // Admin → Users online: this tab is open, here (28 Dec 2026)
     useEffect(() => { setDrawer(false); }, [location.pathname]);
     const ctx = useMemo(() => ({ me, reload: load }), [me, load]);
 

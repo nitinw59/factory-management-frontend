@@ -17,6 +17,21 @@ let missed = false;              // a change arrived while the tab was hidden
 let lastFire = Date.now();
 const BACKUP_MS = 5 * 60 * 1000;
 
+// Presence (28 Dec 2026, migration 136 — Admin → Users online): every 3.0 tab keeps the socket open and says which page it is on,
+// whether it is in view, and — at most once a minute — that someone tapped or typed (a scanner types too). Content-free.
+let keepOpen = 0;                // usePresence / usePresenceWatch holders
+let here = { page: null, key: null };
+let lastInput = 0;               // last tap / key in this tab
+let sentInput = 0;               // the last tap / key the server was told about
+let lastSentAt = 0;
+let watching = 0;                // Admin → Users online open in this tab
+const wanted = () => subs.size > 0 || msgSubs.size > 0 || keepOpen > 0;
+function send(obj) { try { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; } } catch { /* sent with the next one */ } return false; }
+function sendPresence() {
+    if (!keepOpen) return;
+    const visible = typeof document === 'undefined' ? true : document.visibilityState === 'visible';
+    if (send({ type: 'PRESENCE', page: here.page, key: here.key, visible, input_ago_ms: lastInput ? Date.now() - lastInput : undefined })) { sentInput = lastInput; lastSentAt = Date.now(); }
+}
 const setConnected = (v) => { connected = v; listeners.forEach(f => f(v)); };
 
 function fire(reason) {
@@ -31,14 +46,14 @@ function schedule(reason) {
 }
 
 function connect() {
-    if (ws || (!subs.size && !msgSubs.size)) return;
+    if (ws || !wanted()) return;
     const token = localStorage.getItem('factory_token');
     if (!token) return;
     let wasDown = !connected;
     try {
         ws = new WebSocket(`${API_BASE_URL.replace(/^http/, 'ws')}/ws?token=${token}`);
     } catch { ws = null; retryTimer = setTimeout(connect, 10000); return; }
-    ws.onopen = () => { setConnected(true); if (wasDown && lastFire < Date.now() - 3000) schedule('reconnect'); wasDown = false; };
+    ws.onopen = () => { setConnected(true); sendPresence(); if (watching) send({ type: 'PRESENCE_WATCH', on: true }); if (wasDown && lastFire < Date.now() - 3000) schedule('reconnect'); wasDown = false; };
     ws.onmessage = (e) => {
         try {
             const m = JSON.parse(e.data);
@@ -50,7 +65,7 @@ function connect() {
         ws = null;
         setConnected(false);
         if (e.code === 4001) return;   // token refused: the app's own session handling logs out
-        if (subs.size || msgSubs.size) retryTimer = setTimeout(connect, 5000);
+        if (wanted()) retryTimer = setTimeout(connect, 5000);
     };
     ws.onerror = () => { try { ws?.close(); } catch { /* closing anyway */ } };
 }
@@ -65,6 +80,14 @@ if (typeof document !== 'undefined') {
         if (document.visibilityState === 'visible' && subs.size && (missed || Date.now() - lastFire > BACKUP_MS)) schedule('visible');
     });
     setInterval(() => { if (subs.size && Date.now() - lastFire > BACKUP_MS) fire('backup'); }, 60 * 1000);
+    document.addEventListener('visibilitychange', () => sendPresence());
+    const tapped = () => {
+        const first = lastInput < Date.now() - 4 * 60 * 1000;   // back after a pause: tell the server at once (idle → live)
+        lastInput = Date.now();
+        if (first || Date.now() - lastSentAt > 60 * 1000) sendPresence();
+    };
+    ['pointerdown', 'keydown'].forEach(e => window.addEventListener(e, tapped, { capture: true, passive: true }));
+    setInterval(() => { if (lastInput > sentInput) sendPresence(); }, 60 * 1000);
 }
 
 // Call `onChange` whenever 3.0 work may have changed. Returns whether the live connection is up.
@@ -94,7 +117,7 @@ export function useV3Live(onChange, enabled = true, { minGapMs = 0 } = {}) {
             clearTimeout(later);
             subs.delete(f);
             listeners.delete(setUp);
-            if (!subs.size && !msgSubs.size) disconnect();
+            if (!wanted()) disconnect();
         };
     }, [enabled]);
     return up;
@@ -111,7 +134,42 @@ export function useV3Message(onMessage, enabled = true) {
         connect();
         return () => {
             msgSubs.delete(f);
-            if (!subs.size && !msgSubs.size) disconnect();
+            if (!wanted()) disconnect();
+        };
+    }, [enabled]);
+}
+
+// Every 3.0 page (V3Layout, office and floor): keep the socket open and tell the server where this tab is.
+export function usePresence(page, key, enabled = true) {
+    useEffect(() => {
+        if (!enabled) return undefined;
+        keepOpen++;
+        connect();
+        return () => { keepOpen--; if (!wanted()) disconnect(); };
+    }, [enabled]);
+    useEffect(() => {
+        if (!enabled) return;
+        here = { page: page || null, key: key || null };
+        sendPresence();
+    }, [page, key, enabled]);
+}
+
+// Admin → Users online: told (content-free, at most every 3 s) when someone comes, goes or changes page.
+export function usePresenceWatch(onChange, enabled = true) {
+    const cb = useRef(onChange);
+    cb.current = onChange;
+    useEffect(() => {
+        if (!enabled) return undefined;
+        const f = (m) => { if (m?.type === 'PRESENCE_CHANGED') cb.current?.(); };
+        msgSubs.add(f);
+        watching++;
+        connect();
+        send({ type: 'PRESENCE_WATCH', on: true });
+        return () => {
+            msgSubs.delete(f);
+            watching--;
+            if (!watching) send({ type: 'PRESENCE_WATCH', on: false });
+            if (!wanted()) disconnect();
         };
     }, [enabled]);
 }
