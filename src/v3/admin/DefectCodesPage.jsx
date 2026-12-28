@@ -8,8 +8,12 @@
 // reactivate, Excel export, History (code edits and line-type ticks). Fixes: the codes' line types are read from
 // mapped_line_types (the page read line_types, so every code looked unmapped and a line type's dialog opened empty — saving it
 // would have wiped that line type's codes).
+// 28 Dec 2026 (owner: "collapse code by category and also hide deactivated code only show when user click"): categories start
+// closed (a header row each: codes, use, tick-all per line type still works closed); Expand all / Collapse all; a search or a
+// filter opens what it finds. Deactivated codes are hidden — "N deactivated — show" under a category, or "Show deactivated"
+// for all; the Active / Inactive / All switch is gone.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Pencil, Ban, RotateCcw, FileDown, Save, Undo2 } from 'lucide-react';
+import { Plus, Pencil, Ban, RotateCcw, FileDown, Save, Undo2, ChevronRight, ChevronDown, Eye, EyeOff } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import Modal from '../../shared/Modal';
 import { adminApi } from '../api/adminApi';
@@ -45,7 +49,9 @@ export default function DefectCodesPage() {
     const [days, setDays] = useState(90);
     const [usage, setUsage] = useState(new Map());   // code id → { n, last, by: Map(line type id → n) }
     const [q, setQ] = useState('');
-    const [status, setStatus] = useState('ACTIVE');
+    const [openCats, setOpenCats] = useState(new Set());   // categories opened by hand
+    const [showOff, setShowOff] = useState(false);         // deactivated codes of every category
+    const [offCats, setOffCats] = useState(new Set());     // categories whose deactivated codes are shown
     const [only, setOnly] = useState('');      // '' | 'UNLINKED' | 'USED_OFF' | 'UNUSED'
     const [tab, setTab] = useState('codes');
     const [edit, setEdit] = useState(null);
@@ -102,20 +108,28 @@ export default function DefectCodesPage() {
     const usedOf = (id) => usage.get(id) || { n: 0, last: null, by: new Map() };
     const linkedTo = (id) => types.filter(lt => ticks[lt.id]?.has(id));
     const usedOff = (c) => [...usedOf(c.id).by].filter(([lt]) => types.some(t => t.id === lt) && !ticks[lt]?.has(c.id));
-    const shown = useMemo(() => {
+    const matched = useMemo(() => {
         if (!codes) return [];
         const s = q.trim().toLowerCase();
-        return codes.filter(c => (status === 'ALL' || (status === 'ACTIVE') === c.is_active)
-            && (!s || `${c.code} ${c.category} ${c.description}`.toLowerCase().includes(s))
+        return codes.filter(c => (!s || `${c.code} ${c.category} ${c.description}`.toLowerCase().includes(s))
             && (only !== 'UNLINKED' || !linkedTo(c.id).length)
             && (only !== 'USED_OFF' || usedOff(c).length)
             && (only !== 'UNUSED' || !usedOf(c.id).n)).sort(byCode);
-    }, [codes, q, status, only, ticks, usage, types]);   // eslint-disable-line react-hooks/exhaustive-deps
+    }, [codes, q, only, ticks, usage, types]);   // eslint-disable-line react-hooks/exhaustive-deps
+    // per category: its active codes, its deactivated ones, and those of them in view (shown by a click)
     const bands = useMemo(() => {
         const m = new Map();
-        for (const c of shown) { const k = c.category || '—'; if (!m.has(k)) m.set(k, []); m.get(k).push(c); }
-        return [...m].sort((a, b) => a[0].localeCompare(b[0]));
-    }, [shown]);
+        for (const c of matched) { const k = c.category || '—'; if (!m.has(k)) m.set(k, []); m.get(k).push(c); }
+        return [...m].sort((a, b) => a[0].localeCompare(b[0])).map(([cat, all]) => {
+            const dead = all.filter(c => !c.is_active);
+            const deadOpen = showOff || offCats.has(cat);
+            return { cat, live: all.filter(c => c.is_active), dead, list: deadOpen ? all : all.filter(c => c.is_active), deadOpen };
+        });
+    }, [matched, showOff, offCats]);
+    const shown = useMemo(() => bands.flatMap(b => b.list), [bands]);   // the codes counted in the totals
+    const searching = Boolean(q.trim() || only);
+    const isOpen = (cat) => searching || openCats.has(cat);
+    const flip = (setter, cat) => setter(prev => { const n = new Set(prev); if (n.has(cat)) n.delete(cat); else n.add(cat); return n; });
     const categories = useMemo(() => [...new Set((codes || []).map(c => c.category).filter(Boolean))].sort(), [codes]);
 
     const toggle = (lt, ids, on) => setTicks(t => { const n = new Set(t[lt]); for (const id of ids) { if (on) n.add(id); else n.delete(id); } return { ...t, [lt]: n }; });
@@ -162,9 +176,14 @@ export default function DefectCodesPage() {
             {tab === 'history' ? <History codes={codes} types={types} tick={tick} /> : <>
                 <div className="flex flex-wrap items-center gap-2 mb-3">
                     <div className="w-72"><SearchInput value={q} onChange={setQ} placeholder="Code, description, category…" /></div>
-                    <div className="flex rounded-lg border border-slate-300 overflow-hidden">
-                        {[['ACTIVE', 'Active'], ['INACTIVE', 'Inactive'], ['ALL', 'All']].map(([k, l]) => <button key={k} type="button" onClick={() => setStatus(k)} className={`px-3 py-1.5 text-sm font-semibold ${status === k ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{l}</button>)}
-                    </div>
+                    <button type="button" onClick={() => { setShowOff(v => !v); setOffCats(new Set()); }} aria-pressed={showOff}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-sm font-semibold border ${showOff ? 'bg-slate-700 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'}`}>
+                        {showOff ? <EyeOff size={14} /> : <Eye size={14} />} {showOff ? 'Hide' : 'Show'} deactivated · {codes.length - activeCount}
+                    </button>
+                    <span className="flex gap-1 text-sm">
+                        <button type="button" disabled={searching} onClick={() => setOpenCats(new Set(bands.map(b => b.cat)))} className="px-2 py-1.5 font-semibold text-indigo-700 hover:underline disabled:text-slate-400 disabled:no-underline">Expand all</button>
+                        <button type="button" disabled={searching} onClick={() => setOpenCats(new Set())} className="px-2 py-1.5 font-semibold text-indigo-700 hover:underline disabled:text-slate-400 disabled:no-underline">Collapse all</button>
+                    </span>
                     {[['UNLINKED', 'On no line type'], ['USED_OFF', 'Used where not ticked'], ['UNUSED', `Not used in ${days} d`]].map(([k, l]) => (
                         <button key={k} type="button" onClick={() => setOnly(only === k ? '' : k)} className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${only === k ? 'bg-amber-100 border-amber-400 text-amber-900' : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'}`}>{l} · {counts[k]}</button>
                     ))}
@@ -192,12 +211,20 @@ export default function DefectCodesPage() {
                         </thead>
                         <tbody>
                             {bands.length === 0 && <tr><td colSpan={types.length + 4} className="px-3 py-6 text-slate-400">No codes match.</td></tr>}
-                            {bands.map(([cat, list]) => {
-                                const live = list.filter(c => c.is_active).map(c => c.id);
+                            {bands.map(({ cat, live: liveCodes, dead, list, deadOpen }) => {
+                                const live = liveCodes.map(c => c.id);
+                                const opened = isOpen(cat);
                                 return (
                                     <Fragment key={cat}>
                                         <tr className="bg-slate-100">
-                                            <td className="px-2 py-1.5 sticky left-0 z-10 bg-slate-100 border-b border-slate-200 font-black text-slate-700 text-xs uppercase tracking-widest">{cat} <span className="font-semibold text-slate-500 normal-case tracking-normal">· {list.length} code(s) — tick all</span></td>
+                                            <td className="px-1 py-1 sticky left-0 z-10 bg-slate-100 border-b border-slate-200">
+                                                <button type="button" onClick={() => !searching && flip(setOpenCats, cat)} aria-expanded={opened} title={searching ? 'Open while searching / filtering' : opened ? 'Collapse' : 'Expand'}
+                                                    className="w-full flex items-center gap-1 px-1 py-0.5 rounded text-left hover:bg-slate-200">
+                                                    {opened ? <ChevronDown size={14} className="shrink-0 text-slate-500" /> : <ChevronRight size={14} className="shrink-0 text-slate-500" />}
+                                                    <span className="font-black text-slate-700 text-xs uppercase tracking-widest">{cat}</span>
+                                                    <span className="text-xs font-semibold text-slate-500 whitespace-nowrap">· {liveCodes.length} code(s){dead.length ? ` · ${dead.length} deactivated` : ''}{opened && !dead.length ? ' — tick all' : ''}</span>
+                                                </button>
+                                            </td>
                                             <td className="border-b border-slate-200 px-2 text-right tabular-nums text-xs font-bold text-slate-500">{list.reduce((a, c) => a + usedOf(c.id).n, 0)}</td>
                                             {types.map(lt => {
                                                 const n = live.filter(id => ticks[lt.id]?.has(id)).length;
@@ -205,7 +232,7 @@ export default function DefectCodesPage() {
                                             })}
                                             <td className="border-b border-slate-200" colSpan={2} />
                                         </tr>
-                                        {list.map(c => {
+                                        {opened && list.map(c => {
                                             const u = usedOf(c.id); const lks = linkedTo(c.id).length;
                                             return (
                                                 <tr key={c.id} className={`group ${c.is_active ? 'hover:bg-indigo-50/50' : 'text-slate-400 bg-slate-50/60'}`}>
@@ -237,13 +264,20 @@ export default function DefectCodesPage() {
                                                 </tr>
                                             );
                                         })}
+                                        {opened && dead.length > 0 && !showOff && (
+                                            <tr><td colSpan={types.length + 4} className="px-2 py-1 sticky left-0 border-b border-slate-100">
+                                                <button type="button" onClick={() => flip(setOffCats, cat)} className="inline-flex items-center gap-1 pl-5 text-xs font-semibold text-slate-500 hover:text-indigo-700">
+                                                    {deadOpen ? <EyeOff size={12} /> : <Eye size={12} />} {deadOpen ? `Hide the ${dead.length} deactivated` : `${dead.length} deactivated — show`}
+                                                </button>
+                                            </td></tr>
+                                        )}
                                     </Fragment>
                                 );
                             })}
                         </tbody>
                         <tfoot className="font-black text-slate-800">
                             <tr>
-                                <td className="px-2 py-2 sticky bottom-0 left-0 z-30 bg-slate-50 border-t-2 border-slate-200">Total · {shown.length} code(s)</td>
+                                <td className="px-2 py-2 sticky bottom-0 left-0 z-30 bg-slate-50 border-t-2 border-slate-200">Total · {shown.length} code(s) in {bands.length} categor{bands.length === 1 ? 'y' : 'ies'}</td>
                                 <td className="px-2 py-2 sticky bottom-0 z-20 bg-slate-50 border-t-2 border-slate-200 text-right tabular-nums">{totalUsed}</td>
                                 {types.map(lt => <td key={lt.id} className="px-2 py-2 sticky bottom-0 z-20 bg-slate-50 border-t-2 border-slate-200 text-center tabular-nums">{shown.filter(c => ticks[lt.id]?.has(c.id)).length}</td>)}
                                 <td className="px-2 py-2 sticky bottom-0 z-20 bg-slate-50 border-t-2 border-slate-200 text-right tabular-nums">{shown.reduce((a, c) => a + linkedTo(c.id).length, 0)}</td>
