@@ -39,5 +39,6 @@ export const hrDataApi = {
     pasteShifts: (text, apply) => api.post('/v3/hr-data/shifts/paste', { text, apply: apply ? 1 : undefined }),
     assign: (data) => api.put('/v3/hr-data/assign', data),
     attendance: (date) => api.get('/v3/hr-data/attendance', { params: { date } }),
+    attendanceRegister: (month) => api.get('/v3/hr-data/attendance/register', { params: { month } }),   // the month: everyone × every day (29 Dec 2026)
     employees: (status) => api.get('/v3/hr-data/employees', { params: { status } }),
 };

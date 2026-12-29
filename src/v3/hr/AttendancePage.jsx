@@ -6,12 +6,14 @@
 // in place — its people by status; a name opens the person's record. All from the day's list already loaded, no extra call.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import * as XLSX from 'xlsx';
 import { Download, ChevronRight, X } from 'lucide-react';
 import { hrDataApi } from '../api/hrApi';
 import { apiError } from '../api/mastersApi';
 import { PageHeader, ErrorBox, Loading } from '../components/ui';
+import { useV3Access } from '../V3Access';
 import { PersonPanel } from './hrShared';
+import AttendanceRegister from './AttendanceRegister';
+import { exportDayExcel, importNote, dataNotes } from './attendanceExport';
 
 const ST = { PRESENT: ['Present', 'bg-emerald-100 text-emerald-800'], AT_WORK: ['At work', 'bg-emerald-50 text-emerald-700'], HALF_DAY: ['Half day', 'bg-amber-100 text-amber-800'], MISSED_OUT_PUNCH: ['No punch-out', 'bg-orange-100 text-orange-800'],
     ABSENT: ['Absent', 'bg-rose-100 text-rose-800'], WEEK_OFF: ['Week off', 'bg-slate-100 text-slate-500'], WEEKOFF: ['Week off', 'bg-slate-100 text-slate-500'], HOLIDAY: ['Holiday', 'bg-slate-100 text-slate-500'] };
@@ -82,8 +84,27 @@ function DeptPeople({ people, onPerson }) {
     );
 }
 
+// Day | Month register (29 Dec 2026, owner: "excel … incomplete … just raw data" → phase 1 day report, phase 2 the register).
 export default function AttendancePage() {
     const [params, setParams] = useSearchParams();
+    const month = params.get('view') === 'month';
+    const tab = (on) => setParams(on ? { view: 'month' } : {}, { replace: true });
+    return (
+        <div>
+            <PageHeader title="Attendance" subtitle={month ? 'The month: everyone × every day — present, no punch-out, half day, absent, week off — with days worked, hours, overtime and late.' : "Everyone's day from the punches — shift, in, out, hours, overtime from the shift end, late, status. A missing punch is put right on Absentees → Missed punches."} />
+            <div className="flex gap-1 mb-3 border-b border-slate-200">
+                {[[false, 'Day'], [true, 'Month register']].map(([on, label]) => (
+                    <button key={label} type="button" onClick={() => tab(on)} className={`px-3 py-1.5 text-sm font-bold border-b-2 -mb-px ${month === on ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>{label}</button>
+                ))}
+            </div>
+            {month ? <AttendanceRegister /> : <DayView params={params} setParams={setParams} />}
+        </div>
+    );
+}
+
+function DayView({ params, setParams }) {
+    const me = useV3Access()?.me;
+    const [busy, setBusy] = useState(false);
     const date = params.get('date') || '';
     const [data, setData] = useState(null);
     const [error, setError] = useState('');
@@ -124,21 +145,26 @@ export default function AttendancePage() {
     useEffect(() => { setData(null); setError(''); load(); }, [load]);
     const t = data?.totals;
     const list = (data?.list || []).filter(x => (!dept || x.dept === dept) && (!status || (status === 'PRESENT' ? ['PRESENT', 'AT_WORK'].includes(x.status) : status === 'LATE' ? x.late : x.status === status)));
-    const download = () => {
-        const ws = XLSX.utils.json_to_sheet(list.map(x => ({ 'Employee no.': Number(x.id), Name: x.name, Department: x.dept, Labour: x.labour, Shift: x.shift || '', In: x.punch_in || '', Out: x.punch_out || '', Hours: x.hours || 0, Overtime: x.ot || 0, Status: ST[x.status]?.[0] || x.status, Late: x.late ? 'yes' : '', ...(data.money ? { 'Cost (₹)': x.cost } : {}) })));
-        const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Attendance'); XLSX.writeFile(wb, `attendance-${data.date}.xlsx`);
-    };
+    // (29 Dec 2026) the day report: Summary (counts, departments, notes) + People (by department, subtotals, total); the filter is said
+    const statusLabel = { PRESENT: 'Present', HALF_DAY: 'Half day', MISSED_OUT_PUNCH: 'No punch-out', ABSENT: 'Absent', WEEK_OFF: 'Week off', LATE: 'Late' };
+    const filter = [dept && `department ${dept}`, status && `status ${statusLabel[status] || status}`].filter(Boolean).join(' · ');
+    const download = async () => { setBusy(true); try { await exportDayExcel({ data, list, filter, by: me?.user?.name }); } finally { setBusy(false); } };
+    const imp = data ? importNote(data.imported, data.date) : null;
+    const notes = data ? dataNotes(data.list || []) : [];
     return (
         <div>
-            <PageHeader title="Attendance" subtitle="Everyone's day from the punches — shift, in, out, hours, overtime from the shift end, late, status. A missing punch is put right on Absentees → Missed punches." />
             <div className="flex flex-wrap items-center gap-2 mb-3">
                 <input type="date" className="px-2 py-1.5 text-sm border border-slate-300 rounded-lg" value={date || data?.today || ''} max={data?.today} onChange={e => setParams(e.target.value === data?.today ? {} : { date: e.target.value }, { replace: true })} aria-label="Day" />
                 {data && <select className="px-2 py-1.5 text-sm border border-slate-300 rounded-lg" value={dept} onChange={e => setDept(e.target.value)} aria-label="Department for the list">
                     <option value="">All departments</option>{data.departments.map(g => <option key={g.dept} value={g.dept}>{g.dept}</option>)}</select>}
-                {data && <button type="button" onClick={download} className="ml-auto inline-flex items-center gap-1 text-sm font-bold text-indigo-700"><Download size={15} /> Excel</button>}
+                {data && <button type="button" disabled={busy} onClick={download} className="ml-auto inline-flex items-center gap-1 text-sm font-bold text-indigo-700 disabled:opacity-50"><Download size={15} /> {busy ? 'Making…' : 'Excel'}</button>}
             </div>
             <ErrorBox text={error} />
             {!data ? (!error && <Loading />) : (<>
+                <div className="mb-3 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs space-y-1">
+                    <p className={imp.warn ? 'text-amber-800 font-semibold' : 'text-slate-500'}>{imp.text}</p>
+                    {notes.map(n => <p key={n} className="text-amber-800">{n}</p>)}
+                </div>
                 <div className="grid grid-cols-3 lg:grid-cols-9 gap-2 mb-3">
                     {[['', 'Headcount', t.headcount], ['PRESENT', 'Present', t.present], ['HALF_DAY', 'Half day', t.half], ['MISSED_OUT_PUNCH', 'No punch-out', t.missing], ['ABSENT', 'Absent', t.absent], ['WEEK_OFF', 'Week off', t.week_off], ['LATE', 'Late', t.late]].map(([k, l, v]) => (
                         <button key={l} type="button" onClick={() => setStatus(status === k ? '' : k)} className={`text-left border rounded-xl px-3 py-2 bg-white ${status === k && k ? 'ring-2 ring-indigo-500' : ''} ${k === 'ABSENT' && v ? 'border-rose-200' : k === 'MISSED_OUT_PUNCH' && v ? 'border-orange-200' : 'border-slate-200'}`}><p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{l}</p><p className="text-xl font-black tabular-nums">{v}</p></button>
@@ -176,7 +202,7 @@ export default function AttendancePage() {
                                 <td className="px-3 py-1.5"><button type="button" onClick={() => setPerson(x.id)} className="font-semibold hover:text-indigo-700">{x.name}</button> <span className="text-xs text-slate-400">{x.id}</span></td>
                                 <td className="px-3 py-1.5 text-xs">{x.dept}</td>
                                 <td className="px-3 py-1.5 text-xs whitespace-nowrap">{x.shift || <span className="text-amber-700">no shift</span>}{x.shift_start && <span className="block text-slate-400">{x.shift_start}–{x.shift_end}</span>}</td>
-                                <td className={`px-3 py-1.5 tabular-nums ${x.late ? 'text-amber-700 font-bold' : ''}`}>{x.punch_in || '—'}{x.late && <span className="block text-[10px]">late</span>}</td>
+                                <td className={`px-3 py-1.5 tabular-nums ${x.late ? 'text-amber-700 font-bold' : ''}`}>{x.punch_in || '—'}{x.late && <span className="block text-[10px]">late{x.late_min ? ` ${x.late_min} min` : ''}</span>}</td>
                                 <td className="px-3 py-1.5 tabular-nums">{x.punch_out || '—'}</td>
                                 <td className="px-3 py-1.5 text-right tabular-nums">{x.hours ? x.hours.toFixed(1) : '—'}</td>
                                 <td className="px-3 py-1.5 text-right tabular-nums">{x.ot ? x.ot.toFixed(2) : '—'}</td>
