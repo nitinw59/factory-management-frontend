@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Modal from '../../shared/Modal';
 import SearchableSelect from '../../shared/SearchableSelect';
-import { trimLocationsApi, itemLabel, placeText } from '../api/trimLocationsApi';
+import { trimLocationsApi, itemLabel, placeText, locationMatches } from '../api/trimLocationsApi';
 import { apiError } from '../api/mastersApi';
 import { Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading, fmtQty } from '../components/ui';
 
@@ -14,10 +14,11 @@ const when = (t) => (t ? new Date(t).toLocaleString('en-IN', { day: '2-digit', m
 const TH = 'px-3 py-2 text-left text-[11px] font-bold text-slate-500 uppercase tracking-wider';
 const TD = 'px-3 py-2';
 
-// Location picker with a search box (27 Dec 2026, owner: "add search button to dropdown") — type part of the code or the name.
+// Location picker with a search box (27 Dec 2026, owner: "add search button to dropdown") — type part of the code or the name
+// (K5, K 5 and K-5 all find K-5).
 export function LocationSelect({ locations, value, onChange, exclude = [], placeholder = 'Choose a location', allLabel = null }) {
     const options = [...(allLabel ? [{ value: '', label: allLabel }] : []),
-        ...locations.filter(l => !exclude.includes(l.id)).map(l => ({ value: l.id, label: `${l.code}${l.name ? ` — ${l.name}` : ''}` }))];
+        ...locations.filter(l => !exclude.includes(l.id)).map(l => ({ value: l.id, label: `${l.code}${l.name ? ` — ${l.name}` : ''}`, matches: q => locationMatches(l, q) }))];
     return <SearchableSelect value={value || ''} onChange={v => onChange(String(v ?? ''))} options={options} placeholder={placeholder} accentColor="indigo" />;
 }
 

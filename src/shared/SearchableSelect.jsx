@@ -36,7 +36,7 @@ export default function SearchableSelect({
 
     const selected = options.find(o => String(o.value) === String(value));
     const filtered = query
-        ? options.filter(o => o.label.toLowerCase().includes(query.toLowerCase()))
+        ? options.filter(o => (o.matches ? o.matches(query) : o.label.toLowerCase().includes(query.toLowerCase())))
         : options;
 
     const updatePos = useCallback(() => {

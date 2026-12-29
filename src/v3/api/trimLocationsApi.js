@@ -21,3 +21,13 @@ export const trimLocationsApi = {
 
 export const itemLabel = (r) => `${r.brand} · ${r.code}`;
 export const placeText = (code) => code || 'not recorded';
+
+// A code without its spaces and dashes: "K 5", "K-5" and "k5" are the same place.
+export const codeKey = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+// The rack a place belongs to — its code without the last number: K-12 → K, TB-3 → TB, T-R03-B2 → T-R03-B.
+export const rackOf = (code) => String(code).trim().toUpperCase().replace(/[^A-Z0-9]*\d+$/, '') || String(code).trim().toUpperCase();
+export const locationMatches = (l, q) => {
+    const t = String(q || '').trim().toLowerCase(); if (!t) return true;
+    const k = codeKey(t);
+    return (!!k && codeKey(l.code).includes(k)) || `${l.code} ${l.name || ''} ${l.home_of || ''}`.toLowerCase().includes(t);
+};

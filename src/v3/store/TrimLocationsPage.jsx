@@ -1,12 +1,13 @@
 // Trim locations — search by location (27 Dec 2026, migration 134). The trim store's racks and bins (Settings → Stores
 // locations, area Trims / All): pick one to see everything kept there (main place, part kept there, the type's home not yet
 // confirmed), what is on its way there and what is leaving; or type an item code / brand / description to see where it is.
+// 29 Dec 2026 (242 places): the list is grouped by rack, has its own search and scrolls on its own.
 // Clicking an item opens its places: change the main place, move part of the stock, correct a count.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Plus, MapPin, ArrowRightLeft, Search } from 'lucide-react';
+import { Plus, MapPin, ArrowRightLeft, Search, ChevronRight, ChevronDown } from 'lucide-react';
 import Modal from '../../shared/Modal';
-import { trimLocationsApi, itemLabel, placeText } from '../api/trimLocationsApi';
+import { trimLocationsApi, itemLabel, placeText, rackOf, locationMatches } from '../api/trimLocationsApi';
 import { apiError } from '../api/mastersApi';
 import { PageHeader, Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading, fmtQty } from '../components/ui';
 import TrimItemPlaces from './TrimItemPlaces';
@@ -39,6 +40,7 @@ export default function TrimLocationsPage() {
     const [adding, setAdding] = useState(null);
     const [busy, setBusy] = useState(false);
     const [addError, setAddError] = useState('');
+    const detail = useRef(null);
 
     const set = (patch) => { const p = new URLSearchParams(params); for (const [k, v] of Object.entries(patch)) { if (v) p.set(k, v); else p.delete(k); } setParams(p, { replace: true }); };
     const loadList = useCallback(() => {
@@ -56,7 +58,11 @@ export default function TrimLocationsPage() {
     useEffect(() => { setText(q); }, [q]);
 
     const locs = useMemo(() => list?.locations || [], [list]);
-    const tot = useMemo(() => locs.reduce((a, l) => ({ main: a.main + l.main_items, other: a.other + l.other_items, arriving: a.arriving + l.arriving, leaving: a.leaving + l.leaving }), { main: 0, other: 0, arriving: 0, leaving: 0 }), [locs]);
+    // the details open at the top of the right side: bring it back into view when the page was scrolled down
+    const pickLocation = (id) => {
+        setText(''); set({ location: id, q: '' });
+        if (detail.current?.getBoundingClientRect().top < 56) detail.current.scrollIntoView({ block: 'start' });
+    };
     const changed = () => { loadList(); loadRes(); };
 
     const add = async () => {
@@ -82,27 +88,9 @@ export default function TrimLocationsPage() {
                 </div>
             )}
             <div className="grid grid-cols-[340px_1fr] gap-4 items-start">
-                <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                    {!list ? <Loading /> : locs.length === 0 ? (
-                        <p className="p-6 text-sm text-slate-500">No trim locations yet. {perm?.edit ? 'Add the racks and bins first (e.g. T-R03 — Trim rack 3).' : 'The trim store adds them.'}</p>
-                    ) : (
-                        <table className="w-full text-sm">
-                            <thead className="bg-slate-50"><tr><th className={TH}>Location</th><th className={`${TH} text-right`} title="Items whose main place it is">Main</th><th className={`${TH} text-right`} title="Items with part of their stock here">Part</th><th className={`${TH} text-right`}>In</th><th className={`${TH} text-right`}>Out</th></tr></thead>
-                            <tbody>{locs.map(l => (
-                                <tr key={l.id} onClick={() => { setText(''); set({ location: l.id, q: '' }); }} className={`border-t border-slate-100 cursor-pointer ${l.id === locId ? 'bg-indigo-50' : 'hover:bg-slate-50'}`}>
-                                    <td className={TD}><div className="font-semibold text-slate-800 flex items-center gap-1.5"><MapPin size={13} className="text-slate-400" />{l.code}</div>
-                                        {(l.name || l.home_of) && <div className="text-xs text-slate-500">{l.name}{l.name && l.home_of ? ' · ' : ''}{l.home_of ? `home of ${l.home_of}` : ''}</div>}</td>
-                                    <td className={`${TD} text-right tabular-nums`}>{l.main_items || ''}</td><td className={`${TD} text-right tabular-nums`}>{l.other_items || ''}</td>
-                                    <td className={`${TD} text-right tabular-nums text-indigo-700`}>{l.arriving || ''}</td><td className={`${TD} text-right tabular-nums text-rose-700`}>{l.leaving || ''}</td>
-                                </tr>
-                            ))}</tbody>
-                            <tfoot className="bg-slate-50 font-bold border-t-2 border-slate-200"><tr><td className={TD}>Total · {locs.length} locations</td>
-                                <td className={`${TD} text-right tabular-nums`}>{tot.main}</td><td className={`${TD} text-right tabular-nums`}>{tot.other}</td><td className={`${TD} text-right tabular-nums`}>{tot.arriving}</td><td className={`${TD} text-right tabular-nums`}>{tot.leaving}</td></tr></tfoot>
-                        </table>
-                    )}
-                </div>
+                <LocationList list={list} locs={locs} locId={locId} canEdit={perm?.edit} onPick={pickLocation} />
 
-                <div className="min-w-0">
+                <div className="min-w-0 scroll-mt-16" ref={detail}>
                     <form className="flex gap-2 mb-3" onSubmit={e => { e.preventDefault(); set({ q: text.trim(), location: '' }); }}>
                         <div className="relative flex-1"><Search size={15} className="absolute left-3 top-2.5 text-slate-400" />
                             <input className={`${inputCls} pl-9`} placeholder="Find an item in all the trim stock: code, brand, description or type…" value={text} onChange={e => setText(e.target.value)} /></div>
@@ -111,7 +99,7 @@ export default function TrimLocationsPage() {
                     </form>
                     {res === undefined ? <Loading /> : !res ? (
                         <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">Pick a location on the left, or search for an item to see where it is.</div>
-                    ) : res.location ? <LocationRows res={res} onOpen={id => set({ item: id })} /> : <ItemRows items={res.items} onOpen={id => set({ item: id })} onPlace={code => { const l = locs.find(x => x.code === code); if (l) set({ location: l.id, q: '' }); }} />}
+                    ) : res.location ? <LocationRows res={res} onOpen={id => set({ item: id })} /> : <ItemRows items={res.items} onOpen={id => set({ item: id })} onPlace={code => { const l = locs.find(x => x.code === code); if (l) pickLocation(l.id); }} />}
                 </div>
             </div>
 
@@ -126,6 +114,66 @@ export default function TrimLocationsPage() {
                     </div>
                 </Modal>
             )}
+        </div>
+    );
+}
+
+const COUNTS = [['main_items', ''], ['other_items', ''], ['arriving', 'text-indigo-700'], ['leaving', 'text-rose-700']];
+const sum = (rows) => Object.fromEntries(COUNTS.map(([k]) => [k, rows.reduce((a, l) => a + l[k], 0)]));
+const CountCells = ({ of, zero = '' }) => COUNTS.map(([k, cls]) => <td key={k} className={`${TD} text-right tabular-nums ${cls}`}>{of[k] || zero}</td>);
+
+// The places, rack by rack in shelf order. A rack opens on a click; the picked place's rack and what a search finds are open.
+function LocationList({ list, locs, locId, canEdit, onPick }) {
+    const [find, setFind] = useState('');
+    const [open, setOpen] = useState(() => new Set());
+    const pickedRack = useMemo(() => { const l = locs.find(x => x.id === locId); return l ? rackOf(l.code) : ''; }, [locs, locId]);
+    useEffect(() => { if (pickedRack) setOpen(o => (o.has(pickedRack) ? o : new Set(o).add(pickedRack))); }, [pickedRack]);
+    const finding = !!find.trim();
+    const shown = useMemo(() => locs.filter(l => locationMatches(l, find)), [locs, find]);
+    const racks = useMemo(() => {
+        const m = new Map(); for (const l of shown) { const k = rackOf(l.code); if (!m.has(k)) m.set(k, []); m.get(k).push(l); }
+        return [...m].map(([rack, rows]) => ({ rack, rows, total: sum(rows) }));
+    }, [shown]);
+    const allOpen = racks.length > 0 && racks.every(r => open.has(r.rack));
+    const toggle = (rack) => setOpen(o => { const n = new Set(o); if (n.has(rack)) n.delete(rack); else n.add(rack); return n; });
+
+    if (!list) return <div className="bg-white border border-slate-200 rounded-xl"><Loading /></div>;
+    if (!locs.length) return <div className="bg-white border border-slate-200 rounded-xl"><p className="p-6 text-sm text-slate-500">No trim locations yet. {canEdit ? 'Add the racks and bins first (e.g. T-R03 — Trim rack 3).' : 'The trim store adds them.'}</p></div>;
+    return (
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col sticky top-[4.5rem] max-h-[max(20rem,calc(100vh-16rem))]">
+            <div className="p-2 border-b border-slate-200 flex items-center gap-2">
+                <div className="relative flex-1"><Search size={15} className="absolute left-3 top-2.5 text-slate-400" />
+                    <input className={`${inputCls} pl-9`} placeholder="Find a location, e.g. K5" value={find} onChange={e => setFind(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Enter' && shown.length === 1) onPick(shown[0].id); if (e.key === 'Escape') setFind(''); }} /></div>
+                {!finding && <button type="button" className="text-xs font-semibold text-indigo-600 whitespace-nowrap px-1" onClick={() => setOpen(allOpen ? new Set() : new Set(racks.map(r => r.rack)))}>{allOpen ? 'Close all' : 'Open all'}</button>}
+            </div>
+            <div className="overflow-y-auto min-h-0 flex-1">
+                <table className="w-full text-sm">
+                    <thead className="bg-slate-50 sticky top-0 z-10"><tr><th className={TH}>Location</th><th className={`${TH} text-right`} title="Items whose main place it is">Main</th><th className={`${TH} text-right`} title="Items with part of their stock here">Part</th><th className={`${TH} text-right`}>In</th><th className={`${TH} text-right`}>Out</th></tr></thead>
+                    <tbody>
+                        {racks.length === 0 && <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-400">No location matches “{find.trim()}”.</td></tr>}
+                        {racks.map(({ rack, rows, total }) => {
+                            const isOpen = finding || open.has(rack);
+                            return (
+                                <Fragment key={rack}>
+                                    <tr onClick={() => { if (!finding) toggle(rack); }} className={`border-t border-slate-200 bg-slate-50/60 font-semibold ${finding ? '' : 'cursor-pointer hover:bg-slate-100'}`}>
+                                        <td className={TD}><button type="button" aria-expanded={isOpen} disabled={finding} className="flex items-center gap-1.5 text-slate-800">{isOpen ? <ChevronDown size={14} className="text-slate-400" /> : <ChevronRight size={14} className="text-slate-400" />}{rack}<span className="text-xs font-normal text-slate-500">{rows.length} {rows.length === 1 ? 'place' : 'places'}</span></button></td>
+                                        <CountCells of={total} />
+                                    </tr>
+                                    {isOpen && rows.map(l => (
+                                        <tr key={l.id} onClick={() => onPick(l.id)} className={`border-t border-slate-100 cursor-pointer ${l.id === locId ? 'bg-indigo-50' : 'hover:bg-slate-50'}`}>
+                                            <td className={`${TD} pl-8`}><div className="font-semibold text-slate-800 flex items-center gap-1.5"><MapPin size={13} className="text-slate-400" />{l.code}</div>
+                                                {(l.name || l.home_of) && <div className="text-xs text-slate-500">{l.name}{l.name && l.home_of ? ' · ' : ''}{l.home_of ? `home of ${l.home_of}` : ''}</div>}</td>
+                                            <CountCells of={l} />
+                                        </tr>
+                                    ))}
+                                </Fragment>
+                            );
+                        })}
+                    </tbody>
+                    <tfoot className="bg-slate-50 font-bold sticky bottom-0 z-10 shadow-[0_-1px_0_0_#cbd5e1]"><tr><td className={TD}>Total · {finding ? `${shown.length} of ${locs.length}` : locs.length}</td><CountCells of={sum(shown)} zero="0" /></tr></tfoot>
+                </table>
+            </div>
         </div>
     );
 }
