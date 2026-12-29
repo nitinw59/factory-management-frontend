@@ -5,7 +5,7 @@
 // the production manager and the floor in-charge everyone. Tablet-friendly: one card per person, big outcome buttons.
 // Report (1 Dec 2026): the desk over a period — per day, per person, per line, the call log; Excel. Punch fixes by period.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { PhoneCall, AlertTriangle, CheckCircle2, XCircle, ClipboardCheck, Settings2, Download, UserX, Info } from 'lucide-react';
 import Modal from '../../shared/Modal';
@@ -157,8 +157,12 @@ function Missed({ date, lists, onFlash, onPerson }) {
     const load = useCallback(() => { hrApi.missed(date).then(r => setData(r.data)).catch(err => setError(apiError(err, 'Failed to load.'))); }, [date]);
     useEffect(() => { setData(null); load(); }, [load]);
     if (!data) return error ? <ErrorBox text={error} /> : <Loading />;
+    // (29 Dec 2026, phase 3) in, no out — but the day was imported before their shift ended (or they're still at work): not yet a missed punch
+    const notYet = (m) => m.state === 'OUT_NOT_IMPORTED' || m.state === 'AT_WORK';
+    const pending = data.list.filter(m => notYet(m) && !m.fix).length;
     return (<>
         <p className="text-sm text-slate-600 mb-2">{fmtDate(data.date)}: people who punched in without a punch-out, and people who worked (pieces scanned or on the line layout) with no punch at all. A missed punch costs the worker a day's pay unless it is put right.</p>
+        {pending > 0 && <p className="mb-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{pending} of these punched in, but the day was imported before their shift ended (or they are still at work) — their punch-out is probably just not imported yet. <Link to="/v3/hr/imports" className="font-bold text-indigo-700 hover:underline">Import the day again</Link> after the shift before putting them right.</p>}
         <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
             <table className="w-full text-sm">
                 <thead className="bg-slate-50 border-b border-slate-200"><tr>{['Person', 'Line', 'What is missing', 'Seen', ''].map((h, i) => <th key={i} className="px-3 py-2 text-left text-[11px] font-bold text-slate-500 uppercase tracking-wider">{h}</th>)}</tr></thead>
@@ -168,13 +172,15 @@ function Missed({ date, lists, onFlash, onPerson }) {
                             <td className="px-3 py-2"><button type="button" onClick={() => onPerson(m.id)} className="font-semibold hover:text-indigo-700">{m.name}</button> <span className="text-xs text-slate-400">{m.id}</span></td>
                             <td className="px-3 py-2">{m.line_name || '—'}</td>
                             <td className="px-3 py-2">{m.kind_label}</td>
-                            <td className="px-3 py-2 text-slate-600">{m.punch_in ? `in ${m.punch_in}, no out` : m.why}</td>
-                            <td className="px-3 py-2 text-right">{m.fix ? <span className="text-xs font-bold text-emerald-700">fix {m.fix.status.toLowerCase()}</span> : <button type="button" onClick={() => setFixing(m)} className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold">Put right</button>}</td>
+                            <td className="px-3 py-2 text-slate-600">{m.punch_in ? `in ${m.punch_in}, no out` : m.why}{notYet(m) && <span className="block text-[11px] font-semibold text-sky-700">{m.state === 'AT_WORK' ? 'still at work' : 'out not imported yet'}</span>}</td>
+                            <td className="px-3 py-2 text-right">{m.fix ? <span className="text-xs font-bold text-emerald-700">fix {m.fix.status.toLowerCase()}</span> : notYet(m)
+                                ? <button type="button" onClick={() => setFixing(m)} className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-600 text-xs font-bold">Put right anyway</button>
+                                : <button type="button" onClick={() => setFixing(m)} className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold">Put right</button>}</td>
                         </tr>
                     ))}
                     {!data.list.length && <tr><td colSpan={5} className="px-3 py-8 text-center text-slate-400">No missed punches.</td></tr>}
                 </tbody>
-                <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-700"><tr><td className="px-3 py-2" colSpan={5}>{data.list.length} missed · {data.list.filter(m => m.fix).length} put right</td></tr></tfoot>
+                <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-700"><tr><td className="px-3 py-2" colSpan={5}>{data.list.length - pending} missed{pending ? ` · ${pending} out not imported yet` : ''} · {data.list.filter(m => m.fix).length} put right</td></tr></tfoot>
             </table>
         </div>
         {fixing && <FixModal row={fixing} date={data.date} lists={lists} onClose={() => setFixing(null)} onDone={(m) => { setFixing(null); onFlash(m); load(); }} />}

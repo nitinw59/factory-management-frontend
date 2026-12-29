@@ -15,12 +15,33 @@ const KIND = { EMPLOYEES: 'Employees', ATTENDANCE: 'Attendance', SHIFT_ASSIGNMEN
 export default function HrImportsPage() {
     const [history, setHistory] = useState(null);
     const [error, setError] = useState('');
-    const load = useCallback(() => { hrDataApi.imports().then(r => setHistory(r.data)).catch(err => setError(apiError(err, 'Failed to load.'))); }, []);
+    const [pending, setPending] = useState(null);   // (29 Dec 2026, phase 3) days whose punch-outs aren't imported yet
+    const load = useCallback(() => {
+        hrDataApi.imports().then(r => setHistory(r.data)).catch(err => setError(apiError(err, 'Failed to load.')));
+        hrDataApi.attendanceOutPending(45).then(r => setPending(r.data.list)).catch(() => setPending([]));   // attendance roles only; others just don't see it
+    }, []);
     useEffect(() => { load(); }, [load]);
     return (
         <div>
             <PageHeader title="HR imports" subtitle="Files from the HR software — employees, attendance, shift assignments. Preview first; nothing is written until you apply." />
             <p className="mb-3 text-sm text-slate-600">Shifts and their times: paste them on <Link to="/v3/hr/shifts" className="font-bold text-indigo-700 hover:underline">Shifts</Link> (the HR software has no shift export).</p>
+            {pending?.length > 0 && (
+                <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                    <p className="font-bold flex items-center gap-1.5"><AlertTriangle size={15} /> Import these days again — their punch-outs aren't in yet</p>
+                    <p className="text-xs mt-0.5 mb-2">Each was last imported before the shift ended, so people who punched in have no punch-out. They count as present, but their hours and overtime are missing and they look like missed punches. Export the day from the HR software after the shift and import it below.</p>
+                    <table className="text-sm">
+                        <thead><tr>{['Day', 'People without a punch-out', 'Last imported'].map(h => <th key={h} className="pr-6 py-1 text-left text-[11px] font-bold uppercase tracking-wider text-amber-800">{h}</th>)}</tr></thead>
+                        <tbody>{pending.map(d => (
+                            <tr key={d.date} className="border-t border-amber-200">
+                                <td className="pr-6 py-1 font-semibold whitespace-nowrap"><Link to={`/v3/hr/attendance?date=${d.date}`} className="hover:underline">{fmtDate(d.date)}</Link></td>
+                                <td className="pr-6 py-1 tabular-nums text-right font-bold">{d.people}</td>
+                                <td className="pr-6 py-1 text-xs whitespace-nowrap">{fmtWhen(d.imported_at)}{d.by ? ` · ${d.by}` : ''}</td>
+                            </tr>
+                        ))}</tbody>
+                        <tfoot><tr className="border-t-2 border-amber-300 font-bold"><td className="pr-6 py-1">{pending.length} {pending.length === 1 ? 'day' : 'days'}</td><td className="pr-6 py-1 tabular-nums text-right">{pending.reduce((s, d) => s + d.people, 0)}</td><td /></tr></tfoot>
+                    </table>
+                </div>
+            )}
             <div className="grid xl:grid-cols-3 gap-3 mb-4">
                 <ImportCard kind="EMPLOYEES" icon={Users} title="Employees" hint="The HR software's employee export. Active rows are added / updated; everyone active here but not in the file is marked inactive." call={hrDataApi.importEmployees} onDone={load} />
                 <ImportCard kind="ATTENDANCE" icon={CalendarCheck} title="Attendance" hint="The punch file — the muster (a column per date) or the day rows (Date, Punch In, Punch Out, Status). Overtime from each person's shift." call={hrDataApi.importAttendance} onDone={load} />

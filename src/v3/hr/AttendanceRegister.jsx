@@ -1,16 +1,16 @@
 // Month register (29 Dec 2026, owner: "excel … incomplete … just raw data" → phase 2): everyone × every day of the month,
 // P / MP / HD / A / WO / H, with each person's counts, days worked, hours, overtime, late days and (money roles) the estimated
 // cost; per-day counts and the totals row under it; grouped by department; the same Excel. The day rule is the day page's
-// (server: hrDataController dayStatus). Notes say what the data can't tell (no shift, shifts without times, days not imported).
+// (server: controllers/v3/attendanceDay.js dayStatus; a day imported before the shift ended is flagged). Notes say what the data can't tell (no shift, shifts without times, days not imported).
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Download } from 'lucide-react';
 import { hrDataApi } from '../api/hrApi';
 import { apiError } from '../api/mastersApi';
 import { ErrorBox, Loading } from '../components/ui';
 import { useV3Access } from '../V3Access';
 import { PersonPanel } from './hrShared';
-import { CODES, importNote, exportRegisterExcel } from './attendanceExport';
+import { CODES, importNote, pendingDays, exportRegisterExcel } from './attendanceExport';
 
 const TONE = { P: 'bg-emerald-100 text-emerald-800', MP: 'bg-orange-100 text-orange-800', HD: 'bg-amber-100 text-amber-800', A: 'bg-rose-100 text-rose-700 font-black',
     WO: 'bg-slate-200 text-slate-600', H: 'bg-slate-200 text-slate-600', '–': 'text-slate-300' };
@@ -47,6 +47,7 @@ export default function AttendanceRegister() {
 
     const imp = data ? importNote(data.imported, null) : null;
     const noData = data ? data.days.filter(d => d.no_data).map(d => Number(d.date.slice(8))) : [];
+    const pend = data ? pendingDays(data.days) : [];
     return (
         <div>
             <div className="flex flex-wrap items-center gap-2 mb-3">
@@ -60,8 +61,9 @@ export default function AttendanceRegister() {
             {!data ? (!error && <Loading />) : (<>
                 <div className="mb-3 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs space-y-1">
                     <p className="text-slate-600"><b className="text-slate-800">{monthName(data.month)}</b> · {list.length} {list.length === 1 ? 'person' : 'people'}{filter ? ` (${filter})` : ''} · {imp.text}</p>
-                    {data.no_shift > 0 && <p className="text-amber-800">{data.no_shift} people have no shift: their week off shows as <b>A</b>, and late can't be worked out — set their shifts on HR → Shifts.</p>}
-                    {data.shifts_without_times?.length > 0 && <p className="text-amber-800">{data.shifts_without_times.join(', ')} {data.shifts_without_times.length > 1 ? 'have' : 'has'} no start time, so nobody shows as late.</p>}
+                    {pend.length > 0 && <p className="text-amber-800">Punch-outs not imported yet on <b>{pend.join(', ')}</b> — the day was imported before the shift ended: those people show <b>P</b>, but their hours and overtime are missing. <Link to="/v3/hr/imports" className="font-bold text-indigo-700 hover:underline">Import the day again →</Link></p>}
+                    {data.no_shift > 0 && <p className="text-amber-800">{data.no_shift} people have no shift: their week off shows as <b>A</b>, and late can't be worked out. <Link to="/v3/hr/shifts?assign=no-shift" className="font-bold text-indigo-700 hover:underline">Put them on a shift →</Link></p>}
+                    {data.shifts_without_times?.length > 0 && <p className="text-amber-800">{data.shifts_without_times.join(', ')} {data.shifts_without_times.length > 1 ? 'have' : 'has'} no start time, so nobody shows as late. <Link to="/v3/hr/shifts" className="font-bold text-indigo-700 hover:underline">Set the times →</Link></p>}
                     {noData.length > 0 && <p className="text-slate-500">No punches imported for anyone on {noData.length > 1 ? 'days' : 'day'} {noData.join(', ')} — shown as –, not counted as absent.</p>}
                     <p className="flex flex-wrap gap-x-3 gap-y-1 pt-0.5">{CODES.map(([c, label]) => <span key={c} className="inline-flex items-center gap-1 text-slate-500"><span className={`inline-block min-w-[22px] text-center rounded px-1 text-[10px] font-bold ${TONE[c]}`}>{c}</span>{label}</span>)}</p>
                 </div>
@@ -71,7 +73,7 @@ export default function AttendanceRegister() {
                             <tr className="bg-slate-50">
                                 <th className="sticky left-0 z-[3] bg-slate-50 px-3 py-1.5 text-left text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200 min-w-[220px]">Employee</th>
                                 {data.days.map(d => (
-                                    <th key={d.date} className={`px-0 py-1 w-7 min-w-[28px] text-center border-b border-slate-200 ${d.no_data ? 'bg-slate-100 text-slate-300' : d.dow === 'Sun' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600'}`} title={d.no_data ? 'No punches imported for anyone' : d.date}>
+                                    <th key={d.date} className={`px-0 py-1 w-7 min-w-[28px] text-center border-b border-slate-200 ${d.no_data ? 'bg-slate-100 text-slate-300' : d.out_pending ? 'bg-amber-100 text-amber-800' : d.dow === 'Sun' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600'}`} title={d.no_data ? 'No punches imported for anyone' : d.out_pending ? `${d.date}: ${d.out_pending} punch-outs not imported yet — import the day again` : d.date}>
                                         <span className="block text-[11px] font-bold tabular-nums">{Number(d.date.slice(8))}</span><span className="block text-[9px] font-normal">{d.dow.slice(0, 2)}</span>
                                     </th>
                                 ))}

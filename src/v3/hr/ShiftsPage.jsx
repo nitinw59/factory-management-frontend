@@ -2,6 +2,7 @@
 // from the HR software's Shifts screen (it has no export), or added / edited here — and who is on which shift each day.
 // 2.0 kept shift names without times; with the times, attendance overtime is measured from the person's own shift end.
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ClipboardPaste, Plus, Pencil, Users, CheckCircle2, Moon } from 'lucide-react';
 import Modal from '../../shared/Modal';
 import { hrDataApi } from '../api/hrApi';
@@ -14,10 +15,13 @@ export default function ShiftsPage() {
     const [data, setData] = useState(null);
     const [error, setError] = useState('');
     const [flash, setFlash] = useState('');
-    const [modal, setModal] = useState(null);   // 'paste' | 'assign' | { shift } (edit / add)
+    const [params, setParams] = useSearchParams();
+    // (29 Dec 2026, phase 3) ?assign=no-shift — from Attendance: opens "Put people on a shift" showing only people with no shift
+    const [modal, setModal] = useState(() => (params.get('assign') === 'no-shift' ? 'assign-none' : null));   // 'paste' | 'assign' | 'assign-none' | { shift } (edit / add)
+    const closeModal = () => { setModal(null); if (params.get('assign')) setParams({}, { replace: true }); };
     const load = useCallback(() => { hrDataApi.shifts().then(r => setData(r.data)).catch(err => setError(apiError(err, 'Failed to load.'))); }, []);
     useEffect(() => { load(); }, [load]);
-    const done = (m) => { setModal(null); setFlash(m); load(); };
+    const done = (m) => { closeModal(); setFlash(m); load(); };
     return (
         <div>
             <PageHeader title="Shifts" subtitle="The factory's shifts and their times, and who is on which shift each day. Attendance overtime is measured from each person's shift end." />
@@ -29,7 +33,7 @@ export default function ShiftsPage() {
                         <PrimaryButton onClick={() => setModal('paste')}><ClipboardPaste size={15} className="inline mr-1 -mt-0.5" />Paste from the HR software</PrimaryButton>
                         <SecondaryButton onClick={() => setModal({ shift: null })}><Plus size={15} className="inline mr-1 -mt-0.5" />Add a shift</SecondaryButton>
                         <SecondaryButton onClick={() => setModal('assign')}><Users size={15} className="inline mr-1 -mt-0.5" />Put people on a shift</SecondaryButton>
-                        {data.unassigned > 0 && <span className="self-center text-sm font-semibold text-amber-800">{data.unassigned} active people have no shift</span>}
+                        {data.unassigned > 0 && <button type="button" onClick={() => setModal('assign-none')} className="self-center text-sm font-semibold text-amber-800 hover:underline">{data.unassigned} active people have no shift — put them on one</button>}
                     </div>
                 )}
                 <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
@@ -59,7 +63,7 @@ export default function ShiftsPage() {
                 </div>
             </>)}
             {modal === 'paste' && <PasteModal onClose={() => setModal(null)} onDone={done} />}
-            {modal === 'assign' && data && <AssignModal shifts={data.shifts} days={data.days} onClose={() => setModal(null)} onDone={done} />}
+            {(modal === 'assign' || modal === 'assign-none') && data && data.may_edit && <AssignModal shifts={data.shifts} days={data.days} noShiftOnly={modal === 'assign-none'} onClose={closeModal} onDone={done} />}
             {modal && modal.shift !== undefined && <ShiftModal shift={modal.shift} onClose={() => setModal(null)} onDone={done} />}
         </div>
     );
@@ -132,18 +136,20 @@ function ShiftModal({ shift, onClose, onDone }) {
     );
 }
 
-function AssignModal({ shifts, days, onClose, onDone }) {
+function AssignModal({ shifts, days, noShiftOnly = false, onClose, onDone }) {
     const [people, setPeople] = useState(null);
     const [shiftId, setShiftId] = useState('');
     const [picked, setPicked] = useState(new Set());
     const [dayset, setDayset] = useState(new Set(days.filter(d => d !== 'Friday')));
     const [line, setLine] = useState('');
     const [q, setQ] = useState('');
+    const [none, setNone] = useState(noShiftOnly);   // only people with no shift on any day
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     useEffect(() => { hrDataApi.employees('Active').then(r => setPeople(r.data.list)).catch(err => setError(apiError(err, 'Failed to load people.'))); }, []);
     const groups = useMemo(() => [...new Set((people || []).map(p => p.line_name || p.department || 'No department'))].sort(), [people]);
-    const shown = (people || []).filter(p => (!line || (p.line_name || p.department || 'No department') === line) && (!q || p.name.toLowerCase().includes(q.toLowerCase()) || p.id === q));
+    const noneCount = (people || []).filter(p => !p.shift_days).length;
+    const shown = (people || []).filter(p => (!none || !p.shift_days) && (!line || (p.line_name || p.department || 'No department') === line) && (!q || p.name.toLowerCase().includes(q.toLowerCase()) || p.id === q));
     const toggle = (id) => { const s = new Set(picked); if (s.has(id)) s.delete(id); else s.add(id); setPicked(s); };
     const save = async () => { setBusy(true); setError(''); try { const r = await hrDataApi.assign({ employee_ids: [...picked], shift_id: shiftId, days: days.filter(d => dayset.has(d)) }); onDone(r.data.message); } catch (err) { setError(apiError(err, 'Failed.')); setBusy(false); } };
     return (
@@ -155,6 +161,7 @@ function AssignModal({ shifts, days, onClose, onDone }) {
                 </div>
                 <p className="text-xs text-slate-500">The weekly off day: put people on WEEK OFF for that day.</p>
                 <div className="flex flex-wrap gap-2"><select className="px-2 py-1.5 text-sm border border-slate-300 rounded-lg bg-white" value={line} onChange={e => setLine(e.target.value)}><option value="">All lines / departments</option>{groups.map(g => <option key={g} value={g}>{g}</option>)}</select><input className="px-2 py-1.5 text-sm border border-slate-300 rounded-lg bg-white w-48" value={q} onChange={e => setQ(e.target.value)} placeholder="Name or number" />
+                    <label className="self-center inline-flex items-center gap-1 text-xs font-semibold text-amber-800"><input type="checkbox" checked={none} onChange={e => setNone(e.target.checked)} /> Only people with no shift ({noneCount})</label>
                     <button type="button" onClick={() => setPicked(new Set([...picked, ...shown.map(p => p.id)]))} className="text-xs font-bold text-indigo-700">Select all {shown.length}</button><button type="button" onClick={() => setPicked(new Set())} className="text-xs font-bold text-slate-500">Clear</button></div>
                 <div className="border border-slate-200 rounded-xl max-h-72 overflow-y-auto divide-y divide-slate-100">
                     {!people ? <Loading /> : shown.map(p => <label key={p.id} className="flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-slate-50"><input type="checkbox" checked={picked.has(p.id)} onChange={() => toggle(p.id)} /><span className="font-semibold">{p.name}</span><span className="text-xs text-slate-400">{p.id} · {p.line_name || p.department || '—'} · today {p.shift_today || 'no shift'}</span></label>)}

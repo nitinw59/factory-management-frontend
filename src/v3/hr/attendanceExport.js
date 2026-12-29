@@ -8,8 +8,8 @@
 import { loadLetterhead, addXlsxLetterhead } from '../components/letterhead';
 import { newWorkbook, saveWorkbook, BOX, FONT, BOLD } from '../components/xlsxSave';
 
-const STATUS = { PRESENT: 'Present', AT_WORK: 'At work', HALF_DAY: 'Half day', MISSED_OUT_PUNCH: 'No punch-out', ABSENT: 'Absent', WEEK_OFF: 'Week off', WEEKOFF: 'Week off', HOLIDAY: 'Holiday' };
-const STATUS_FILL = { PRESENT: 'FFD1FAE5', AT_WORK: 'FFECFDF5', HALF_DAY: 'FFFEF3C7', MISSED_OUT_PUNCH: 'FFFFEDD5', ABSENT: 'FFFFE4E6', WEEK_OFF: 'FFF1F5F9', WEEKOFF: 'FFF1F5F9', HOLIDAY: 'FFF1F5F9' };
+const STATUS = { PRESENT: 'Present', AT_WORK: 'At work', OUT_NOT_IMPORTED: 'Out not imported', HALF_DAY: 'Half day', MISSED_OUT_PUNCH: 'No punch-out', ABSENT: 'Absent', WEEK_OFF: 'Week off', WEEKOFF: 'Week off', HOLIDAY: 'Holiday' };
+const STATUS_FILL = { PRESENT: 'FFD1FAE5', AT_WORK: 'FFECFDF5', OUT_NOT_IMPORTED: 'FFE0F2FE', HALF_DAY: 'FFFEF3C7', MISSED_OUT_PUNCH: 'FFFFEDD5', ABSENT: 'FFFFE4E6', WEEK_OFF: 'FFF1F5F9', WEEKOFF: 'FFF1F5F9', HOLIDAY: 'FFF1F5F9' };
 export const CODES = [
     ['P', 'Present', 'FFD1FAE5'], ['MP', 'No punch-out (counted as present)', 'FFFFEDD5'], ['HD', 'Half day', 'FFFEF3C7'], ['A', 'Absent', 'FFFFE4E6'],
     ['WO', 'Week off', 'FFE2E8F0'], ['H', 'Holiday', 'FFE2E8F0'], ['–', 'No punches imported for anyone that day', 'FFF8FAFC'],
@@ -33,13 +33,20 @@ export function importNote(imported, day) {
     const text = `Punches as imported ${stamp(imported.created_at)}${imported.file_name ? ` (${imported.file_name}${imported.by ? `, by ${imported.by}` : ''})` : ''}`;
     // the import ran on that same day before 19:00 → later punch-outs are not in yet
     const sameDay = day && `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}` === day;
-    if (sameDay && at.getHours() < 19) return { text: `${text} — imported during the day: punch-outs after ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')} are not in, so "No punch-out" may only mean still at work. Import the day again.`, warn: true };
+    if (sameDay && at.getHours() < 19) return { text: `${text} — imported during the day: punch-outs after ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')} are not in yet. Import the day again after the shift.`, warn: true };
     return { text, warn: false };
 }
+
+// (29 Dec 2026, phase 3) people in whose punch-out isn't imported yet (the day was imported before their shift end)
+export const pendingNote = (n) => `${n} ${n === 1 ? 'person' : 'people'} punched in but ${n === 1 ? 'their punch-out isn\'t' : 'their punch-outs aren\'t'} imported yet (the day was imported before the shift ended): counted present, not as missed punches; their hours and overtime are missing until the day is imported again (HR → Imports).`;
+// Register days whose punch-outs aren't imported yet: "26 Dec (175 people)".
+export const pendingDays = (days) => days.filter(d => d.out_pending > 0).map(d => `${new Date(`${d.date}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })} (${d.out_pending})`);
 
 // What the data can't tell — the same notes on the page and in the file.
 export function dataNotes(list) {
     const notes = [];
+    const pending = list.filter(x => x.status === 'OUT_NOT_IMPORTED').length;
+    if (pending) notes.push(pendingNote(pending));
     const noShift = list.filter(x => !x.shift).length;
     if (noShift) notes.push(`${noShift} of ${list.length} people have no shift for this day: their week off shows as Absent and late can't be worked out (HR → Shifts).`);
     const noTimes = [...new Set(list.filter(x => x.shift && !/WEEK\s*OFF/i.test(x.shift) && !x.shift_start).map(x => x.shift))];
@@ -146,7 +153,7 @@ export async function exportDayExcel({ data, list, filter, by }) {
         r += 1;
     };
     const subtotal = (label, ps, font = BOLD) => {
-        const present = ps.filter(x => ['PRESENT', 'AT_WORK', 'MISSED_OUT_PUNCH'].includes(x.status)).length;
+        const present = ps.filter(x => ['PRESENT', 'AT_WORK', 'OUT_NOT_IMPORTED', 'MISSED_OUT_PUNCH'].includes(x.status)).length;
         const half = ps.filter(x => x.status === 'HALF_DAY').length;
         cols.forEach((c, i) => {
             const v = i === 0 ? null : i === 1 ? label : c.h === 'Status' ? `${present} in${half ? ` · ${half} half` : ''}` : c.h === 'Late (min)' ? (ps.some(x => x.late_min) ? `${ps.filter(x => x.late_min).length} late` : null)
@@ -192,6 +199,8 @@ export async function exportRegisterExcel({ data, list, filter, by }) {
     if (data.shifts_without_times?.length) warn.push(`${data.shifts_without_times.join(', ')}: no start time, so nobody shows as late.`);
     const noData = days.filter(d => d.no_data).map(d => Number(d.date.slice(8)));
     if (noData.length) warn.push(`No punches imported for anyone on day${noData.length > 1 ? 's' : ''} ${noData.join(', ')} (–, not counted as absent).`);
+    const pend = pendingDays(days);
+    if (pend.length) warn.push(`Punch-outs not imported yet on ${pend.join(', ')} — the day was imported before the shift ended: those people are P, but their hours and overtime are missing. Import the day again (HR → Imports).`);
     if (warn.length) textRow(ws, r++, Math.min(last, 30), warn.join(' '), FONT, 'FFB45309');
     // legend
     let c = 1;
@@ -206,7 +215,7 @@ export async function exportRegisterExcel({ data, list, filter, by }) {
     const h1 = r, h2 = r + 1;
     fixed.forEach((f, i) => { ws.mergeCells(h1, i + 1, h2, i + 1); cell(ws, h1, i + 1, f.h, { font: BOLD, bg: HEAD_FILL }); });
     days.forEach((d, i) => {
-        const bg = d.no_data ? 'FFF8FAFC' : d.dow === 'Sun' ? 'FFE0E7FF' : HEAD_FILL;
+        const bg = d.no_data ? 'FFF8FAFC' : d.out_pending ? 'FFFEF3C7' : d.dow === 'Sun' ? 'FFE0E7FF' : HEAD_FILL;
         cell(ws, h1, dayCol0 + i, Number(d.date.slice(8)), { font: BOLD, bg, align: 'center' });
         cell(ws, h2, dayCol0 + i, d.dow.slice(0, 2), { font: { ...FONT, size: 8 }, bg, align: 'center' });
     });

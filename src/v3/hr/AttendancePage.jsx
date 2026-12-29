@@ -15,13 +15,15 @@ import { PersonPanel } from './hrShared';
 import AttendanceRegister from './AttendanceRegister';
 import { exportDayExcel, importNote, dataNotes } from './attendanceExport';
 
-const ST = { PRESENT: ['Present', 'bg-emerald-100 text-emerald-800'], AT_WORK: ['At work', 'bg-emerald-50 text-emerald-700'], HALF_DAY: ['Half day', 'bg-amber-100 text-amber-800'], MISSED_OUT_PUNCH: ['No punch-out', 'bg-orange-100 text-orange-800'],
+const ST = { PRESENT: ['Present', 'bg-emerald-100 text-emerald-800'], AT_WORK: ['At work', 'bg-emerald-50 text-emerald-700'], OUT_NOT_IMPORTED: ['Out not imported', 'bg-sky-100 text-sky-800'], HALF_DAY: ['Half day', 'bg-amber-100 text-amber-800'], MISSED_OUT_PUNCH: ['No punch-out', 'bg-orange-100 text-orange-800'],
     ABSENT: ['Absent', 'bg-rose-100 text-rose-800'], WEEK_OFF: ['Week off', 'bg-slate-100 text-slate-500'], WEEKOFF: ['Week off', 'bg-slate-100 text-slate-500'], HOLIDAY: ['Holiday', 'bg-slate-100 text-slate-500'] };
 const rs = (v) => `₹${Number(v || 0).toLocaleString('en-IN')}`;
 // The department table's count columns, and who each one counts — the same rule as the server's department summary.
 const COLS = [['headcount', 'Headcount'], ['present', 'Present'], ['half', 'Half day'], ['missing', 'No punch-out'], ['absent', 'Absent'], ['week_off', 'Week off'], ['late', 'Late'], ['ot_hours', 'Overtime (h)']];
-const COUNTED = ['PRESENT', 'AT_WORK', 'HALF_DAY', 'MISSED_OUT_PUNCH', 'WEEK_OFF'];
-const inCol = (x, k) => k === 'headcount' ? true : k === 'present' ? (x.status === 'PRESENT' || x.status === 'AT_WORK') : k === 'half' ? x.status === 'HALF_DAY'
+// (29 Dec 2026, phase 3) OUT_NOT_IMPORTED: in, the day imported before their shift end — counted present like "at work"
+const PRESENT_LIKE = ['PRESENT', 'AT_WORK', 'OUT_NOT_IMPORTED'];
+const COUNTED = [...PRESENT_LIKE, 'HALF_DAY', 'MISSED_OUT_PUNCH', 'WEEK_OFF'];
+const inCol = (x, k) => k === 'headcount' ? true : k === 'present' ? PRESENT_LIKE.includes(x.status) : k === 'half' ? x.status === 'HALF_DAY'
     : k === 'missing' ? x.status === 'MISSED_OUT_PUNCH' : k === 'week_off' ? x.status === 'WEEK_OFF' : k === 'late' ? x.late : k === 'ot_hours' ? (x.ot || 0) > 0 : !COUNTED.includes(x.status);
 const GROUPS = [['present', 'Present', 'bg-emerald-100 text-emerald-800'], ['half', 'Half day', 'bg-amber-100 text-amber-800'], ['missing', 'No punch-out', 'bg-orange-100 text-orange-800'],
     ['absent', 'Absent', 'bg-rose-100 text-rose-800'], ['week_off', 'Week off', 'bg-slate-100 text-slate-500']];
@@ -75,6 +77,7 @@ function DeptPeople({ people, onPerson }) {
                                 <span className="font-semibold">{x.name}</span> <span className="text-slate-400">{x.id}</span>
                                 {times(x) && <span className={`ml-1 tabular-nums ${x.late ? 'text-amber-700 font-bold' : 'text-slate-500'}`}>{times(x)}{x.late ? ' late' : ''}</span>}
                                 {x.status === 'AT_WORK' && <span className="ml-1 text-emerald-700">at work</span>}
+                                {x.status === 'OUT_NOT_IMPORTED' && <span className="ml-1 text-sky-700">out not imported</span>}
                             </button>
                         ))}
                     </div>
@@ -144,13 +147,15 @@ function DayView({ params, setParams }) {
     const load = useCallback(() => { hrDataApi.attendance(date || undefined).then(r => setData(r.data)).catch(err => setError(apiError(err, 'Failed to load.'))); }, [date]);
     useEffect(() => { setData(null); setError(''); load(); }, [load]);
     const t = data?.totals;
-    const list = (data?.list || []).filter(x => (!dept || x.dept === dept) && (!status || (status === 'PRESENT' ? ['PRESENT', 'AT_WORK'].includes(x.status) : status === 'LATE' ? x.late : x.status === status)));
+    const list = (data?.list || []).filter(x => (!dept || x.dept === dept) && (!status || (status === 'PRESENT' ? PRESENT_LIKE.includes(x.status) : status === 'LATE' ? x.late : status === 'NO_SHIFT' ? !x.shift : x.status === status)));
     // (29 Dec 2026) the day report: Summary (counts, departments, notes) + People (by department, subtotals, total); the filter is said
-    const statusLabel = { PRESENT: 'Present', HALF_DAY: 'Half day', MISSED_OUT_PUNCH: 'No punch-out', ABSENT: 'Absent', WEEK_OFF: 'Week off', LATE: 'Late' };
+    const statusLabel = { PRESENT: 'Present', HALF_DAY: 'Half day', MISSED_OUT_PUNCH: 'No punch-out', ABSENT: 'Absent', WEEK_OFF: 'Week off', LATE: 'Late', NO_SHIFT: 'No shift', OUT_NOT_IMPORTED: 'Out not imported' };
     const filter = [dept && `department ${dept}`, status && `status ${statusLabel[status] || status}`].filter(Boolean).join(' · ');
     const download = async () => { setBusy(true); try { await exportDayExcel({ data, list, filter, by: me?.user?.name }); } finally { setBusy(false); } };
     const imp = data ? importNote(data.imported, data.date) : null;
     const notes = data ? dataNotes(data.list || []) : [];
+    const noShift = (data?.list || []).filter(x => !x.shift).length;
+    const noTimes = (data?.list || []).some(x => x.shift && !/WEEK\s*OFF/i.test(x.shift) && !x.shift_start);
     return (
         <div>
             <div className="flex flex-wrap items-center gap-2 mb-3">
@@ -164,6 +169,13 @@ function DayView({ params, setParams }) {
                 <div className="mb-3 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs space-y-1">
                     <p className={imp.warn ? 'text-amber-800 font-semibold' : 'text-slate-500'}>{imp.text}</p>
                     {notes.map(n => <p key={n} className="text-amber-800">{n}</p>)}
+                    {(t.out_pending > 0 || noShift > 0 || noTimes) && <p className="flex flex-wrap gap-x-4 gap-y-1 pt-0.5">
+                        {t.out_pending > 0 && <button type="button" onClick={() => setStatus(status === 'OUT_NOT_IMPORTED' ? '' : 'OUT_NOT_IMPORTED')} className="font-bold text-indigo-700 hover:underline">{status === 'OUT_NOT_IMPORTED' ? 'Show everyone' : `Show the ${t.out_pending} without a punch-out yet`}</button>}
+                        {t.out_pending > 0 && <Link to="/v3/hr/imports" className="font-bold text-indigo-700 hover:underline">Import the day again →</Link>}
+                        {noShift > 0 && <button type="button" onClick={() => setStatus(status === 'NO_SHIFT' ? '' : 'NO_SHIFT')} className="font-bold text-indigo-700 hover:underline">{status === 'NO_SHIFT' ? 'Show everyone' : `Show the ${noShift} with no shift`}</button>}
+                        {noShift > 0 && <Link to="/v3/hr/shifts?assign=no-shift" className="font-bold text-indigo-700 hover:underline">Put them on a shift →</Link>}
+                        {noTimes && <Link to="/v3/hr/shifts" className="font-bold text-indigo-700 hover:underline">Set the shift times →</Link>}
+                    </p>}
                 </div>
                 <div className="grid grid-cols-3 lg:grid-cols-9 gap-2 mb-3">
                     {[['', 'Headcount', t.headcount], ['PRESENT', 'Present', t.present], ['HALF_DAY', 'Half day', t.half], ['MISSED_OUT_PUNCH', 'No punch-out', t.missing], ['ABSENT', 'Absent', t.absent], ['WEEK_OFF', 'Week off', t.week_off], ['LATE', 'Late', t.late]].map(([k, l, v]) => (
@@ -208,7 +220,7 @@ function DayView({ params, setParams }) {
                                 <td className="px-3 py-1.5 text-right tabular-nums">{x.ot ? x.ot.toFixed(2) : '—'}</td>
                                 <td className="px-3 py-1.5"><span className={`text-xs px-1.5 py-0.5 rounded font-bold ${ST[x.status]?.[1] || ''}`}>{ST[x.status]?.[0] || x.status}</span>{x.fix_status && <span className="block text-[10px] text-emerald-700">fix {x.fix_status.toLowerCase()}</span>}</td>
                                 {data.money && <td className="px-3 py-1.5 text-right tabular-nums text-xs">{x.cost ? rs(x.cost) : '—'}</td>}
-                                <td className="px-3 py-1.5 text-right">{(x.status === 'MISSED_OUT_PUNCH' || x.status === 'ABSENT') && !x.fix_id && <Link to={`/v3/hr/absentees?tab=missed&date=${data.date}`} className="text-xs font-bold text-indigo-700 hover:underline">{x.status === 'ABSENT' ? 'Absentees' : 'Put right'}</Link>}</td>
+                                <td className="px-3 py-1.5 text-right">{x.status === 'OUT_NOT_IMPORTED' && <Link to="/v3/hr/imports" title="The day was imported before the shift ended — import it again for the punch-outs" className="text-xs font-bold text-sky-700 hover:underline">Import again</Link>}{(x.status === 'MISSED_OUT_PUNCH' || x.status === 'ABSENT') && !x.fix_id && <Link to={`/v3/hr/absentees?tab=missed&date=${data.date}`} className="text-xs font-bold text-indigo-700 hover:underline">{x.status === 'ABSENT' ? 'Absentees' : 'Put right'}</Link>}</td>
                             </tr>
                         ))}{!list.length && <tr><td colSpan={10} className="px-3 py-8 text-center text-slate-400">Nobody here.</td></tr>}</tbody>
                         <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-700"><tr><td className="px-3 py-2" colSpan={5}>{list.length} people</td><td className="px-3 py-2 text-right tabular-nums">{list.reduce((s, x) => s + (x.hours || 0), 0).toFixed(1)}</td><td className="px-3 py-2 text-right tabular-nums">{list.reduce((s, x) => s + (x.ot || 0), 0).toFixed(1)}</td><td className="px-3 py-2" />{data.money && <td className="px-3 py-2 text-right tabular-nums">{rs(list.reduce((s, x) => s + (x.cost || 0), 0))}</td>}<td /></tr></tfoot>

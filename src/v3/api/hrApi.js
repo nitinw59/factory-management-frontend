@@ -40,5 +40,6 @@ export const hrDataApi = {
     assign: (data) => api.put('/v3/hr-data/assign', data),
     attendance: (date) => api.get('/v3/hr-data/attendance', { params: { date } }),
     attendanceRegister: (month) => api.get('/v3/hr-data/attendance/register', { params: { month } }),   // the month: everyone × every day (29 Dec 2026)
+    attendanceOutPending: (days) => api.get('/v3/hr-data/attendance/out-pending', { params: { days } }),   // days to import again: punch-outs not in yet (29 Dec 2026)
     employees: (status) => api.get('/v3/hr-data/employees', { params: { status } }),
 };
