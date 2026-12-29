@@ -13,7 +13,9 @@ import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { loadLetterhead, drawPdfLetterhead } from '../components/letterhead';
+import { Link } from 'react-router-dom';
 import PoLink from '../components/PoLink';
+import { useCanOpen } from '../V3Access';
 import PoPriorityDialog from './PoPriorityDialog';
 import { DtmLineChips } from './DtmStockLinks';
 
@@ -42,6 +44,8 @@ const STICKY_COL = 'sticky left-0 z-[1]';
 const fmtS = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: Math.abs(n) < 10 ? 1 : 0 });
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const isDraftPo = (p) => p.status === 'DRAFT' || p.status === 'PENDING_APPROVAL';
+const shortNo = (no) => String(no || '').split('/').pop();   // PR3/2026-27/0023 → 0023
+const PR_STATUS = { DRAFT: 'Draft', SUBMITTED: 'Awaiting approval', APPROVED: 'Approved', REJECTED: 'Sent back' };
 
 // The bar's segments, in its order (9 Dec 2026). The status line under the bar is drawn from the same figures, so the words
 // add up to what the bar shows. A requisition's figure already holds what went onto a PO: only the rest is "on requisition"
@@ -70,7 +74,12 @@ function StatusLine({ it }) {
     // 15 Dec 2026 (owner): a requisition not submitted yet reads "on requisition [draft]" — nobody has been asked to buy it.
     // Draft lines are pegged last and never on a PO, so they are the tail of the requisition part.
     const draft = Math.min(Math.max(it.pr_draft || 0, 0), p.pr);
-    const parts = [[p.po, `on PO${onePo}`, 'text-sky-700'], [p.pr - draft, 'on requisition', 'text-sky-500'], [draft, 'on requisition [draft]', 'text-amber-700'], [p.free, 'in free stock — allocate', 'text-blue-900'], [it.to_raise > 0.0005 ? p.raise : 0, 'to raise', 'text-rose-700']]
+    // (28 Dec 2026, owner: "all on requisition — can we show requisition number") the requisitions named, like the PO
+    const prNames = (drafts) => {
+        const nos = [...new Set((it.open_prs || []).filter(r => (r.status === 'DRAFT') === drafts).map(r => shortNo(r.pr_no)))];
+        return nos.length ? `${nos.length > 1 ? 's' : ''} ${nos.join(', ')}` : '';
+    };
+    const parts = [[p.po, `on PO${onePo}`, 'text-sky-700'], [p.pr - draft, `on requisition${prNames(false)}`, 'text-sky-500'], [draft, `on requisition${prNames(true)} [draft]`, 'text-amber-700'],[p.free, 'in free stock — allocate', 'text-blue-900'], [it.to_raise > 0.0005 ? p.raise : 0, 'to raise', 'text-rose-700']]
         .filter(([q]) => q > 0.0005);   // "to raise" only when planning says so: a closed order's gap is not bought (9 Dec 2026)
     // rounded as shown (fmtS), the last part takes up the rounding so the words add up to the headline (531 + 488 ≠ 1,018)
     const shown = (n) => (Math.abs(n) < 10 ? Math.round(n * 10) / 10 : Math.round(n));
@@ -194,6 +203,40 @@ function PoChips({ it }) {
     );
 }
 
+// The requisition chips beside the PO chips (28 Dec 2026, owner: "can we show requisition number"): PR no. / line · this
+// order's share not yet on a PO · status; dashed amber while a draft (nobody asked to buy it yet); "→ PO 0118" when part of
+// the line already went onto a PO. They add up to the bar's light-blue part. A link to the requisition for those who open it.
+function PrChip({ r, it }) {
+    const canOpen = useCanOpen('planning.requisitions');
+    const u = it.uom;
+    const draft = r.status === 'DRAFT';
+    const label = PR_STATUS[r.status] || r.status;
+    const pos = r.pos || [];
+    const full = [`${r.pr_no} line ${r.line_no} · ${label}`, `${fmt(r.qty, u)} ${u} for this order, not on a PO yet`,
+        r.line_qty > r.qty + 0.0005 ? `The line asks for ${fmt(r.line_qty, u)} ${u} in all (other orders, samples or what already went onto a PO)` : '',
+        ...pos.map(p => `${fmt(p.qty, u)} ${u} of the line on ${p.po_no}`), draft ? 'Draft — not submitted to purchasing yet' : ''].filter(Boolean).join('\n');
+    const cls = `inline-flex items-center gap-1 rounded px-1.5 py-px text-[11px] font-bold whitespace-nowrap border ${draft ? 'border-dashed bg-amber-50 text-amber-800 border-amber-300' : 'bg-white text-sky-700 border-sky-300'}`;
+    const body = (
+        <>PR {shortNo(r.pr_no)}/{r.line_no} · {fmtS(r.qty)} {u} · {label}{pos.length > 0 && <span className="font-semibold text-slate-500">→ PO {pos.map(p => shortNo(p.po_no)).join(', ')}</span>}</>
+    );
+    return canOpen
+        ? <Link to={`/v3/planning/purchase-requisitions/${r.pr_id}`} title={full} className={`${cls} hover:underline`}>{body}</Link>
+        : <span title={full} className={cls}>{body}</span>;
+}
+function PrChips({ it }) {
+    const [all, setAll] = useState(false);
+    const list = it.open_prs || [];
+    if (!list.length) return null;
+    const shown = all ? list : list.slice(0, 3);
+    return (
+        <div className="mt-1 flex flex-wrap items-center gap-1">
+            {shown.map(r => <PrChip key={`${r.pr_id}-${r.line_no}`} r={r} it={it} />)}
+            {!all && list.length > 3 && <button type="button" className="text-[11px] font-bold text-slate-500 hover:underline" onClick={() => setAll(true)}
+                title={list.slice(3).map(r => `${r.pr_no} line ${r.line_no} · ${fmt(r.qty, it.uom)} ${it.uom} · ${PR_STATUS[r.status] || r.status}`).join('\n')}>+{list.length - 3}</button>}
+        </div>
+    );
+}
+
 function StatusBar({ it }) {
     const { issued, alloc, po, pr, free, raise } = partsOf(it);
     const req = Math.max(it.required_display || 0, 0.0001);
@@ -210,6 +253,7 @@ function StatusBar({ it }) {
             <StatusLine it={it} />
             <SamplesLine s={it.samples} u={u} />
             <PoChips it={it} />
+            <PrChips it={it} />
         </div>
     );
 }
@@ -283,6 +327,8 @@ function exportColumns(kind, covered) {
         { h: 'Buy', w: 12, get: (it) => (it.kind === 'TRIM' && it.purchase_qty != null && it.purchase_uom ? `${it.purchase_qty} ${it.purchase_uom}` : '') },
         { h: 'Allocated', w: 11, num: true, get: (it) => it.allocated || 0 },
         { h: 'Issued', w: 10, num: true, get: (it) => it.issued || 0 },
+        // (28 Dec 2026) what is on requisitions for this order and not yet on a PO — purchasing chases by number
+        { h: 'Requisitions', w: 30, get: (it) => (it.open_prs || []).map(r => `${shortNo(r.pr_no)}/${r.line_no} · ${fmt(r.qty, it.uom)} ${it.uom}${r.status === 'APPROVED' ? '' : ` (${(PR_STATUS[r.status] || r.status).toLowerCase()})`}`).join('; ') },
     );
     else cols.push(
         { h: 'Allocated', w: 11, num: true, get: (it) => it.allocated || 0 },
