@@ -309,7 +309,6 @@ export function DtmLinkModal({ orderId, item, onClose, onDone }) {
                         {!grouped && qw && d.sources.length > 0 && <p className="text-xs text-slate-500">No item in stock is named with {qw}. Every {d.item.type ? d.item.type.toLowerCase() : 'item'} of this unit is listed; match by shade.</p>}
                         {!d.match_only && <p className="text-xs text-slate-500">Items with no stock can be matched once migration 115 has run.</p>}
                     </>}
-                    {d.backfill_only > 0 && <p className="text-xs text-amber-800">{d.backfill_only} item(s) not listed: their stock is only the temporary backfill, which isn't on the shelf. Count them first.</p>}
                     <div className="grid grid-cols-2 gap-3">
                         {matchOnly ? (
                             <div className="text-sm bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
