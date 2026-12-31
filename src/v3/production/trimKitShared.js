@@ -16,7 +16,7 @@ export const KIT_STATE = {
 export const KIT_STATUS = { ...KIT_STATE, ...ORDER_STATUS };   // either (a row's own field says which)
 export const ACTION = { CREATED: 'Created', EDITED: 'Changed', KIT_MADE: 'Kit made', KIT_EDITED: 'Kit changed', KIT_CANCELLED: 'Kit cancelled', READY: 'Kit ready for pickup', UNREADY: 'Kit pulled back', SENT_BACK: 'Kit sent back by the line', SIGNED: 'Kit signed for', CLOSED: 'Closed', CANCELLED: 'Cancelled',
     OVER_CUT: 'Over-cut', PICKED: 'Picked (nothing went in)', COUNTED: 'Counted', LINE_BACK: 'Back to the store', EXTRA_REQUESTED: 'Extra line asked', EXTRA_APPROVED: 'Extra line approved', EXTRA_REFUSED: 'Extra line refused',
-    REMADE: 'Remade from the order\'s BOM', BOM_CHANGED: 'Order BOM changed', BOM_CHANGE_SEEN: 'BOM change dealt with', RETURN_CONFIRMED: 'Rejected trims confirmed' };   // 25 Oct 2026 (kits follow the BOM)
+    REMADE: 'Remade from the order\'s BOM', BOM_CHANGED: 'Order BOM changed', BOM_CHANGE_SEEN: 'BOM change dealt with', LINE_CHANGED: 'Lines changed', RETURN_CONFIRMED: 'Rejected trims confirmed' };   // 25 Oct 2026 (kits follow the BOM)
 // Picking (21 Oct 2026): why less than owed went in the kit; the loader's count.
 export const SHORT_REASON = { NOT_IN_STOCK: 'Not in stock', DAMAGED: 'Damaged', COUNT_SHORT: 'Count short (shelf has less)', OTHER: 'Other' };
 export const COUNT_ISSUE = { OK: 'As picked', SHORT: 'Short', EXCESS: 'Excess', WRONG_ITEM: 'Wrong item', DAMAGED: 'Damaged', OTHER: 'Rejected' };
