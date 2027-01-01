@@ -15,6 +15,7 @@ import { fmtDate } from './SalesOrderStatusBadge';
 import OrderLineCard from './OrderLineCard';
 import StylePicker from './StylePicker';
 import OrderTabs from '../orders/OrderTabs';
+import { ChangeNumbering, NUMBERING } from '../orders/OrderNumbering';
 import OrderDocumentsTab from './OrderDocumentsTab';
 import { exportPpmTemplate } from './ppmTemplatePdf';
 import { exportPpmTemplateXlsx } from './ppmTemplateXlsx';
@@ -30,7 +31,7 @@ const EDITABLE = ['DRAFT', 'REJECTED'];
 const ACTION_LABEL = {
     CREATED: 'Created', SUBMITTED: 'Submitted', WITHDRAWN: 'Withdrawn', APPROVED: 'Approved', REJECTED: 'Rejected',
     REVISED: 'Revised', CANCELLED: 'Cancelled', BOM_CHANGED: 'BOM changed', DOCUMENT: 'Document uploaded', DOCUMENT_REMOVED: 'Document removed',
-    CHANGE_SENT: 'Changes sent for approval', CHANGE_APPROVED: 'Changes approved', CHANGE_REJECTED: 'Changes sent back', CHANGE_WITHDRAWN: 'Changes taken back',
+    NUMBERING: 'Piece numbering', CHANGE_SENT: 'Changes sent for approval', CHANGE_APPROVED: 'Changes approved', CHANGE_REJECTED: 'Changes sent back', CHANGE_WITHDRAWN: 'Changes taken back',
 };
 // Remount a line card when its saved data changes, so it starts from the server copy.
 const lineKey = (l) => `${l.id}:${l.bom_id}:${l.ship_date}:${l.notes}:${l.status}:${JSON.stringify(l.qty)}`;
@@ -212,6 +213,8 @@ export default function SalesOrderPage() {
                 <div><p className="text-xs font-bold text-slate-500">Buyer PO no.</p><p className="font-semibold text-slate-800">{order.buyer_po_no || '—'}</p></div>
                 <div><p className="text-xs font-bold text-slate-500">Order type</p><p className="font-semibold text-slate-800">{order.order_type === 'DOMESTIC' ? 'Domestic' : order.order_type || 'FOB'}</p></div>
                 <div><p className="text-xs font-bold text-slate-500">Order date</p><p className="font-semibold text-slate-800">{fmtDate(order.order_date)}</p></div>
+                {order.piece_numbering && <div><p className="text-xs font-bold text-slate-500">Piece numbering</p><p className="font-semibold text-slate-800">{NUMBERING[order.piece_numbering].label} {!['CANCELLED', 'CLOSED'].includes(order.status) && <ChangeNumbering orderId={id} onChanged={load} />}</p></div>}
+                {order.piece_numbering === null && <div><p className="text-xs font-bold text-slate-500">Piece numbering</p><p className="font-semibold text-slate-800">Old — each batch on its own {!['CANCELLED', 'CLOSED'].includes(order.status) && <ChangeNumbering orderId={id} onChanged={load} label="Use the new numbering from the next batch" />}</p></div>}
                 <div><p className="text-xs font-bold text-slate-500">Lines</p><p className="font-semibold text-slate-800">{activeLines.length}</p></div>
                 <div><p className="text-xs font-bold text-slate-500">Pieces</p><p className="font-black text-slate-900">{order.total_qty.toLocaleString('en-IN')}</p></div>
                 <div><p className="text-xs font-bold text-slate-500">Created by</p><p className="text-sm text-slate-700">{order.created_by_name || '—'}</p></div>

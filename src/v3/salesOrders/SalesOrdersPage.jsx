@@ -10,6 +10,7 @@ import { apiError } from '../api/mastersApi';
 import { PageHeader, SearchInput, Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading, useRowLink } from '../components/ui';
 import SalesOrderStatusBadge, { SO_STATUS, fmtDate } from './SalesOrderStatusBadge';
 import { exportOrderListExcel } from './orderSheetExport';
+import { NumberingChoice, NUMBERING, useCanChangeNumbering } from '../orders/OrderNumbering';
 
 const ORDER_TYPES = ['FOB', 'CMT', 'CM', 'DOMESTIC'];   // sales order type (13 Oct 2026)
 
@@ -23,6 +24,7 @@ export default function SalesOrdersPage() {
     const navigate = useNavigate();
     const [rows, setRows] = useState(null);
     const [perms, setPerms] = useState({ edit: false });
+    const canNumber = useCanChangeNumbering();
     const [params, setParams] = useSearchParams();
     const status = params.get('status') || '';   // My work → ?status=DRAFT,REJECTED
     const bomPending = params.get('bom_pending') === '1';   // My work → "Style BOMs needed for orders"
@@ -71,7 +73,7 @@ export default function SalesOrdersPage() {
                     </select>
                     <SearchInput value={search} onChange={setSearch} placeholder="Order no., buyer PO, customer, style" />
                     <SecondaryButton onClick={() => exportOrderListExcel(rows || [])} disabled={!rows?.length}><FileSpreadsheet size={14} /> Excel</SecondaryButton>
-                    {perms.edit && <PrimaryButton onClick={() => { setFormError(''); setCreating({ customer_id: '', buyer_po_no: '', order_type: 'FOB', order_date: today(), notes: '' }); }}><Plus size={15} /> New order</PrimaryButton>}
+                    {perms.edit && <PrimaryButton onClick={() => { setFormError(''); setCreating({ customer_id: '', buyer_po_no: '', order_type: 'FOB', order_date: today(), notes: '', piece_numbering: 'COLOUR' }); }}><Plus size={15} /> New order</PrimaryButton>}
                 </>}
             />
             <ErrorBox text={error} />
@@ -124,6 +126,8 @@ export default function SalesOrdersPage() {
                             </Field>
                             <Field label="Order date *"><input className={inputCls} type="date" value={creating.order_date} onChange={e => setCreating({ ...creating, order_date: e.target.value })} /></Field>
                         </div>
+                        <div><p className="text-xs font-bold text-slate-600 mb-1">Piece numbering in cutting</p>{canNumber ? <NumberingChoice value={creating.piece_numbering} onChange={v => setCreating({ ...creating, piece_numbering: v })} />
+                            : <p className="text-sm text-slate-700"><b>{NUMBERING.COLOUR.label}</b> <span className="text-xs text-slate-500">— only the factory admin can change this</span></p>}</div>
                         <Field label="Notes"><textarea className={`${inputCls} min-h-[60px]`} value={creating.notes} onChange={e => setCreating({ ...creating, notes: e.target.value })} /></Field>
                         <ErrorBox text={formError} />
                         <div className="flex justify-end gap-2">

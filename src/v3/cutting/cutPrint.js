@@ -12,6 +12,13 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
+// n garments → bundle sizes under the ceiling: the fewest, as even as possible, bigger first (backend bundleSplit.evenSizes).
+const evenSizes = (n, max) => {
+    if (!(max > 0) || !(n > max)) return [n];
+    const k = Math.ceil(n / max); const base = Math.floor(n / k); const extra = n % k;
+    return Array.from({ length: k }, (_, i) => base + (i < extra ? 1 : 0));
+};
+
 const LEN_PER_IN = { m: 0.0254, yd: 1 / 36 };
 const num = (v, d = 2) => (v == null || v === '' ? '' : Number(v).toLocaleString('en-IN', { maximumFractionDigits: d }));
 const fixed = (v, d = 2) => (v == null ? '' : Number(v).toFixed(d));
@@ -25,7 +32,10 @@ const ratioLine = (b, sep = ' / ') => b.ratios.map(r => `${r.size}-${r.ratio}`).
 // Cakes numbered separately (21 Dec 2026, migration 131): "34A / 34B" for each size cut more than once to a lay.
 const cakeLine = (b) => (b.numbering_mode === 'MODE_2' && b.cake_numbering
     ? b.ratios.filter(r => r.ratio > 1).map(r => Array.from({ length: Math.min(r.ratio, 26) }, (_, i) => `${r.size}${String.fromCharCode(65 + i)}`).join(' / ')).join(', ') : '');
+const ORDER_MODE = { COLOUR: 'Order numbers, restart for each colour', ORDER: 'Order numbers, run across colours' };   // 1 Jan 2027, migration 141
+const n4 = (n) => String(n).padStart(4, '0');
 const modeText = (b, short = false) => {
+    if (b.order_numbering) return `${ORDER_MODE[b.order_numbering.mode]}${b.order_numbering.given ? '' : short ? ' (at finalise)' : ' - given when the batch is finalised'}`;
     if (b.numbering_mode !== 'MODE_2') return 'Per roll (mode 1)';
     const c = cakeLine(b);
     return `${short ? 'Continuous (mode 2)' : 'Continuous across rolls (mode 2)'}${c ? ` · each cake separately: ${c}, each from 1 by layer` : ''}`;
@@ -278,16 +288,11 @@ export function exportCutSheet(b, company = null, assets = {}) {
     // Piece numbers: per roll (mode 1) — rows roll × part, columns sizes, "first–last".
     // Mode 2 (24 Oct 2026, owner: "we must show rows sequentialy for mode 2 as per size accross rolls"): rows are sizes,
     // columns the rolls in cutting order, so a row reads on 1–18, 19–36, 37–54 …; parts numbered alike share a row.
-    const nums = b.roll_numbers || [];
+    const nums = b.order_numbering && !b.order_numbering.given ? [] : b.roll_numbers || [];   // working numbers are never printed
     const rollOf = (seq) => b.rolls.find(r => r.roll_sequence === seq);
     // Bundles (9 Dec 2026, owner: "build bundle split on cut sheet"): a roll × size stack is printed as its bundles, one per
     // line — the batch's own bundles once finalised, else the split the ceiling (b.bundle_max, Settings) will make at finalise:
     // the fewest bundles, as even as possible, bigger first (backend bundleSplit.evenSizes): 26 → 1–13 / 14–26.
-    const evenSizes = (n, max) => {
-        if (!(max > 0) || !(n > max)) return [n];
-        const k = Math.ceil(n / max); const base = Math.floor(n / k); const extra = n % k;
-        return Array.from({ length: k }, (_, i) => base + (i < extra ? 1 : 0));
-    };
     const bundleText = (x, seq) => {
         if (!x) return '';
         const made = (b.bundle_ranges || []).filter(z => z.roll_sequence === seq && z.part_name === x.part_name && z.size === x.size);
@@ -321,7 +326,7 @@ export function exportCutSheet(b, company = null, assets = {}) {
             if (y > H - 40) { doc.addPage(); y = 14; }
             autoTable(doc, {
                 ...GRID, startY: y, margin: { left: M, right: M },
-                head: [[`Piece numbers — per size across rolls (mode 2)${bundleNote}${seqs.length > PER ? ` · rolls ${i + 1}–${i + chunk.length} of ${seqs.length}` : ''}`,
+                head: [[`Piece numbers — ${b.order_numbering ? 'of the whole order, by size across rolls' : 'per size across rolls (mode 2)'}${bundleNote}${seqs.length > PER ? ` · rolls ${i + 1}–${i + chunk.length} of ${seqs.length}` : ''}`,
                     ...chunk.map(q => { const rl = rollOf(q); return `#${rl?.floor_roll_no ?? q}\n${rl?.roll_no || ''}`; })]],
                 body: rows.filter(r => chunk.some(q => r.cells[seqs.indexOf(q)])).map(r => [`${r.size} · ${r.parts.join(', ')}`, ...chunk.map(q => r.cells[seqs.indexOf(q)])]),
                 styles: { ...GRID.styles, fontSize: 7, cellPadding: 1.1, halign: 'center' }, tableWidth: 55 + rollW * chunk.length,
@@ -355,6 +360,66 @@ export function exportCutSheet(b, company = null, assets = {}) {
     sig.forEach((t, i) => { const x = M + (i * CW) / sig.length; doc.line(x, y, x + CW / sig.length - 10, y); doc.text(t, x, y + 4); });
     stampBatch(doc, b, { W, H, M });
     doc.save(`CutSheet-${b.batch_code.replace(/[^\w-]+/g, '-')}.pdf`);
+}
+
+// ── Numbering sheet (1 Jan 2027, piece numbers through the whole order) ──────────────────────────────
+// A4 portrait, for the cutter who numbers the pieces after finalise: stack by stack (size, cake), roll by roll, from–to, and where
+// the numbering machine has to be set: a run that carries on from the row above needs no setting.
+export function exportNumberingSheet(b, company = null, assets = {}) {
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const W = doc.internal.pageSize.width; const H = doc.internal.pageSize.height; const M = 10; const CW = W - 2 * M;
+    let y = letterhead(doc, { company, assets, title: 'NUMBERING SHEET', x0: M, width: CW, batch: b });
+    // Parts numbered alike share a table: FRONT, BACK, BELT cut from the shell rolls; POCKET from its own roll apart.
+    const byPart = new Map();
+    for (const n of b.roll_numbers || []) { if (!byPart.has(n.part_name)) byPart.set(n.part_name, []); byPart.get(n.part_name).push(n); }
+    const tables = new Map();
+    for (const [part, list] of byPart) {
+        const k = list.map(n => `${n.roll_sequence}|${n.size}|${n.first_no}|${n.last_no}`).sort().join(',');
+        if (!tables.has(k)) tables.set(k, { parts: [], list });
+        tables.get(k).parts.push(part);
+    }
+    autoTable(doc, {
+        ...GRID, startY: y, margin: { left: M, right: M },
+        body: [['Order', b.line.order_no, 'Style', `${b.line.style_code} ${b.line.style_name || ''}`], ['Batch', b.batch_code, 'Numbering', modeText(b)],
+            ['Finalised', dmy(b.finalized_at), 'Numbers', b.order_numbering.blocks.map(x => `${x.colour ? `${x.colour} ` : ''}${n4(x.from)}-${n4(x.to)}`).join(', ')]],
+        styles: { ...GRID.styles, fontSize: 8, cellPadding: 1.3 }, columnStyles: { 0: { fontStyle: 'bold', cellWidth: 20 }, 1: { cellWidth: 62 }, 2: { fontStyle: 'bold', cellWidth: 22 } },
+    });
+    y = doc.lastAutoTable.finalY + 5;
+    for (const t of tables.values()) {
+        const rows = [...t.list].sort((a, c) => sizeRank(b, a.size) - sizeRank(b, c.size) || a.size.localeCompare(c.size) || a.roll_sequence - c.roll_sequence);
+        let prev = null; let sets = 0; let bundles = 0;
+        // Where the stack is tied off (2 Jan 2027, owner): the batch's own bundles, else the split the ceiling makes. Machine runs stay whole.
+        const bundlesOf = (n) => {
+            const made = (b.bundle_ranges || []).filter(z => z.roll_sequence === n.roll_sequence && z.part_name === t.parts[0] && z.size === n.size);
+            let at = n.first_no;
+            const list = made.length ? made.map(z => [z.first_no, z.last_no]) : evenSizes(n.last_no - n.first_no + 1, b.bundle_max).map(k => { const x = [at, at + k - 1]; at += k; return x; });
+            bundles += list.length;
+            return list.map(([p, q]) => `${n4(p)}-${n4(q)} (${q - p + 1})`).join('\n');
+        };
+        const body = rows.map(n => {
+            const rl = b.rolls.find(r => r.roll_sequence === n.roll_sequence);
+            const on = prev != null && n.first_no === prev + 1;
+            prev = n.last_no; if (!on) sets += 1;
+            return [n.size, rl?.floor_roll_no ?? n.roll_sequence, rl?.roll_no || '', rl?.colour || '', n4(n.first_no), n4(n.last_no), n.last_no - n.first_no + 1, bundlesOf(n), on ? 'carry on' : `SET ${n4(n.first_no)}`];
+        });
+        body.push(['TOTAL', '', '', '', '', '', body.reduce((a, r) => a + r[6], 0), `${bundles}${t.parts.length > 1 ? ' per part' : ''}`, `${sets} setting(s)`]);
+        if (y > H - 50) { doc.addPage(); y = 14; }
+        autoTable(doc, {
+            ...GRID, startY: y, margin: { left: M, right: M, top: 14 },
+            head: [[{ content: `${t.parts.join(', ')}${t.parts.length > 1 ? ' - the same number on every part' : ''}`, colSpan: 9, styles: { halign: 'left', fontSize: 9 } }], ['Size', 'Roll no.', 'Store tag', 'Colour', 'From', 'To', 'Garments', 'Bundles', 'Machine']],
+            body, styles: { ...GRID.styles, fontSize: 9, cellPadding: 1.4, halign: 'center', valign: 'middle' },
+            columnStyles: { 0: { fontStyle: 'bold', cellWidth: 16 }, 3: { halign: 'left', cellWidth: 30 }, 4: { fontStyle: 'bold', fontSize: 12 }, 5: { fontStyle: 'bold', fontSize: 12 }, 7: { cellWidth: 34 } },
+            didParseCell: (d) => {
+                if (d.section !== 'body') return;
+                if (d.row.index === body.length - 1) { d.cell.styles.fontStyle = 'bold'; d.cell.styles.fillColor = [235, 238, 243]; return; }
+                if (String(body[d.row.index][8]).startsWith('SET') && d.column.index === 8) { d.cell.styles.fontStyle = 'bold'; d.cell.styles.fillColor = [255, 236, 153]; }
+                if (d.row.index && body[d.row.index][0] !== body[d.row.index - 1][0]) d.cell.styles.lineWidth = { top: 0.6, right: 0.1, bottom: 0.1, left: 0.1 };
+            },
+        });
+        y = doc.lastAutoTable.finalY + 6;
+    }
+    stampBatch(doc, b, { W, H, M });
+    doc.save(`NumberingSheet-${b.batch_code.replace(/[^\w-]+/g, '-')}.pdf`);
 }
 
 // ── Pocketing lay slip (14 Dec 2026) ─────────────────────────────────

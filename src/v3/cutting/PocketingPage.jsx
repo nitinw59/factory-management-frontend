@@ -175,14 +175,15 @@ function StockGrid({ f, sizes, onCover }) {
         if (g) { g.names.push(name); g.pids.push(pid); } else groups.push({ sig: sig(pid), pid, pids: [pid], names: [name] });
     }
     const sizeList = sizes.filter(s => f.cells.some(c => c.size_id === s.id));
-    // Row order (14 Dec 2026, owner): order need → cut → (moved between sizes) → over / under cut → batches cut need → (handed,
-    // replaced: what takes the stock down) → in stock → still to cut.
+    // Row order (14 Dec 2026, owner; changed 2 Jan 2027): order need → batches cut need → cut → (moved between sizes) → over / under
+    // vs batches → over / under the order → (handed, replaced: what takes the stock down) → in stock → still to cut.
     const rows = [
-        ['need', 'Order needs'], ['cut', 'Cut'], ...(f.cells.some(c => c.moved) ? [['moved', 'Moved between sizes']] : []), ['diff', 'Over / under cut'], ['batch_need', 'Batches cut need'], ['handed', 'Handed with batches'],
+        ['need', 'Order needs'], ['batch_need', 'Batches cut need'], ['cut', 'Cut'], ...(f.cells.some(c => c.moved) ? [['moved', 'Moved between sizes']] : []), ['batch_diff', 'Over / under cut vs batches'], ['diff', 'Over / under cut'], ['handed', 'Handed with batches'],
         ...(f.cells.some(c => c.replaced) ? [['replaced', 'Replaced']] : []), ['left', 'In stock'], ['to_cut', 'Still to cut'],
     ];
     // Still to cut (15 Dec 2026, owner): against the larger of Order needs and Batches cut need per size — the backend's to_cut.
     const diffOf = (c) => (c ? (c.cut || 0) + (c.moved || 0) - (c.need || 0) : 0);   // + over the order, − short of it (moved pieces count)
+    const batchDiffOf = (c) => (c ? (c.cut || 0) + (c.moved || 0) - (c.batch_need || 0) : 0);   // the same against what the batches already cut need (2 Jan 2027, owner)
     if (!f.cells.length) return <p className="text-sm text-slate-400">No pocket / lining parts for this fabric on the order.</p>;
     return (
         <div className="overflow-x-auto border border-slate-200 rounded-lg">
@@ -194,12 +195,12 @@ function StockGrid({ f, sizes, onCover }) {
                         <tbody key={g.pid}>
                             <tr className="border-t-2 border-slate-200 bg-indigo-50/50"><td className="px-3 py-1.5 font-bold text-slate-800" colSpan={sizeList.length + 2}>{g.names.join(' · ')}{g.names.length > 1 && <span className="ml-1 text-xs font-normal text-slate-500">(each — same figures)</span>}</td></tr>
                             {rows.map(([k, label]) => {
-                                if (k === 'diff' || k === 'moved') {
-                                    const ds = sizeList.map(s => (k === 'diff' ? diffOf(cellOf(s.id)) : cellOf(s.id)?.moved || 0));
+                                if (k === 'diff' || k === 'batch_diff' || k === 'moved') {
+                                    const ds = sizeList.map(s => (k === 'diff' ? diffOf(cellOf(s.id)) : k === 'batch_diff' ? batchDiffOf(cellOf(s.id)) : cellOf(s.id)?.moved || 0));
                                     const { over, under } = overUnder(ds);
                                     return (
                                         <tr key={k} className="border-t border-slate-100 tabular-nums">
-                                            <td className="px-3 py-1 text-left whitespace-nowrap text-slate-600" title={k === 'diff' ? 'Cut (+ moved) − order needs: + over the order, − short of it' : 'Pieces moved in from (+) or out to (−) other sizes — see Size moves below'}>{label}</td>
+                                            <td className="px-3 py-1 text-left whitespace-nowrap text-slate-600" title={k === 'diff' ? 'Cut (+ moved) − order needs: + over the order, − short of it' : k === 'batch_diff' ? 'Cut (+ moved) − what the batches already cut need: + more than they need, − short for them' : 'Pieces moved in from (+) or out to (−) other sizes — see Size moves below'}>{label}</td>
                                             {sizeList.map((s, i) => {
                                                 const c = cellOf(s.id); const v = ds[i];
                                                 const cls = k === 'moved' ? (v > 0 ? 'text-indigo-700' : v < 0 ? 'text-slate-600' : 'text-slate-300') : v > 0 ? 'text-amber-700' : v < 0 ? 'text-rose-700' : 'text-emerald-700';
@@ -481,12 +482,15 @@ function LayDialog({ order, fabrics, startId, sizes, suggest, edit, onClose, onS
     const body = () => ({ layer_length_in: Number(f.layer), notes: f.notes || undefined, garments: sizes.filter(sz => Number(f.garments[sz.id]) > 0).map(sz => ({ size_id: sz.id, per_ply: Number(f.garments[sz.id]) })),
         parts: ticked.map(pp => pp.part_id), fabrics: on.map(x => ({ fabric_item_id: x.item_id, plies: Number(rows[x.item_id].plies), waste_m: rows[x.item_id].waste === '' ? 0 : Number(rows[x.item_id].waste) })) });
     const mode = edit?.mode || 'new';
-    const save = async () => {
-        setBusy(true); setError('');
+    // New lay: saved as a plan for the table, or — already cut — recorded at once (2 Jan 2027; owner: "why new lay is 2 step" → "add
+    // record the cut now button"), after a look at what it moves.
+    const [confirm, setConfirm] = useState(false);
+    const save = async (now = false) => {
+        setBusy(now ? 'now' : 'save'); setError('');
         try {
-            const r = mode === 'record' ? await cuttingApi.recordCut(edit.layId, body()) : mode === 'change' ? await cuttingApi.changePlan(edit.layId, body()) : await cuttingApi.createLay(order.id, { ...body(), plan: true });
-            onSaved(r.data, mode);
-        } catch (err) { setError(apiError(err, 'Failed to save the lay.')); setBusy(false); }
+            const r = now ? await cuttingApi.createLay(order.id, body()) : mode === 'record' ? await cuttingApi.recordCut(edit.layId, body()) : mode === 'change' ? await cuttingApi.changePlan(edit.layId, body()) : await cuttingApi.createLay(order.id, { ...body(), plan: true });
+            onSaved(r.data, now ? 'record' : mode);
+        } catch (err) { setError(apiError(err, 'Failed to save the lay.')); setBusy(false); setConfirm(false); }
     };
     const print = () => printPlan({ order, layNo: edit?.layNo || '(not saved yet)', layer: f.layer, notes: f.notes, sizes, garments: f.garments, parts: ticked,
         rows: on.map(x => ({ label: x.label, uom: x.uom, plies: rows[x.item_id].plies, metres: laidOf(x), pieces: piecesOf(x) })) });
@@ -494,7 +498,7 @@ function LayDialog({ order, fabrics, startId, sizes, suggest, edit, onClose, onS
     return (
         <Modal title={title} onClose={onClose}>
             <div className="space-y-3 w-[min(940px,95vw)] max-h-[84vh] overflow-y-auto">
-                <p className="text-sm text-slate-600">{mode === 'record' ? 'Correct anything that changed on the table: plies, waste, garments per size. Recording the cut takes the metres from cutting and puts the pockets into the order\'s pocket stock.' : 'Save the cut plan for the table; nothing moves yet. After cutting, open the plan and record the cut with what changed.'} Tick every pocketing / lining fabric laid together (e.g. Black and Fawn plies stacked).</p>
+                <p className="text-sm text-slate-600">{mode === 'record' ? 'Correct anything that changed on the table: plies, waste, garments per size. Recording the cut takes the metres from cutting and puts the pockets into the order\'s pocket stock.' : 'Still to be cut: save the cut plan for the table; nothing moves until its cut is recorded. Already cut: type what was really cut and record it now, in one step.'} Tick every pocketing / lining fabric laid together (e.g. Black and Fawn plies stacked).</p>
                 <div className="flex flex-wrap gap-2">{fabrics.map(x => (
                     <label key={x.item_id} className={`flex items-center gap-2 text-sm rounded-lg border px-3 py-2 ${rows[x.item_id]?.on ? 'border-indigo-400 bg-indigo-50' : 'border-slate-200 bg-white'}`}>
                         <input type="checkbox" className="w-4 h-4" checked={Boolean(rows[x.item_id]?.on)} onChange={e => change(f, { ...rows, [x.item_id]: { ...rows[x.item_id], on: e.target.checked } })} />
@@ -596,9 +600,17 @@ function LayDialog({ order, fabrics, startId, sizes, suggest, edit, onClose, onS
                     );
                 })}
                 <ErrorBox text={error} />
-                <div className="flex flex-wrap justify-end gap-2"><SecondaryButton onClick={onClose}>Back</SecondaryButton>
+                {confirm && ready && (
+                    <div className="rounded-lg border-2 border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+                        <p className="font-black">Is this lay already cut?</p>
+                        <ul className="mt-1 space-y-0.5">{on.map(x => <li key={x.item_id}><b>{x.label}</b>: {rows[x.item_id].plies} plies really cut{rows[x.item_id].tp ? '' : ' (the suggested number — check it)'} · takes {fmt(r3(laidOf(x) + (Number(rows[x.item_id].waste) || 0)))} {x.uom} from cutting · puts {nI(piecesOf(x))} pieces into the order's stock</li>)}</ul>
+                        <div className="mt-2 flex flex-wrap justify-end gap-2"><SecondaryButton onClick={() => setConfirm(false)} disabled={Boolean(busy)}>Not yet</SecondaryButton><PrimaryButton onClick={() => save(true)} busy={busy === 'now'} disabled={Boolean(busy)}><Scissors size={14} /> Yes, record the cut</PrimaryButton></div>
+                    </div>
+                )}
+                {!(confirm && ready) && <div className="flex flex-wrap justify-end gap-2"><SecondaryButton onClick={onClose}>Back</SecondaryButton>
                     <SecondaryButton onClick={print} disabled={!ready}><Printer size={14} /> Print cut plan</SecondaryButton>
-                    <PrimaryButton onClick={save} busy={busy} disabled={busy || !ready}>{mode === 'record' ? <><Scissors size={14} /> Record the cut</> : <><ClipboardList size={14} /> {mode === 'change' ? 'Save the plan' : 'Save cut plan'}</>}</PrimaryButton></div>
+                    {mode === 'new' && <SecondaryButton onClick={() => setConfirm(true)} disabled={Boolean(busy) || !ready}><Scissors size={14} /> Record the cut now</SecondaryButton>}
+                    <PrimaryButton onClick={() => save()} busy={busy === 'save'} disabled={Boolean(busy) || !ready}>{mode === 'record' ? <><Scissors size={14} /> Record the cut</> : <><ClipboardList size={14} /> {mode === 'change' ? 'Save the plan' : 'Save cut plan'}</>}</PrimaryButton></div>}
             </div>
         </Modal>
     );

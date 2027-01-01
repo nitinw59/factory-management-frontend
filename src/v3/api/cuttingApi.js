@@ -4,6 +4,9 @@ import api from '../../utils/api';
 export const cuttingApi = {
     permissions: () => api.get('/v3/cutting/permissions'),
     orders: () => api.get('/v3/cutting/orders'),
+    // piece numbers through the whole order (1 Jan 2027): { mode: COLOUR | ORDER, reason }
+    orderNumbering: (orderId) => api.get(`/v3/cutting/orders/${orderId}/numbering`),
+    changeOrderNumbering: (orderId, data) => api.put(`/v3/cutting/orders/${orderId}/numbering`, data),
     orderLine: (lineId) => api.get(`/v3/cutting/order-lines/${lineId}`),
     lineSummary: (lineId) => api.get(`/v3/cutting/order-lines/${lineId}/summary`),
     batches: (params) => api.get('/v3/cutting/batches', { params }),

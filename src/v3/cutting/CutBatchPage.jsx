@@ -28,7 +28,8 @@ import { cuttingApi } from '../api/cuttingApi';
 import { apiError } from '../api/mastersApi';
 import { Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading } from '../components/ui';
 import { CUT_STATUS, OrderGrid, perLay, layerLabel, LengthField, fmt, useCuttingPermissions, PriorityBadge, PRIORITY, Section, TONE, CakeToggle, cakeText } from './cutShared';
-import { exportCutSheet, exportLaySheet, endBitText } from './cutPrint';
+import { exportCutSheet, exportNumberingSheet, exportLaySheet, endBitText } from './cutPrint';
+import { ChangeNumbering, NUMBERING, blocksLabel } from '../orders/OrderNumbering';
 import { loadLetterhead } from '../components/letterhead';
 import { OverCutPanel, OverCutCells } from './overCutShared';
 
@@ -134,7 +135,7 @@ const batchGarments = (b) => {
 
 // Pieces cut on this batch (20 Oct 2026): one summary row per colour — garments per size, total garments, pieces —
 // with a Total row; tap a colour for its parts × size, with the piece numbers.
-function BatchPieces({ rows, sizeOrder }) {
+function BatchPieces({ rows, sizeOrder, showNumbers = true }) {
     const [openColour, setOpenColour] = useState(null);
     if (!rows.length) return <div className="px-4 py-6 text-center text-sm text-slate-400">Nothing cut yet.</div>;
     const t0 = TONE.amber;
@@ -181,7 +182,7 @@ function BatchPieces({ rows, sizeOrder }) {
                                 return (
                                     <tr key={`${c}-${part}`} className="bg-slate-50 text-xs">
                                         <td className="pl-8 pr-3 py-1 font-semibold text-slate-600 whitespace-nowrap">{part}{type === 'SUPPORTING' && <span className="font-normal text-slate-400"> (supporting)</span>}{recut > 0 && <span className="block font-normal text-rose-700">{recut} re-cut</span>}</td>
-                                        {sizes.map(s => { const p = list.find(x => x.size === s); return <td key={s} className="px-3 py-1 text-right tabular-nums">{p ? <>{fmt(p.pieces)}<span className="block text-[10px] text-slate-400">#{p.first_no}–{p.last_no}</span></> : ''}</td>; })}
+                                        {sizes.map(s => { const p = list.find(x => x.size === s); return <td key={s} className="px-3 py-1 text-right tabular-nums">{p ? <>{fmt(p.pieces)}{showNumbers && <span className="block text-[10px] text-slate-400">#{p.first_no}–{p.last_no}</span>}</> : ''}</td>; })}
                                         <td className="px-3 py-1 border-l border-slate-200" />
                                         <td className="px-3 py-1 text-right tabular-nums">{fmt(total)}</td>
                                     </tr>
@@ -299,7 +300,7 @@ export default function CutBatchPage() {
                 {perms.priority && b.status !== 'CANCELLED' && <button type="button" className="text-xs font-semibold text-indigo-700 hover:underline" onClick={() => { setFormError(''); setPrio({ priority: String(b.priority), note: b.priority_note || '' }); }}>Set priority</button>}
                 {b.priority_note && <span className="text-xs text-slate-500">— {b.priority_note}</span>}
             </div>
-            <p className="text-sm text-slate-500 mb-1">{b.line.customer_name} · {b.line.style_code} {b.line.style_name} · {b.numbering_mode === 'MODE_2' ? `numbering continuous across rolls (mode 2)${b.cake_numbering && cakeText(b.ratios.map(r => ({ name: r.size, ratio: r.ratio }))) ? `, each cake separately (${cakeText(b.ratios.map(r => ({ name: r.size, ratio: r.ratio })))})` : ''}` : 'numbering per roll, running on through the sizes (mode 1)'} · layer {layerLabel(b.layer_length_in)} · ratio {b.ratios.map(r => `${r.size}:${r.ratio}`).join('  ')} ({b.ratio_sum}/lay)</p>
+            <p className="text-sm text-slate-500 mb-1">{b.line.customer_name} · {b.line.style_code} {b.line.style_name} · {b.order_numbering ? <>numbering: <b className="text-slate-700">{NUMBERING[b.order_numbering.mode].label.toLowerCase()}</b>{b.order_numbering.given ? ` (${blocksLabel(b.order_numbering.blocks)})` : ' — numbers are given at finalise'}{b.status !== 'CANCELLED' && <> <ChangeNumbering orderId={b.order_id} onChanged={load} /></>}</> : b.numbering_mode === 'MODE_2' ? `numbering continuous across rolls (mode 2)${b.cake_numbering && cakeText(b.ratios.map(r => ({ name: r.size, ratio: r.ratio }))) ? `, each cake separately (${cakeText(b.ratios.map(r => ({ name: r.size, ratio: r.ratio })))})` : ''}` : 'numbering per roll, running on through the sizes (mode 1)'} · layer {layerLabel(b.layer_length_in)} · ratio {b.ratios.map(r => `${r.size}:${r.ratio}`).join('  ')} ({b.ratio_sum}/lay)</p>
             {b.gate_override && <p className="text-sm text-rose-700 mb-1">Created under a release for cutting (order not fully allocated).</p>}
             {b.fabric_warnings?.length > 0 && (
                 <div className="my-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -311,7 +312,7 @@ export default function CutBatchPage() {
             <div className="flex flex-wrap gap-2 my-3">
                 {perms.manage && b.status === 'DRAFT' && <SecondaryButton onClick={() => { setFormError(''); setEdit({ layer_length_in: String(b.layer_length_in), numbering_mode: b.numbering_mode, cake_numbering: b.numbering_mode === 'MODE_2' ? Boolean(b.cake_numbering) : true, ratio: Object.fromEntries(b.ratios.map(r => [r.size_id, String(r.ratio)])) }); }}><Pencil size={14} /> Ratio / length</SecondaryButton>}
                 {perms.manage && b.status === 'CUTTING' && <SecondaryButton onClick={() => { setFormError(''); setFixLen({ inches: String(b.layer_length_in), reason: '' }); }}><Pencil size={14} /> Layer length</SecondaryButton>}
-                {perms.manage && b.status === 'CUTTING' && <SecondaryButton onClick={() => { setFormError(''); setMode({ numbering_mode: b.numbering_mode, cake_numbering: b.numbering_mode === 'MODE_2' ? Boolean(b.cake_numbering) : true, reason: '' }); }}><ListOrdered size={14} /> Numbering</SecondaryButton>}
+                {perms.manage && b.status === 'CUTTING' && !b.order_numbering && <SecondaryButton onClick={() => { setFormError(''); setMode({ numbering_mode: b.numbering_mode, cake_numbering: b.numbering_mode === 'MODE_2' ? Boolean(b.cake_numbering) : true, reason: '' }); }}><ListOrdered size={14} /> Numbering</SecondaryButton>}
                 {perms.manage && open && <SecondaryButton onClick={openAdd}><Plus size={14} /> Add rolls</SecondaryButton>}
                 {perms.manage && b.status === 'CUTTING' && <PrimaryButton onClick={async () => {
                     setFormError(''); setFin({ reason: '', pockets: null, put: false });
@@ -325,6 +326,7 @@ export default function CutBatchPage() {
                 <span className="ml-auto flex gap-2">
                     {/* Lay sheet (A5, 2.0's): for the cutting table — blank boxes before cutting, filled after */}
                     <SecondaryButton onClick={() => printDoc(exportLaySheet)}><FileDown size={14} /> Lay sheet</SecondaryButton>
+                    {b.order_numbering?.given && <SecondaryButton onClick={() => printDoc(exportNumberingSheet)}><FileDown size={14} /> Numbering sheet</SecondaryButton>}
                     {b.rolls.some(r => r.lays) && <SecondaryButton onClick={() => printDoc(exportCutSheet)}><FileDown size={14} /> Cut sheet</SecondaryButton>}
                     {b.status === 'CUT' && <SecondaryButton onClick={() => setBundleLabels(true)}><Barcode size={14} /> Bundle labels</SecondaryButton>}
                     {b.rolls.some(r => r.end_bits?.length) && <SecondaryButton onClick={() => setEndBitLabels(true)}><Barcode size={14} /> End bit labels</SecondaryButton>}
@@ -374,7 +376,7 @@ export default function CutBatchPage() {
                                 <td className="px-3 py-2 text-right tabular-nums">{r.short_m ? fmt(r.short_m) : '—'}</td>
                                 <td className={`px-3 py-2 text-right tabular-nums ${r.unaccounted_m != null && r.unaccounted_m > Math.max(0.05, r.metres * 0.03) ? 'text-rose-700 font-bold' : ''}`}>{r.unaccounted_m != null ? <>{fmt(r.unaccounted_m)}{r.unaccounted_pct ? <span className="block text-[11px]">{r.unaccounted_pct} %</span> : null}</> : '—'}</td>
                                 <td className="px-3 py-2 text-right whitespace-nowrap">
-                                    {perms.cut && open && <button type="button" className="text-sm font-semibold text-indigo-700 hover:underline mr-2" onClick={() => { setFormError(''); setCut({ roll: r, lays: r.lays ? String(r.lays) : '', end: r.lays ? String(r.end_bit_m || 0) : '', kind: r.extra_m > 0 ? 'EXTRA' : 'SHORT', diff: r.lays ? String(r.extra_m > 0 ? r.extra_m : (r.short_m || 0)) : '', diffAuto: !r.lays, reason: '', pin: '' }); }}><Scissors size={13} className="inline" /> {r.lays ? 'Re-cut' : 'Cut'}</button>}
+                                    {perms.cut && open && <button type="button" className="text-sm font-semibold text-indigo-700 hover:underline mr-2" onClick={() => { setFormError(''); setCut({ roll: r, lays: r.lays ? String(r.lays) : '', end: r.lays ? String(r.end_bit_m || 0) : '', ...(r.lays && !perLay(b.layer_length_in, r.uom) ? { kind: r.extra_m > 0 ? 'EXTRA' : 'SHORT', diff: String(r.extra_m > 0 ? r.extra_m : r.short_m || 0), diffAuto: false } : { kind: 'SHORT', diff: '', diffAuto: true }), reason: '', pin: '' }); }}><Scissors size={13} className="inline" /> {r.lays ? 'Re-cut' : 'Cut'}</button>}
                                     {perms.manage && open && r.lays > 0 && <button type="button" className="text-sm font-semibold text-rose-700 hover:underline mr-1" onClick={() => { setFormError(''); setUncut({ roll: r, reason: '' }); }}><Undo2 size={13} className="inline" /> Undo cut</button>}
                                     {perms.manage && open && !r.lays && <button type="button" className="p-1 text-rose-500" aria-label={`Remove roll ${r.roll_no}`} onClick={() => { if (window.confirm(`Remove roll ${r.roll_no} from the batch?`)) run(() => cuttingApi.removeRoll(id, r.id)); }}><Trash2 size={14} /></button>}
                                 </td>
@@ -422,7 +424,7 @@ export default function CutBatchPage() {
                 <OrderGrid grid={b.grid} mine={batchGarments(b)} tone="emerald" bare />
             </Section>
             <Section tone="amber" title={`#${b.floor_no} — pieces cut on this batch`} subtitle={b.batch_code}>
-                <BatchPieces rows={b.piece_summary} sizeOrder={b.grid.sizes.map(s => s.name)} />
+                <BatchPieces rows={b.piece_summary} sizeOrder={b.grid.sizes.map(s => s.name)} showNumbers={!b.order_numbering || b.order_numbering.given} />
             </Section>
             <Section tone="slate" title="History">
             <div className="px-4 py-3">
@@ -451,44 +453,49 @@ export default function CutBatchPage() {
                 const r3 = (x) => Math.round(x * 1000) / 1000;
                 // Cut form (16 Dec 2026): lays, then the measured end bit; what is left of the roll's label is worked out
                 // as Short (the roll had less) or Extra (it had more). The cutter can overwrite it; "Use worked out" puts it back.
+                // 2 Jan 2027 (owner: "we must fix cut and re cut popup"): a re-cut is worked out too (it kept the first cut's short), and a
+                // change of lays or end bit always works it out again; what was recorded before is shown and can be put back.
                 const worked = (c) => {
                     if (!cutLay || !(Number(c.lays) > 0) || c.end === '' || !Number.isFinite(Number(c.end))) return null;
                     const rem = r3(cut.roll.metres - Number(c.lays) * cutLay - Number(c.end));
                     return { kind: rem < 0 ? 'EXTRA' : 'SHORT', amt: Math.abs(rem) };
                 };
-                const follow = (next) => {
-                    if (!next.diffAuto) return next;
-                    const w = worked(next);
-                    return { ...next, kind: w ? w.kind : next.kind, diff: w ? String(w.amt) : '' };
-                };
                 const w = worked(cut);
-                const diff = Number(cut.diff) || 0;
-                const short = cut.kind === 'SHORT' ? diff : 0;
-                const extra = cut.kind === 'EXTRA' ? diff : 0;
+                const kind = cut.diffAuto ? w?.kind || 'SHORT' : cut.kind;
+                const diffText = cut.diffAuto ? (w ? String(w.amt) : '') : cut.diff;
+                const diff = Number(diffText) || 0;
+                const short = kind === 'SHORT' ? diff : 0;
+                const extra = kind === 'EXTRA' ? diff : 0;
+                const was = cut.roll.lays ? { kind: cut.roll.extra_m > 0 ? 'EXTRA' : 'SHORT', amt: cut.roll.extra_m > 0 ? cut.roll.extra_m : cut.roll.short_m || 0 } : null;
+                const wasDiffers = was && (was.kind !== kind || Math.abs(was.amt - diff) > 0.005) && (was.amt > 0.005 || diff > 0.005);
+                const fits = cutLay ? Math.floor(cut.roll.metres / cutLay + 0.001) : null;
                 const freeExtra = Math.max(cut.roll.extra_m || 0, r3(cut.roll.metres * 0.05));
                 const needPin = extra > freeExtra + 1e-9;
-                const offWorked = w && !cut.diffAuto && (w.kind !== cut.kind || Math.abs(w.amt - diff) > 0.005);
+                const offWorked = w && !cut.diffAuto && (w.kind !== kind || Math.abs(w.amt - diff) > 0.005);
                 const un = cutLay && Number(cut.lays) > 0 ? r3(cut.roll.metres + extra - Number(cut.lays) * cutLay - (Number(cut.end) || 0) - short) : null;
                 return (
                 <Modal title={`${cut.roll.lays ? 'Re-cut' : 'Cut'} roll ${cut.roll.floor_roll_no} (tag ${cut.roll.roll_no})`} onClose={() => setCut(null)}>
                     <div className="space-y-3 w-[min(460px,88vw)]">
-                        <p className="text-sm text-slate-600">{fmt(cut.roll.metres)} {u} on the label{cutLay ? <> · layer {fmt(cutLay, 2)} {u} → {Math.floor(cut.roll.metres / cutLay + 0.001)} lays on the label</> : ' · weighed fabric: no lay-length check'}. Parts: {cut.roll.parts.map(p => p.part_name).join(', ')}.</p>
+                        <p className="text-sm text-slate-600">{fmt(cut.roll.metres)} {u} on the label{cutLay ? <> · layer {fmt(cutLay, 2)} {u} → {fits} lays on the label</> : ' · weighed fabric: no lay-length check'}. Parts: {cut.roll.parts.map(p => p.part_name).join(', ')}.</p>
                         <div className="grid grid-cols-3 gap-3">
-                            <Field label="Lays made *" hint={Number(cut.lays) > 0 ? `${Number(cut.lays) * b.ratio_sum} garments${cutLay ? ` · ${fmt(Number(cut.lays) * cutLay, 2)} ${u}` : ''}` : ' '}><input className={inputCls} type="number" min="1" step="1" value={cut.lays} onChange={e => setCut(follow({ ...cut, lays: e.target.value }))} autoFocus /></Field>
-                            <Field label={`End bit (${u}) *`} hint={cut.roll.end_bit_id ? 'Measured. Left of the lay piece: a new lay piece (under 0.3 m written off)' : 'Measured, 0 if none. Torn into a replacement reserve + a lay piece, tagged'}><input className={inputCls} type="number" min="0" step="any" value={cut.end} onChange={e => setCut(follow({ ...cut, end: e.target.value }))} /></Field>
-                            <Field label={`${cut.kind === 'EXTRA' ? 'Extra' : 'Short'} (${u})`} hint={<>
-                                <span className="block">{cut.kind === 'EXTRA' ? 'Roll had more than its label' : 'Roll had less than its label'}</span>
+                            <Field label="Lays made *" hint={Number(cut.lays) > 0 ? `${Number(cut.lays) * b.ratio_sum} garments${cutLay ? ` · ${fmt(Number(cut.lays) * cutLay, 2)} ${u}` : ''}` : ' '}><input className={inputCls} type="number" min="1" step="1" value={cut.lays} onChange={e => setCut({ ...cut, lays: e.target.value, diffAuto: cut.diffAuto || Boolean(cutLay) })} autoFocus /></Field>
+                            <Field label={`End bit (${u}) *`} hint={cut.roll.end_bit_id ? 'Measured. Left of the lay piece: a new lay piece (under 0.3 m written off)' : 'Measured, 0 if none. Torn into a replacement reserve + a lay piece, tagged'}><input className={inputCls} type="number" min="0" step="any" value={cut.end} onChange={e => setCut({ ...cut, end: e.target.value, diffAuto: cut.diffAuto || Boolean(cutLay) })} /></Field>
+                            <Field label={`${kind === 'EXTRA' ? 'Extra' : 'Short'} (${u})`} hint={<>
+                                <span className="block">{kind === 'EXTRA' ? 'Roll had more than its label' : 'Roll had less than its label'}</span>
                                 {cut.diffAuto && w && <span className="block font-semibold text-indigo-700">Worked out from lays + end bit</span>}
                                 {cutLay && cut.diffAuto && !w && <span className="block text-slate-500">Enter lays and end bit</span>}
-                                {offWorked && <span className="block font-semibold text-slate-600">Worked out: {w.kind === 'EXTRA' ? 'extra' : 'short'} {fmt(w.amt, 2)} {u} · <button type="button" className="text-indigo-700 hover:underline" onClick={() => setCut(follow({ ...cut, diffAuto: true }))}>Use worked out</button></span>}
+                                {offWorked && <span className="block font-semibold text-slate-600">Worked out: {w.kind === 'EXTRA' ? 'extra' : 'short'} {fmt(w.amt, 2)} {u} · <button type="button" className="text-indigo-700 hover:underline" onClick={() => setCut({ ...cut, diffAuto: true })}>Use worked out</button></span>}
+                                {wasDiffers && cut.diffAuto && <span className="block text-slate-600">Recorded before: {was.kind === 'EXTRA' ? 'extra' : 'short'} {fmt(was.amt, 3)} {u}</span>}
                             </>}>
                                 <div className="flex gap-1">
-                                    <select className={`${inputCls} !w-auto !px-1.5`} aria-label="Short or extra" value={cut.kind} onChange={e => setCut({ ...cut, kind: e.target.value, diffAuto: false })}><option value="SHORT">Short</option><option value="EXTRA">Extra</option></select>
-                                    <input className={`${inputCls} min-w-0`} type="number" min="0" step="any" value={cut.diff} aria-label={cut.kind === 'EXTRA' ? 'Extra' : 'Short'} onChange={e => setCut({ ...cut, diff: e.target.value, diffAuto: false })} />
+                                    <select className={`${inputCls} !w-auto !px-1.5`} aria-label="Short or extra" value={kind} onChange={e => setCut({ ...cut, kind: e.target.value, diff: diffText, diffAuto: false })}><option value="SHORT">Short</option><option value="EXTRA">Extra</option></select>
+                                    <input className={`${inputCls} min-w-0`} type="number" min="0" step="any" value={diffText} aria-label={kind === 'EXTRA' ? 'Extra' : 'Short'} onChange={e => setCut({ ...cut, kind, diff: e.target.value, diffAuto: false })} />
                                 </div>
                             </Field>
                         </div>
                         {needPin && <Field label="Supervisor's override password *" hint={`Extra above 5 % of the label (${fmt(freeExtra, 2)} ${u}) needs a supervisor`}><input className={inputCls} type="password" autoComplete="off" value={cut.pin} onChange={e => setCut({ ...cut, pin: e.target.value })} /></Field>}
+                        {cutLay && extra > 0.05 && Number(cut.lays) > fits && <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">Only {fits} lays fit the {fmt(cut.roll.metres)} {u} on the label. Count the lays again. If {cut.lays} is right, the roll had {fmt(extra, 3)} {u} extra.</p>}
+                        {cutLay && short > Math.max(0.05, cut.roll.metres * 0.03) && <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">{fmt(short, 2)} {u} short is {fmt((short / cut.roll.metres) * 100, 1)} % of the roll. Measure the end bit and count the lays again before saving.</p>}
                         {un != null && un < -0.01 && <p className="text-xs font-semibold text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">{cut.lays} lays ({fmt(Number(cut.lays) * cutLay, 2)} {u}) + end bit {fmt(Number(cut.end) || 0, 2)} {u}{short ? ` + ${fmt(short, 2)} short` : ''} come to more than the {fmt(cut.roll.metres + extra, 2)} {u} roll{extra ? ' with its extra' : ''}. Check the lays, or enter the extra.</p>}
                         {un != null && un > Math.max(0.05, cut.roll.metres * 0.03) && <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">{fmt(un, 2)} {u} not accounted for ({fmt((un / cut.roll.metres) * 100, 1)} % of the roll) — check the end bit, or what the roll was short.</p>}
                         {cut.roll.lays && <Field label="Reason for correcting *"><input className={inputCls} value={cut.reason} onChange={e => setCut({ ...cut, reason: e.target.value })} /></Field>}
@@ -496,23 +503,23 @@ export default function CutBatchPage() {
                         <div className="flex justify-end gap-2">
                             <SecondaryButton onClick={() => setCut(null)}>Back</SecondaryButton>
                             <PrimaryButton onClick={() => run(() => cuttingApi.cutRoll(id, cut.roll.id, { lays: Number(cut.lays), end_bit_m: Number(cut.end) || 0, short_m: short, extra_m: extra, supervisor_pin: needPin ? cut.pin : undefined, reason: cut.reason || undefined }), () => setCut(null))}
-                                busy={busy} disabled={busy || !(Number(cut.lays) > 0) || cut.end === '' || (needPin && !cut.pin) || (cut.roll.lays && !cut.reason.trim())}>Save</PrimaryButton>
+                                busy={busy} disabled={busy || !(Number(cut.lays) > 0) || cut.end === '' || (un != null && un < -0.01) || (needPin && !cut.pin) || (cut.roll.lays && !cut.reason.trim())}>Save</PrimaryButton>
                         </div>
                     </div>
                 </Modal>
             ); })()}
             {edit && (
-                <Modal title="Ratio, layer length, numbering" onClose={() => setEdit(null)}>
+                <Modal title={b.order_numbering ? 'Ratio, layer length' : 'Ratio, layer length, numbering'} onClose={() => setEdit(null)}>
                     <div className="space-y-3 w-[min(480px,88vw)]">
                         <div className="grid grid-cols-2 gap-3">
                             <LengthField value={edit.layer_length_in} onChange={(v) => setEdit({ ...edit, layer_length_in: v })} />
-                            <Field label="Numbering"><select className={inputCls} value={edit.numbering_mode} onChange={e => setEdit({ ...edit, numbering_mode: e.target.value })}><option value="MODE_1">Mode 1 — per roll, through the sizes</option><option value="MODE_2">Mode 2 — per size, across rolls</option></select></Field>
+                            {!b.order_numbering && <Field label="Numbering"><select className={inputCls} value={edit.numbering_mode} onChange={e => setEdit({ ...edit, numbering_mode: e.target.value })}><option value="MODE_1">Mode 1 — per roll, through the sizes</option><option value="MODE_2">Mode 2 — per size, across rolls</option></select></Field>}
                         </div>
                         <div className="flex flex-wrap gap-2">{b.grid.sizes.map(s => <label key={s.id} className="text-center text-sm"><span className="block text-xs font-bold">{s.name}</span><input className={`${inputCls} !w-16 text-center`} type="number" min="0" value={edit.ratio[s.id] || ''} onChange={e => setEdit({ ...edit, ratio: { ...edit.ratio, [s.id]: e.target.value } })} aria-label={`Ratio ${s.name}`} /></label>)}</div>
-                        <CakeToggle mode={edit.numbering_mode} value={edit.cake_numbering} onChange={v => setEdit({ ...edit, cake_numbering: v })} ratios={b.grid.sizes.map(s => ({ name: s.name, ratio: edit.ratio[s.id] }))} />
+                        <CakeToggle mode={b.order_numbering ? null : edit.numbering_mode} value={edit.cake_numbering} onChange={v => setEdit({ ...edit, cake_numbering: v })} ratios={b.grid.sizes.map(s => ({ name: s.name, ratio: edit.ratio[s.id] }))} />
                         <ErrorBox text={formError} />
                         <div className="flex justify-end gap-2"><SecondaryButton onClick={() => setEdit(null)}>Back</SecondaryButton>
-                            <PrimaryButton onClick={() => run(() => cuttingApi.update(id, { layer_length_in: Number(edit.layer_length_in), numbering_mode: edit.numbering_mode, cake_numbering: edit.numbering_mode === 'MODE_2' ? edit.cake_numbering : undefined, ratios: Object.entries(edit.ratio).filter(([, v]) => Number(v) > 0).map(([size_id, v]) => ({ size_id, ratio: Number(v) })) }), () => setEdit(null))} busy={busy} disabled={busy}>Save</PrimaryButton></div>
+                            <PrimaryButton onClick={() => run(() => cuttingApi.update(id, { layer_length_in: Number(edit.layer_length_in), ...(b.order_numbering ? {} : { numbering_mode: edit.numbering_mode, cake_numbering: edit.numbering_mode === 'MODE_2' ? edit.cake_numbering : undefined }), ratios: Object.entries(edit.ratio).filter(([, v]) => Number(v) > 0).map(([size_id, v]) => ({ size_id, ratio: Number(v) })) }), () => setEdit(null))} busy={busy} disabled={busy}>Save</PrimaryButton></div>
                     </div>
                 </Modal>
             )}
@@ -726,7 +733,7 @@ export default function CutBatchPage() {
                         <div className="space-y-3 w-[min(520px,92vw)]">
                             <p className="text-sm text-slate-700">For a cut entered by mistake — the fabric was <b>not</b> cut. The roll goes back to <b>not cut</b>; then cut it again or remove it from the batch.</p>
                             <ul className="text-sm text-slate-700 list-disc pl-5 space-y-0.5">
-                                <li>{r.lays} lay(s) and {fmt(r.pieces || 0)} piece(s) of this roll are deleted{b.numbering_mode === 'MODE_2' ? ' — later rolls are numbered again to close the gap' : ''}</li>
+                                <li>{r.lays} lay(s) and {fmt(r.pieces || 0)} piece(s) of this roll are deleted{b.numbering_mode === 'MODE_2' && !b.order_numbering ? ' — later rolls are numbered again to close the gap' : ''}</li>
                                 {made.length > 0 && <li>End bit {made.map(e => `${e.tag} (${fmt(e.metres)} ${r.uom})`).join(', ')} made by this cut is cancelled — throw away its slip if one was written</li>}
                                 {r.end_bit_id && <li>{r.roll_no} is back on the batch, whole: {fmt(r.metres)} {r.uom}</li>}
                             </ul>

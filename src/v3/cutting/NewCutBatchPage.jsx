@@ -10,7 +10,7 @@
 // ticks survive filtering; a Total row (shown and selected, per unit).
 // 11 Dec 2026 (cutting planner, migration 118): "From approved plan" — a lay of the line's approved cut plan fills the ratio
 // and the layer length (the marker) and the batch keeps the lay it came from; changing either by hand drops the link.
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { SampleGateBanner } from '../samples/samplePlanShared';
 import { ArrowLeft, Scissors, AlertTriangle } from 'lucide-react';
@@ -19,6 +19,7 @@ import { apiError } from '../api/mastersApi';
 import { PageHeader, Field, inputCls, PrimaryButton, ErrorBox, Loading, SearchInput } from '../components/ui';
 import { fmtDate } from '../salesOrders/SalesOrderStatusBadge';
 import { OrderGrid, perLay, fmt, LengthField, CakeToggle } from './cutShared';
+import { ChangeNumbering, NUMBERING } from '../orders/OrderNumbering';
 
 export default function NewCutBatchPage() {
     const { lineId } = useParams();
@@ -37,7 +38,8 @@ export default function NewCutBatchPage() {
     const [busy, setBusy] = useState(false);
     const [plan, setPlan] = useState(null);       // the approved cut plan's lays (cutting planner)
     const [layId, setLayId] = useState(null);     // the plan lay this batch is made from
-    useEffect(() => { cuttingApi.orderLine(lineId).then(res => setD(res.data)).catch(err => setError(apiError(err, 'Failed to load the order line.'))); }, [lineId]);
+    const load = useCallback(() => cuttingApi.orderLine(lineId).then(res => setD(res.data)).catch(err => setError(apiError(err, 'Failed to load the order line.'))), [lineId]);
+    useEffect(() => { load(); }, [load]);
     useEffect(() => { cuttingApi.approvedLays(lineId).then(res => setPlan(res.data)).catch(() => setPlan(null)); }, [lineId]);
     const fromLay = (l) => {
         setLayId(l.id);
@@ -106,10 +108,15 @@ export default function NewCutBatchPage() {
     const ebFiltered = Object.values(ebF).some(v => v.trim());
     const ebTotal = (list) => Object.entries(list.reduce((a, e) => ({ ...a, [e.uom]: (a[e.uom] || 0) + Number(e.metres || 0) }), {})).map(([u, v]) => `${fmt(v)} ${u}`).join(' + ') || '—';
     const ebPicked = ebAll.filter(e => ebPicks.includes(e.id));
+    // why Create batch is grey, next to it (1 Jan 2027: the banners are far above the button)
+    const held = [d.cutting_gate.allowed ? '' : 'not released for cutting',
+        d.sample_gate?.allowed === false ? (d.sample_gate.needs_plan ? 'no samples planned for this line — the merchandiser plans them or records “no sample needed”' : 'samples wait for approval') : ''].filter(Boolean);
+    const todo = held.length ? held : [!(Number(length) > 0) ? 'enter the layer length' : '', !ratioSum ? 'enter the size ratio' : '', !(Object.keys(picks).length || ebPicks.length) ? 'pick at least one roll' : '',
+        Object.entries(picks).some(([rid, p]) => !p.colour && d.rolls.find(r => r.id === rid).colours.length > 1) ? 'choose the garment colour of every picked roll' : ''].filter(Boolean);
     const save = async () => {
         setBusy(true); setError('');
         try {
-            const res = await cuttingApi.create({ order_line_id: lineId, numbering_mode: mode, cake_numbering: mode === 'MODE_2' ? cakes : undefined, layer_length_in: Number(length), notes, planner_lay_id: layId || undefined,
+            const res = await cuttingApi.create({ order_line_id: lineId, ...(d.line.piece_numbering ? {} : { numbering_mode: mode, cake_numbering: mode === 'MODE_2' ? cakes : undefined }), layer_length_in: Number(length), notes, planner_lay_id: layId || undefined,
                 ratios: Object.entries(ratio).filter(([, v]) => Number(v) > 0).map(([size_id, v]) => ({ size_id, ratio: Number(v) })),
                 rolls: [...Object.entries(picks).map(([fabric_roll_id, p]) => ({ fabric_roll_id, garment_colour_id: p.colour || undefined })), ...ebPicks.map(end_bit_id => ({ end_bit_id }))] });   // whole rolls + lay pieces (19 Oct 2026)
             navigate(`/v3/cutting/batches/${res.data.id}`);
@@ -125,13 +132,18 @@ export default function NewCutBatchPage() {
             <div className="mb-4"><OrderGrid grid={d.grid} extra={preview} /></div>
             <div className="bg-white border border-slate-200 rounded-xl p-4 mb-4 space-y-3">
                 <div className="grid sm:grid-cols-3 gap-3">
-                    <Field label="Piece numbering">
+                    {d.line.piece_numbering ? (
+                        // the order's choice, not asked here (1 Jan 2027)
+                        <Field label="Piece numbering" hint="From the sales order. Numbers are given when the batch is finalised.">
+                            <p className="py-2 text-sm font-semibold text-slate-800">{NUMBERING[d.line.piece_numbering].label} <ChangeNumbering orderId={d.line.order_id} onChanged={load} /></p>
+                        </Field>
+                    ) : (<Field label="Piece numbering" hint={<>Old numbering: each batch counts on its own. <ChangeNumbering orderId={d.line.order_id} onChanged={load} label="Use the new numbering instead" /></>}>
                         <select className={inputCls} value={mode} onChange={e => setMode(e.target.value)}><option value="MODE_1">Mode 1 — per roll, running on through the sizes</option><option value="MODE_2">Mode 2 — per size, continuous across rolls</option></select>
-                    </Field>
+                    </Field>)}
                     <LengthField required value={length} onChange={(v) => { setLength(v); setLayId(null); }} />
                     <Field label="Notes"><input className={inputCls} value={notes} onChange={e => setNotes(e.target.value)} /></Field>
                 </div>
-                <CakeToggle mode={mode} value={cakes} onChange={setCakes} ratios={d.grid.sizes.map(s => ({ name: s.name, ratio: ratio[s.id] }))} />
+                <CakeToggle mode={d.line.piece_numbering ? null : mode} value={cakes} onChange={setCakes} ratios={d.grid.sizes.map(s => ({ name: s.name, ratio: ratio[s.id] }))} />
                 <div>
                     <p className="text-xs font-bold text-slate-600 mb-1">Size ratio * <span className="font-normal text-slate-500">({ratioSum} garments per lay)</span></p>
                     <div className="flex flex-wrap gap-2">{d.grid.sizes.map(s => (
@@ -228,7 +240,8 @@ export default function NewCutBatchPage() {
             )}
             {over.length > 0 && <p className="mb-3 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 flex items-start gap-1.5"><AlertTriangle size={15} className="mt-0.5" />At full lays these rolls would cut more than planned for {over.length} colour × size cell(s). That's allowed — the cutter enters the lays actually made.</p>}
             <ErrorBox text={error} />
-            <PrimaryButton onClick={save} busy={busy} disabled={busy || !d.cutting_gate.allowed || d.sample_gate?.allowed === false || !ratioSum || !(Number(length) > 0) || !(Object.keys(picks).length || ebPicks.length) || Object.entries(picks).some(([rid, p]) => !p.colour && d.rolls.find(r => r.id === rid).colours.length > 1)}><Scissors size={15} /> Create batch</PrimaryButton>
+            <PrimaryButton onClick={save} busy={busy} disabled={busy || todo.length > 0}><Scissors size={15} /> Create batch</PrimaryButton>
+            {todo.length > 0 && <p className={`mt-1.5 text-sm font-semibold ${held.length ? 'text-rose-700' : 'text-slate-600'}`}>{held.length ? "Can't create the batch: " : 'To create the batch: '}{todo.join(' · ')}</p>}
         </div>
     );
 }
