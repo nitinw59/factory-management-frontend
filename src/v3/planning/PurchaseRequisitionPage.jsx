@@ -107,8 +107,8 @@ export default function PurchaseRequisitionPage() {
             <RequisitionChanges notices={pr.notices} canNote={pr.can_note_changes} onNoted={load} showPr={false} title="Changed by a DTM match — purchasing to note" />
             {pr.sent_back_lines > 0 && (
                 <div className="mb-3 text-sm bg-rose-50 border border-rose-200 text-rose-900 rounded-lg px-3 py-2">
-                    <b>{pr.sent_back_lines} line(s) sent back by purchasing</b> — they no longer count as on order; their need is back {store ? 'on the reorder list' : 'on the buy list'}.
-                    <ul className="list-disc ml-5 mt-1 text-xs">{pr.lines.filter(l => l.line_status !== 'OPEN' && !l.noted_at).map(l => <li key={l.id}>Line {l.line_no} {l.label}: <b>{l.line_status.toLowerCase()}</b> — {l.decision_reason}</li>)}</ul>
+                    <b>{pr.sent_back_lines} line(s) sent back by purchasing</b> — what was closed no longer counts as on order; its need is back {store ? 'on the reorder list' : 'on the buy list'}.
+                    <ul className="list-disc ml-5 mt-1 text-xs">{pr.lines.filter(l => l.sent_back && !l.noted_at).map(l => <li key={l.id}>Line {l.line_no} {l.label}: <b>{l.line_status === 'OPEN' ? `the rest closed, ${fmt(l.usage_qty, l.uom)} ${l.uom} stays on the PO` : l.line_status.toLowerCase()}</b> — {l.decision_reason}</li>)}</ul>
                     <div className="flex flex-wrap gap-2 mt-2">
                         <Link to={store ? '/v3/store/reorder' : '/v3/planning/buy-list'} className="px-3 py-1 rounded-lg text-xs font-bold bg-white border border-rose-300 text-rose-800 hover:bg-rose-100">{store ? 'Open the reorder list' : 'Open the buy list'} to raise again</Link>
                         {canEdit && <button type="button" onClick={() => act(() => planningApi.notedPr(id))} className="px-3 py-1 rounded-lg text-xs font-bold bg-rose-700 text-white hover:bg-rose-800" disabled={busy}>Mark handled</button>}
@@ -214,9 +214,9 @@ export default function PurchaseRequisitionPage() {
                                                                 {l.uncommitted > 0 && <span className="text-sky-700">· {fmt(l.uncommitted, l.uom)} {l.uom} spare</span>}
                                                             </button>
                                                         )}
-                                                        {perms.prApprove && pr.status === 'APPROVED' && l.line_status === 'OPEN' && !(l.on_po > 0) && !(l.purchase_orders || []).length && (
+                                                        {perms.prApprove && pr.status === 'APPROVED' && l.line_status === 'OPEN' && l.to_order > 0 && (
                                                             <button type="button" className="mt-1 block text-[11px] font-bold text-rose-700 hover:underline"
-                                                                onClick={() => askReason({ title: `Close line ${l.line_no} — ${l.label}`, confirm: 'Close line', run: (r) => planningApi.closePrLine(id, l.id, r) })}>Close line</button>
+                                                                onClick={() => askReason({ title: l.on_po > 0 ? `Close the rest of line ${l.line_no} — ${l.label}: ${fmt(l.to_order, l.uom)} ${l.uom}; ${fmt(l.on_po, l.uom)} ${l.uom} stays on the PO` : `Close line ${l.line_no} — ${l.label}`, confirm: l.on_po > 0 ? 'Close the rest' : 'Close line', run: (r) => planningApi.closePrLine(id, l.id, r) })}>{l.on_po > 0 ? `Close the rest (${fmt(l.to_order, l.uom)} ${l.uom})` : 'Close line'}</button>
                                                         )}</td>
                                                     <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap"><b>{fmt(l.purchase_qty, 'pcs')}</b> <span className="text-xs text-slate-500">{l.purchase_uom}</span>
                                                         {(l.purchase_uom !== l.uom || Number(l.factor) !== 1) && <span className="block text-[11px] text-slate-500">= {fmt(l.usage_qty, l.uom)} {l.uom}</span>}</td>

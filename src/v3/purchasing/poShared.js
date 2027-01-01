@@ -1,5 +1,7 @@
 // Purchase order labels, money formatting and amount in words (Indian system).
 
+// The factory's date (IST), yyyy-mm-dd — to tell a delivery date that has passed (1 Jan 2027).
+export const todayIst = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 export const PO_STATUS = {
     DRAFT:           { label: 'Draft',           cls: 'bg-slate-100 text-slate-700 border-slate-300' },
     PENDING_APPROVAL: { label: 'Waiting for approval', cls: 'bg-rose-50 text-rose-700 border-rose-300' },

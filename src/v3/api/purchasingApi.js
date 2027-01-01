@@ -26,12 +26,16 @@ export const purchasingApi = {
     updateLine: (id, lineId, data) => api.put(`/v3/purchasing/purchase-orders/${id}/lines/${lineId}`, data),
     lineRates: (id, lines, reason) => api.put(`/v3/purchasing/purchase-orders/${id}/line-rates`, { lines, reason }),   // several lines' rate / GST
     removeLine: (id, lineId, reason) => api.delete(`/v3/purchasing/purchase-orders/${id}/lines/${lineId}`, { data: reason ? { reason } : undefined }),
-    issue: (id) => api.post(`/v3/purchasing/purchase-orders/${id}/issue`),
-    sendForApproval: (id) => api.post(`/v3/purchasing/purchase-orders/${id}/send`),
+    // new_delivery_date: replaces every delivery date on the PO that has already passed (1 Jan 2027)
+    issue: (id, body) => api.post(`/v3/purchasing/purchase-orders/${id}/issue`, body),
+    sendForApproval: (id, body) => api.post(`/v3/purchasing/purchase-orders/${id}/send`, body),
     recall: (id) => api.post(`/v3/purchasing/purchase-orders/${id}/recall`),
-    approve: (id) => api.post(`/v3/purchasing/purchase-orders/${id}/approve`),
+    approve: (id, body) => api.post(`/v3/purchasing/purchase-orders/${id}/approve`, body),
     reject: (id, reason) => api.post(`/v3/purchasing/purchase-orders/${id}/reject`, { reason }),
     cancel: (id, reason) => api.post(`/v3/purchasing/purchase-orders/${id}/cancel`, { reason }),
+    shortCloseLine: (id, lineId, reason, rest) => api.post(`/v3/purchasing/purchase-orders/${id}/lines/${lineId}/short-close`, { reason, rest }),   // rest: CLOSE | REORDER
+    keepExtra: (id, lineId, reason) => api.post(`/v3/purchasing/purchase-orders/${id}/lines/${lineId}/keep-extra`, { reason }),
+    undoKeepExtra: (id, lineId) => api.delete(`/v3/purchasing/purchase-orders/${id}/lines/${lineId}/keep-extra`),
     shortClose: (id, reason) => api.post(`/v3/purchasing/purchase-orders/${id}/short-close`, { reason }),
 
     // Goods receipt (GRN) — only against issued POs

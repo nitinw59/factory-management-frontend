@@ -21,14 +21,14 @@ import { apiError } from '../api/mastersApi';
 import { Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading } from '../components/ui';
 import GstSelect from '../components/GstSelect';
 import { fmtDate } from '../salesOrders/SalesOrderStatusBadge';
-import { PO_STATUS, EXTRA_REASONS, inr, amountInWords } from './poShared';
+import { todayIst, PO_STATUS, EXTRA_REASONS, inr, amountInWords } from './poShared';
 import DtmCodeField from './DtmCodeField';
 import { exportPoPdf, exportPoExcel } from './poPrint';
 import RequisitionLinePicker from './RequisitionLinePicker';
 import DirectItemsEditor, { directProblem, directPayload } from './DirectItemsEditor';
 import { GRN_STATUS } from './grnShared';
 import { useSeesPrices } from '../V3Access';
-import { PoBomDrops } from './bomDrop';   // lines its orders' BOMs no longer need (16 Dec 2026)
+import { PoBomDrops, PoLineDecision } from './bomDrop';   // lines its orders' BOMs no longer need (16 Dec 2026)
 
 const fmt = (v, uom) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: uom === 'pcs' ? 0 : 3 });
 const ACTION = { CREATED: 'Created', EDITED: 'Edited', ISSUED: 'Issued', REVISED: 'Revised', CANCELLED: 'Cancelled', SHORT_CLOSED: 'Short-closed', DOCUMENT: 'Document', RECEIPT: 'Goods received', RETURNED: 'Returned to supplier',
@@ -47,6 +47,7 @@ export default function PurchaseOrderPage() {
     const [error, setError] = useState('');
     const [lineEdit, setLineEdit] = useState(null);
     const [headerEdit, setHeaderEdit] = useState(null);
+    const [newDate, setNewDate] = useState(null);   // issuing with a delivery date that has passed: { verb, rest, call, date }
     const [adding, setAdding] = useState(null);     // { mode: 'pr' | 'direct', lines, picks, direct, reason }
     const [ask, setAsk] = useState(null);           // { title, confirm, run(reason) }
     const [askText, setAskText] = useState('');
@@ -91,10 +92,18 @@ export default function PurchaseOrderPage() {
     useEffect(() => { load(); purchasingApi.permissions().then(res => { setCanManage(res.data.manage); setCanReceive(res.data.receive); setCanApprove(!!res.data.approve); }).catch(() => {}); }, [load]);
     // (16 Dec 2026) this PO's lines an order's BOM no longer needs (not yet delivered): reduce them or agree it with the supplier
     const [bomDrops, setBomDrops] = useState(null);
-    useEffect(() => { purchasingApi.bomDrops({ po_id: id }).then(r => setBomDrops(r.data)).catch(() => setBomDrops(null)); }, [id, po?.revision_no, po?.status]);
+    const loadDrops = useCallback(() => purchasingApi.bomDrops({ po_id: id }).then(r => setBomDrops(r.data)).catch(() => setBomDrops(null)), [id]);
+    useEffect(() => { loadDrops(); }, [loadDrops, po?.revision_no, po?.status]);
+    const [shortLine, setShortLine] = useState(null);   // short-close one line (1 Jan 2027)
 
     if (!po) return <div>{error ? <ErrorBox text={error} /> : <Loading />}</div>;
     const editable = canManage && ['DRAFT', 'ISSUED'].includes(po.status);
+    // a line its orders no longer need in full may come down to what they do need (1 Jan 2027)
+    const lineMin = (() => {
+        const l = lineEdit?.line; if (!l) return {};
+        const dropped = l.dtm ? 0 : (bomDrops || []).find(d => d.po_line_id === l.id)?.dropped || 0;
+        return dropped > 0 ? { dropped, qty: Math.max(needUnits({ ...l, covered: l.covered - dropped }), Math.ceil(l.received_qty - 1e-9)) } : { qty: l.min_qty };
+    })();
     const issued = po.status === 'ISSUED';
     const intra = po.tax_mode === 'INTRA';
     const receivable = ['ISSUED', 'PARTLY_RECEIVED'].includes(po.status);
@@ -126,6 +135,13 @@ export default function PurchaseOrderPage() {
     const run = async (fn, close) => {
         setBusy(true); setFormError(''); setError('');
         try { setPo((await fn()).data); if (close) close(); } catch (err) { (close ? setFormError : setError)(apiError(err, 'Failed.')); } finally { setBusy(false); }
+    };
+    // Issue / send / approve. 1 Jan 2027: a delivery date that has passed is asked again first — one new date for all of them.
+    const today = todayIst();
+    const passed = (po?.lines || []).filter(l => { const d = l.delivery_date || po.delivery_date; return d && d < today; });
+    const finish = (verb, rest, call) => {
+        if (passed.length) { setFormError(''); setNewDate({ verb, rest, call, date: '' }); return; }
+        if (window.confirm(`${verb} ${po.po_no} ${rest}?`)) run(() => call(id));
     };
     // Change item: the dialog stays open on the same line, now waiting for its code, so the next choice is right there.
     const changeLineItem = async () => {
@@ -165,6 +181,8 @@ export default function PurchaseOrderPage() {
 
     return (
         <div>
+            {shortLine && <PoLineDecision mode="SHORT" line={{ po_id: id, po_no: po.po_no, po_line_id: shortLine.id, line_no: shortLine.line_no, label: shortLine.label, uom: shortLine.uom, purchase_uom: shortLine.purchase_uom, open: shortLine.open_qty, received: shortLine.received_qty,
+                dropped: (bomDrops || []).find(d => d.po_line_id === shortLine.id)?.dropped }} onClose={() => setShortLine(null)} onDone={(d) => { setShortLine(null); setPo(d); loadDrops(); }} />}
             <Link to="/v3/purchasing/orders" className="inline-flex items-center gap-1 text-sm font-semibold text-slate-500 hover:text-indigo-600 mb-3"><ArrowLeft size={15} /> Purchase orders</Link>
             <div className="flex flex-wrap items-center gap-3 mb-2">
                 <h1 className="text-2xl font-black text-slate-900">{po.po_no}</h1>
@@ -197,9 +215,9 @@ export default function PurchaseOrderPage() {
             {issued && <p className="text-sm text-indigo-700 mb-3">Issued {new Date(po.issued_at).toLocaleString()}{po.issued_by_name ? ` by ${po.issued_by_name}` : ''}. Changes need a reason and become revisions.</p>}
 
             <div className="flex flex-wrap gap-2 mb-3">
-                {canManage && po.status === 'DRAFT' && (!po.needs_approval || canApprove) && <PrimaryButton onClick={() => { if (window.confirm(`${po.needs_approval ? 'Approve and issue' : 'Issue'} ${po.po_no} to ${po.supplier_name}?`)) run(() => purchasingApi.issue(id)); }} busy={busy} disabled={busy}>{po.needs_approval ? <ShieldCheck size={14} /> : <Send size={14} />} {po.needs_approval ? 'Approve & issue' : 'Issue to supplier'}</PrimaryButton>}
-                {canManage && po.status === 'DRAFT' && po.needs_approval && !canApprove && <PrimaryButton onClick={() => { if (window.confirm(`Send ${po.po_no} to the factory admin for approval?`)) run(() => purchasingApi.sendForApproval(id)); }} busy={busy} disabled={busy}><Send size={14} /> Send for approval</PrimaryButton>}
-                {canApprove && pending && <PrimaryButton onClick={() => { if (window.confirm(`Approve ${po.po_no} and issue it to ${po.supplier_name}?`)) run(() => purchasingApi.approve(id)); }} busy={busy} disabled={busy}><ShieldCheck size={14} /> Approve & issue</PrimaryButton>}
+                {canManage && po.status === 'DRAFT' && (!po.needs_approval || canApprove) && <PrimaryButton onClick={() => { finish(po.needs_approval ? 'Approve and issue' : 'Issue', `to ${po.supplier_name}`, purchasingApi.issue); }} busy={busy} disabled={busy}>{po.needs_approval ? <ShieldCheck size={14} /> : <Send size={14} />} {po.needs_approval ? 'Approve & issue' : 'Issue to supplier'}</PrimaryButton>}
+                {canManage && po.status === 'DRAFT' && po.needs_approval && !canApprove && <PrimaryButton onClick={() => { finish('Send', 'to the factory admin for approval', purchasingApi.sendForApproval); }} busy={busy} disabled={busy}><Send size={14} /> Send for approval</PrimaryButton>}
+                {canApprove && pending && <PrimaryButton onClick={() => { finish('Approve and issue', `to ${po.supplier_name}`, purchasingApi.approve); }} busy={busy} disabled={busy}><ShieldCheck size={14} /> Approve & issue</PrimaryButton>}
                 {canApprove && pending && <SecondaryButton onClick={() => askReason({ title: `Send ${po.po_no} back`, confirm: 'Send back', hint: 'It goes back to draft; the purchase manager sees your reason.', run: (r) => purchasingApi.reject(id, r) })}><Ban size={14} /> Send back</SecondaryButton>}
                 {canManage && pending && <SecondaryButton onClick={() => run(() => purchasingApi.recall(id))}><Undo2 size={14} /> Take back to change</SecondaryButton>}
                 {editable && <SecondaryButton onClick={openAdd}><Plus size={14} /> Add requisition lines</SecondaryButton>}
@@ -217,7 +235,7 @@ export default function PurchaseOrderPage() {
                 </span>
             </div>
             <ErrorBox text={error} />
-            <PoBomDrops rows={bomDrops} title="Lines on this PO no longer on the order's BOM" />
+            <PoBomDrops rows={bomDrops} title="Lines on this PO no longer on the order's BOM" canManage={canManage} onChanged={() => { load(); loadDrops(); }} />
 
             <div className="grid md:grid-cols-2 gap-3 mb-4">
                 <div className="bg-white border border-slate-200 rounded-xl p-4 text-sm">
@@ -293,12 +311,14 @@ export default function PurchaseOrderPage() {
                                     )}
                                     {/* delivery and covers, inline under the item */}
                                     <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-600">
-                                        <span>Delivery <b className="text-slate-700">{fmtDate(l.delivery_date || po.delivery_date) || '—'}</b></span>
+                                        <span>Delivery <b className={['DRAFT', 'PENDING_APPROVAL'].includes(po.status) && passed.includes(l) ? 'text-rose-700' : 'text-slate-700'}>{fmtDate(l.delivery_date || po.delivery_date) || '—'}{['DRAFT', 'PENDING_APPROVAL'].includes(po.status) && passed.includes(l) ? ' (passed)' : ''}</b></span>
                                         {(l.covers.length > 0 || l.uncommitted > 0) && <span>Covers {l.covers.map((c, i) => <span key={c.order_id}>{i ? ', ' : ''}<Link to={`/v3/planning/orders/${c.order_id}`} className="font-semibold text-indigo-700 hover:underline">{c.order_no}</Link> {fmt(c.qty, l.uom)} {l.uom}{c.samples > 0 && <span className="text-violet-700" title="For the order's planned samples — goes into free stock, issued to sampling"> (incl. {fmt(c.samples, l.uom)} for samples)</span>}</span>)}
                                             {l.uncommitted > 0 && <span className="text-sky-700">{l.covers.length ? ' · ' : ''}+{fmt(l.uncommitted, l.uom)} {l.uom} uncommitted</span>}</span>}
                                     </span></td>
                                 <td className={`px-3 py-2.5 whitespace-nowrap ${editable ? 'cursor-pointer hover:bg-indigo-50' : ''}`} onClick={editable ? () => editLine(l) : undefined} title={editable ? 'Edit quantity, rate, GST, delivery' : undefined}><b>{fmt(l.qty, 'm')}</b> {l.purchase_uom}{!(Number(l.factor) === 1 && l.purchase_uom === l.uom) && <span className="block text-[11px] text-slate-500">= {fmt(l.usage_qty, l.uom)} {l.uom}</span>}
-                                    {(l.received_qty > 0 || l.pending_qty > 0) && <span className={`block text-[11px] font-semibold ${l.received_qty + 0.0005 >= l.qty ? 'text-emerald-700' : 'text-amber-700'}`}>received {fmt(l.received_qty, 'm')}{l.pending_qty > 0 ? ` · ${fmt(l.pending_qty, 'm')} awaiting approval` : ''}</span>}</td>
+                                    {(l.received_qty > 0 || l.pending_qty > 0) && <span className={`block text-[11px] font-semibold ${l.received_qty + 0.0005 >= l.qty ? 'text-emerald-700' : 'text-amber-700'}`}>received {fmt(l.received_qty, 'm')}{l.pending_qty > 0 ? ` · ${fmt(l.pending_qty, 'm')} awaiting approval` : ''}</span>}
+                                    {l.short_closed_qty > 0 && <span className="block text-[11px] font-semibold text-slate-600">short-closed: {fmt(l.short_closed_qty, 'm')} of {fmt(l.qty + l.short_closed_qty, 'm')} not coming</span>}
+                                    {canManage && l.can_short_close && !(l.pending_qty > 0) && <button type="button" className="block ml-auto text-[11px] font-bold text-indigo-700 hover:underline" onClick={() => setShortLine(l)}>Short-close this line</button>}</td>
                                 {!prices ? null : editable ? (
                                     <td className="px-3 py-2 min-w-[10rem]">
                                         <input className={`${inputCls} !px-2.5 !py-1.5 !w-36 min-w-[9rem] text-right text-base font-bold tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none ${Number(draftOf(l).rate) > 0 ? '' : 'border-rose-400 bg-rose-50'} ${drafts[l.id] && Number(drafts[l.id].rate) !== l.rate ? 'border-indigo-400' : ''}`}
@@ -401,7 +421,7 @@ export default function PurchaseOrderPage() {
                 <Modal title={`Line ${lineEdit.line.line_no} — ${lineEdit.line.label}`} onClose={() => setLineEdit(null)}>
                     <div className="space-y-3 w-[min(520px,90vw)]">
                         <div className="grid grid-cols-3 gap-3">
-                            <Field label={`Quantity (${lineEdit.line.purchase_uom})`} hint={lineEdit.line.dtm && lineEdit.line.covered > 0 ? `Requisitions need ${needUnits(lineEdit.line)}; less is fine if stock covers the rest` : `At least ${lineEdit.line.min_qty}`}><input className={inputCls} type="number" min={lineEdit.line.min_qty} step="any" value={lineEdit.qty} onChange={e => setLineEdit({ ...lineEdit, qty: e.target.value })} autoFocus /></Field>
+                            <Field label={`Quantity (${lineEdit.line.purchase_uom})`} hint={lineEdit.line.dtm && lineEdit.line.covered > 0 ? `Requisitions need ${needUnits(lineEdit.line)}; less is fine if stock covers the rest` : lineMin.dropped ? `At least ${lineMin.qty} — the orders need no more; the rest is closed on the requisition` : `At least ${lineMin.qty}`}><input className={inputCls} type="number" min={lineMin.qty} step="any" value={lineEdit.qty} onChange={e => setLineEdit({ ...lineEdit, qty: e.target.value })} autoFocus /></Field>
                             <Field label={`Rate ₹ / ${lineEdit.line.purchase_uom}`} hint="Before GST"><input className={inputCls} type="number" min="0" step="any" value={lineEdit.rate} onChange={e => setLineEdit({ ...lineEdit, rate: e.target.value })} /></Field>
                             <Field label="GST %"><GstSelect className={inputCls} value={lineEdit.gst_pct} onChange={v => setLineEdit({ ...lineEdit, gst_pct: String(v) })} /></Field>
                         </div>
@@ -458,6 +478,18 @@ export default function PurchaseOrderPage() {
                 </Modal>
             )}
 
+            {newDate && (
+                <Modal title={`${newDate.verb} ${po.po_no}: the delivery date has passed`} onClose={() => setNewDate(null)}>
+                    <p className="text-sm text-slate-600 mb-2">{passed.length === po.lines.length ? (passed.length === 1 ? 'The line asks' : `All ${passed.length} lines ask`) : `${passed.length} of ${po.lines.length} lines ask`} for delivery on a day that has passed. Give the date you have agreed with {po.supplier_name}; it goes on {passed.length === 1 ? 'that line' : 'those lines'}, the other dates stay.</p>
+                    <ul className="text-sm border border-slate-200 rounded-lg divide-y divide-slate-100 max-h-48 overflow-y-auto mb-3">{passed.map(l => (
+                        <li key={l.id} className="flex gap-3 px-3 py-1.5"><span className="text-slate-400 tabular-nums">{l.line_no}</span><span className="truncate">{l.label}</span><span className="ml-auto whitespace-nowrap font-semibold text-rose-700">{fmtDate(l.delivery_date || po.delivery_date)}</span></li>
+                    ))}</ul>
+                    <Field label="New delivery date *"><input autoFocus className={inputCls} type="date" min={today} value={newDate.date} onChange={e => setNewDate({ ...newDate, date: e.target.value })} /></Field>
+                    <ErrorBox text={formError} />
+                    <div className="mt-4 flex justify-end gap-2"><SecondaryButton onClick={() => setNewDate(null)}>Cancel</SecondaryButton>
+                        <PrimaryButton busy={busy} disabled={busy || !newDate.date || newDate.date < today} onClick={() => run(() => newDate.call(id, { new_delivery_date: newDate.date }), () => setNewDate(null))}>{newDate.verb} {newDate.rest}</PrimaryButton></div>
+                </Modal>
+            )}
             {headerEdit && (
                 <Modal title="Delivery and terms" onClose={() => setHeaderEdit(null)}>
                     <div className="space-y-3 w-[min(520px,90vw)]">

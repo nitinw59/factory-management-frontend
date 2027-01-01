@@ -29,7 +29,7 @@ import RequisitionLinePicker from './RequisitionLinePicker';
 import DirectItemsEditor, { directProblem, directPayload } from './DirectItemsEditor';
 import DtmCodeField from './DtmCodeField';
 import GstSelect from '../components/GstSelect';
-import { EXTRA_REASONS } from './poShared';
+import { EXTRA_REASONS, todayIst } from './poShared';
 import { orderableLines, BomDropChip } from './bomDrop';   // (16 Dec 2026) only what the orders' BOMs still need
 
 const fmt = (v, uom) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: uom === 'pcs' ? 0 : 3 });
@@ -188,7 +188,13 @@ export default function NewPurchaseOrderPage() {
             : { tone: 'amber', text: lim <= 0 ? 'Every PO is approved by the factory admin before issue (no approval limit set)' : `Above the ${inr(lim)} limit — the factory admin approves before issue` };
     const sends = needsApproval && !canApprove;   // the finish button sends for approval rather than issuing
     // what the server checks before it issues / sends (readiness): rates, a delivery date, DTM codes — the draft can be saved without them
+    // 1 Jan 2027: never ask the supplier for goods on a day that has passed
+    const today = todayIst();
+    const neededPassed = form.delivery_date ? [] : picked.filter(l => l.needed_by && l.needed_by < today);
+    const datePassed = form.delivery_date && form.delivery_date < today;
     const finishBlockers = [
+        ...(datePassed ? ['The delivery date has passed — give a new one'] : []),
+        ...(neededPassed.length ? [`Give a delivery date: the needed-by date of ${neededPassed.length} line(s) has passed`] : []),
         ...(money.unpriced ? [`${money.unpriced} item(s) without a rate`] : []),
         ...(!form.delivery_date && (direct.length || picked.some(l => !l.needed_by)) ? ['Set the delivery date (a line has no needed-by date)'] : []),
         ...dtmMissing.map(d => `${d.label}: the supplier's DTM code`),
@@ -240,7 +246,7 @@ export default function NewPurchaseOrderPage() {
                         <SupplierPicker suppliers={suppliers} suggested={pricing.suppliers} value={form.supplier_id} onChange={id => setForm(f => ({ ...f, supplier_id: id }))} />
                         <span className="block text-[11px] text-slate-400 mt-1">{supplier ? `${supplier.state_name}${supplier.gstin ? ` · GSTIN ${supplier.gstin}` : ' · unregistered'} — CGST + SGST in the company's state, otherwise IGST` : 'Type to search. Suppliers of these items come first.'}</span>
                     </div>
-                    <Field label="Delivery date" hint="Empty: each line's needed-by date."><input className={inputCls} type="date" value={form.delivery_date} onChange={e => setForm({ ...form, delivery_date: e.target.value })} /></Field>
+                    <Field label={neededPassed.length ? 'Delivery date *' : 'Delivery date'} hint={datePassed ? <span className="text-rose-700 font-semibold">This date has passed.</span> : neededPassed.length ? <span className="text-rose-700 font-semibold">{`The needed-by date of ${neededPassed.length} line(s) has passed (${fmtDate(neededPassed.map(l => l.needed_by).sort()[0])}) — give the date agreed with the supplier.`}</span> : "Empty: each line's needed-by date."}><input className={`${inputCls} ${datePassed || neededPassed.length ? 'border-rose-400' : ''}`} type="date" value={form.delivery_date} onChange={e => setForm({ ...form, delivery_date: e.target.value })} /></Field>
                     {addresses.length > 0 ? (
                         <Field label="Deliver to" hint={(() => { const a = addresses.find(x => x.id === form.delivery_address_id); return a ? `${[a.address_line1, a.city].filter(Boolean).join(', ')}${a.gstin ? ` · GSTIN ${a.gstin}` : ''}` : 'The registered address.'; })()}>
                             <select className={inputCls} value={form.delivery_address_id} onChange={e => setForm({ ...form, delivery_address_id: e.target.value })}>

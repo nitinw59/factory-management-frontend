@@ -38,6 +38,8 @@ export default function ToOrderPage() {
     const [dtmOnly, setDtmOnly] = useState(false);
     const [picked, setPicked] = useState(() => new Set());
     const [canClose, setCanClose] = useState(false);
+    const [canManage, setCanManage] = useState(false);   // decide on PO lines (1 Jan 2027)
+    useEffect(() => { purchasingApi.permissions().then(r => setCanManage(Boolean(r.data?.manage))).catch(() => {}); }, []);
     const [closing, setClosing] = useState(false);   // the close dialog
     const [notice, setNotice] = useState('');
     useEffect(() => { planningApi.permissions().then(r => setCanClose(Boolean(r.data?.prApprove))).catch(() => {}); }, []);
@@ -108,7 +110,7 @@ export default function ToOrderPage() {
                     ))}</ul>
                 </div>
             )}
-            <PoBomDrops id="po-bom-drops" rows={poDrops} />
+            <PoBomDrops id="po-bom-drops" rows={poDrops} canManage={canManage} onChanged={load} />
             {notice && <p className="mb-3 text-sm font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 whitespace-pre-line">{notice}</p>}
             <div className="flex flex-wrap items-center gap-2 mb-3">
                 <div className="w-72"><SearchInput value={search} onChange={setSearch} placeholder="Item, type, colour, order, requisition" /></div>
@@ -174,16 +176,16 @@ export default function ToOrderPage() {
             {closing && <CloseLinesModal lines={(lines || []).filter(l => (closeSet || stillThere).includes(l.id))} onClose={() => setClosing(false)}
                 defaultReason={closeSet ? "No longer on the order's BOM" : ''}
                 onDone={(r) => {
-                    setClosing(false);
+                    if (!r.skipped.length) setClosing(false);   // something not closed: the popup stays and says why (1 Jan 2027)
                     setPicked(cur => { const n = new Set(cur); r.closed.forEach(x => n.delete(x.id)); return n; });
-                    setNotice(`${r.closed.length} line(s) closed${r.skipped.length ? ` · ${r.skipped.length} not closed:\n${r.skipped.map(x => `${x.pr_no || ''} line ${x.line_no || x.id} — ${x.why}`).join('\n')}` : ''}. Their needs are back on the buy list; the raiser sees them in My work.`);
+                    if (r.closed.length) setNotice(`${r.closed.length} line(s) closed. Anything an order still needs is back on the buy list; the raiser sees it in My work.${r.closed.filter(x => x.kept > 0).map(x => `\n${x.pr_no} line ${x.line_no}: ${fmt(x.left, x.uom)} ${x.uom} closed, ${fmt(x.kept, x.uom)} ${x.uom} stays on ${x.po_nos.join(', ')}`).join('')}`);
                     load();
                 }} />}
         </div>
     );
 }
 
-// Close the ticked lines with a reason (8 Dec 2026)
+// Close the ticked lines with a reason (8 Dec 2026). Of a line partly on a PO only the rest is closed (1 Jan 2027).
 const REASONS = ["No longer on the order's BOM", 'Not needed any more', 'Bought outside 3.0', 'Order before SO3/2026-27/0011 — materials handled outside 3.0', 'Covered from stock'];
 function CloseLinesModal({ lines, onClose, onDone, defaultReason = '' }) {
     const [reason, setReason] = useState(defaultReason);
@@ -191,26 +193,30 @@ function CloseLinesModal({ lines, onClose, onDone, defaultReason = '' }) {
     const [error, setError] = useState('');
     const prs = [...new Set(lines.map(l => l.pr_no))];
     const orders = [...new Set(lines.flatMap(l => l.orders))];
+    const partly = lines.filter(l => l.on_po > 0);
     const go = async () => {
         setBusy(true); setError('');
-        try { const { data } = await planningApi.closePrLines(lines.map(l => l.id), reason.trim()); onDone(data); }
+        try { const { data } = await planningApi.closePrLines(lines.map(l => l.id), reason.trim());
+            if (data.skipped.length) setError(`Not closed:\n${data.skipped.map(x => `${x.pr_no || ''} line ${x.line_no || x.id} — ${x.why}`).join('\n')}`);
+            onDone(data); }
         catch (err) { setError(apiError(err, 'Not closed.')); } finally { setBusy(false); }
     };
     return (
         <Modal title={`Close ${lines.length} line(s)`} onClose={onClose}>
             <div className="space-y-3 max-w-2xl">
-                <p className="text-sm text-slate-600">{lines.length} line(s) from {prs.length} requisition(s){orders.length ? ` · orders ${orders.join(', ')}` : ''}. They come off To order and stop counting as on order. Each need goes back to the planner's buy list, and whoever raised the requisition sees it in My work.</p>
+                <p className="text-sm text-slate-600">{lines.length} line(s) from {prs.length} requisition(s){orders.length ? ` · orders ${orders.join(', ')}` : ''}. They come off To order and stop counting as on order. Anything an order still needs goes back to the planner's buy list, and whoever raised the requisition sees it in My work.</p>
                 <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-lg">
                     <table className="w-full text-xs">
                         <thead className="bg-slate-50 text-slate-500 font-bold uppercase"><tr><th className="px-2 py-1.5 text-left">Item</th><th className="px-2 py-1.5 text-left">Requisition</th><th className="px-2 py-1.5 text-left">Order</th><th className="px-2 py-1.5 text-right">To order</th></tr></thead>
-                        <tbody>{lines.map(l => <tr key={l.id} className="border-t border-slate-100"><td className="px-2 py-1">{l.label}</td><td className="px-2 py-1 whitespace-nowrap">{l.pr_no} · {l.line_no}</td><td className="px-2 py-1">{l.orders.join(', ') || '—'}</td><td className="px-2 py-1 text-right tabular-nums whitespace-nowrap">{fmt(l.remaining, l.uom)} {l.uom}</td></tr>)}</tbody>
+                        <tbody>{lines.map(l => <tr key={l.id} className="border-t border-slate-100"><td className="px-2 py-1">{l.label}</td><td className="px-2 py-1 whitespace-nowrap">{l.pr_no} · {l.line_no}</td><td className="px-2 py-1">{l.orders.join(', ') || '—'}</td><td className="px-2 py-1 text-right tabular-nums whitespace-nowrap">{fmt(l.remaining, l.uom)} {l.uom}{l.on_po > 0 && <span className="block text-[11px] text-slate-500">{fmt(l.on_po, l.uom)} {l.uom} on a PO</span>}</td></tr>)}</tbody>
                         <tfoot><tr className="border-t-2 border-slate-200 bg-slate-50 font-bold"><td className="px-2 py-1.5" colSpan={3}>{lines.length} line(s)</td><td /></tr></tfoot>
                     </table>
                 </div>
+                {partly.length > 0 && <p className="text-sm font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{partly.length} line(s) are partly on a purchase order: that part stays and is received as usual; only the rest shown here is closed.</p>}
                 <div className="flex flex-wrap gap-1.5">{REASONS.map(r => <button key={r} type="button" onClick={() => setReason(r)} className={`px-2.5 py-1 rounded-lg border text-xs font-semibold ${reason === r ? 'border-indigo-600 bg-indigo-50 text-indigo-800' : 'border-slate-300 text-slate-600'}`}>{r}</button>)}</div>
                 <textarea className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" rows={2} maxLength={1000} placeholder="Reason for closing (required)" value={reason} onChange={e => setReason(e.target.value)} />
                 <ErrorBox text={error} />
-                <div className="flex justify-end gap-2"><SecondaryButton onClick={onClose}>Cancel</SecondaryButton><PrimaryButton busy={busy} disabled={busy || !reason.trim()} onClick={go}>Close {lines.length} line(s)</PrimaryButton></div>
+                <div className="flex items-center justify-end gap-2">{!reason.trim() && <span className="text-xs font-semibold text-amber-800">Choose or type a reason first</span>}<SecondaryButton onClick={onClose}>{error ? 'Close window' : 'Cancel'}</SecondaryButton><PrimaryButton busy={busy} disabled={busy || !reason.trim() || !lines.length} onClick={go}>Close {lines.length} line(s)</PrimaryButton></div>
             </div>
         </Modal>
     );
