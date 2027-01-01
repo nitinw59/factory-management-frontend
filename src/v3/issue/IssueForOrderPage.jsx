@@ -56,11 +56,11 @@ export default function IssueForOrderPage() {
         for (const r of i.rolls) { const take = r3(Math.min(r.qty, Math.max(0, left))); next[r.id] = take > 0 ? String(take) : ''; left = r3(left - take); }
         return next;
     });
-    // By metres: one roll's entry, never above the roll nor above what the allocation leaves after the other rolls.
+    // By metres: one roll's entry, never above the roll nor above what the allocation (and the small margin over it, over_ok — 1 Jan 2027) leaves after the other rolls.
     const setMetres = (i, r, raw) => setRolls(prev => {
         if (raw === '') return { ...prev, [r.id]: '' };
         const others = i.rolls.filter(x => x.id !== r.id).reduce((a, x) => a + (Number(prev[x.id]) || 0), 0);
-        const cap = r3(Math.min(r.qty, Math.max(0, roomOf(i) - others)));
+        const cap = r3(Math.min(r.qty, Math.max(0, roomOf(i) + (i.over_ok || 0) - others)));
         const v = Number(raw);
         return { ...prev, [r.id]: Number.isFinite(v) && v > cap ? String(cap) : raw };
     });
@@ -171,7 +171,9 @@ export default function IssueForOrderPage() {
                                 const lots = [...new Set(i.rolls.map(r => r.dye_lot).filter(Boolean))];
                                 const noLot = i.rolls.filter(r => !r.dye_lot).length;
                                 const pct = room > 0 ? Math.min(100, Math.round((picked / room) * 100)) : 0;
-                                const over = picked > room + 1e-9;
+                                const extra = picked > room + 1e-9 ? Math.round((picked - room) * 1000) / 1000 : 0;
+                                const within = extra > 0 && extra <= (i.over_ok || 0) + 1e-9;   // a little over, by metres: allowed (1 Jan 2027)
+                                const over = extra > 0 && !within;
                                 const Chip = ({ label, value, cls = 'text-slate-800' }) => <span className="whitespace-nowrap"><span className="text-slate-500">{label}</span> <b className={`tabular-nums ${cls}`}>{value}</b></span>;
                                 return (
                                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 cursor-pointer hover:bg-slate-50 rounded-xl" onClick={(e) => { if (!e.target.closest('button')) toggle(i.item_id); }}>
@@ -189,7 +191,8 @@ export default function IssueForOrderPage() {
                                         </span>
                                         <span className="ml-auto flex items-center gap-3">
                                             <span className="w-52">
-                                                <span className={`block text-xs font-bold text-right whitespace-nowrap ${over ? 'text-rose-700' : 'text-slate-800'}`}>picked {fmtN(picked)} of {fmtN(room)} {i.uom}</span>
+                                                <span className={`block text-xs font-bold text-right whitespace-nowrap ${over ? 'text-rose-700' : within ? 'text-amber-700' : 'text-slate-800'}`}>picked {fmtN(picked)} of {fmtN(room)} {i.uom}</span>
+                                                {within && <span className="block text-xs text-right text-amber-700">{fmtN(extra)} {i.uom} over, from free stock</span>}
                                                 <span className="mt-1 block h-1.5 w-full rounded bg-slate-200"><span className={`block h-1.5 rounded ${over ? 'bg-rose-500' : 'bg-indigo-500'}`} style={{ width: `${pct}%` }} /></span>
                                             </span>
                                             {!i.by_metres && i.rolls.length > 0 && <button type="button" className="text-xs text-indigo-700 font-semibold hover:underline" onClick={() => setRolls({ ...rolls, ...Object.fromEntries(i.rolls.map(r => [r.id, true])) })}>tick all</button>}

@@ -8,22 +8,30 @@
 //     the next visit, or the slip is closed and they stay in the store, held for the order.
 // No refusing and no mixed-lot question: a roll not wanted is simply not taken; lots are kept apart at the lay.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, PackageCheck, ScanLine, CheckSquare, Square } from 'lucide-react';
+import { PackageCheck, ScanLine, CheckSquare, Square } from 'lucide-react';
 import Modal from '../../shared/Modal';
 import { materialIssueApi } from '../api/materialIssueApi';
 import { apiError } from '../api/mastersApi';
 import { PrimaryButton, SecondaryButton, Field, inputCls } from '../components/ui';
 import { useWedgeScanner, feedback } from '../production/scanShared';
-import { groupByType, coloursText, fmtN, unitsText, when, widthText } from './issuePrint';
+import { groupByType, unitsText, when } from './issuePrint';
 
+// The parts shared by the two pages that pick (2 Jan 2027): the ticks, the toolbar and the hand-over bar. Each page lists the rolls
+// in its own table — the order's (ReceiveFabricTable) and the slip's (SlipFabricTable).
 const lotKey = (p) => `${(p.dye_lot || '').trim()}|${p.shade_group || ''}`;
-const lotName = (p) => (p.dye_lot && p.dye_lot.trim()) || '(no lot)';
-const sumQty = (list) => list.reduce((a, p) => a + (Number(p.qty) || 0), 0);
-const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+export const lotName = (p) => (p.dye_lot && p.dye_lot.trim()) || '(no lot)';
+export const sumQty = (list) => list.reduce((a, p) => a + (Number(p.qty) || 0), 0);
+export const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-// rows: rolls waiting { roll_id, code, roll_no, dye_lot, shade_group, width, width_unit, location, qty, uom, item_id, label, issue_no }
-// meta: { item_colours, item_roles } · need: { [item_id]: { required, taken, lots_at_cutting } } · saved: [{ roll_id, updated_at, user_name }]
-export default function PickRolls({ orderId, issueId, rows, meta, need, saved, showSlip, onPicked }) {
+export const lotsOf = (list) => {
+    const m = new Map();
+    for (const p of list) { const k = lotKey(p); if (!m.has(k)) m.set(k, { key: k, lot: lotName(p), band: p.shade_group, rows: [] }); m.get(k).rows.push(p); }
+    return [...m.values()].sort((a, b) => a.lot.localeCompare(b.lot, undefined, { numeric: true }) || String(a.band || '').localeCompare(String(b.band || '')));
+};
+export const pickBtn = 'px-2.5 py-1 rounded-lg text-xs font-bold border disabled:opacity-40';
+
+// The ticks, their saving, the scanner and the filter. enabled: false → nothing to pick (the scanner stays quiet).
+export function usePicking({ orderId, issueId, rows, saved, showSlip, enabled = true }) {
     const byId = useMemo(() => new Map(rows.map(p => [p.roll_id, p])), [rows]);
     const [ticked, setTicked] = useState(() => new Set((saved || []).map(d => d.roll_id).filter(id => byId.has(id))));
     const lastSaved = (saved || []).reduce((a, d) => (!a || new Date(d.updated_at) > new Date(a.updated_at) ? d : a), null);
@@ -33,10 +41,6 @@ export default function PickRolls({ orderId, issueId, rows, meta, need, saved, s
     const [filter, setFilter] = useState('all');
     const [scanned, setScanned] = useState(() => new Set());
     const [scanMsg, setScanMsg] = useState(null);
-    const [confirm, setConfirm] = useState(false);
-    const [note, setNote] = useState('');
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState('');
 
     // saved a second after the last change (only a real change)
     const key = (set) => [...set].sort().join(',');
@@ -63,32 +67,21 @@ export default function PickRolls({ orderId, issueId, rows, meta, need, saved, s
         setScanned(prev => new Set(prev).add(p.roll_id));
         set([p.roll_id], true); feedback('success');
         setScanMsg({ ok: true, text: `Roll ${p.roll_no} ticked · lot ${lotName(p)}${showSlip ? ` · ${p.issue_no}` : ''}.` });
-    }, true);
+    }, enabled);
 
-    const types = useMemo(() => groupByType(meta, rows), [meta, rows]);
-    const lotsOf = (list) => {
-        const m = new Map();
-        for (const p of list) { const k = lotKey(p); if (!m.has(k)) m.set(k, { key: k, lot: lotName(p), band: p.shade_group, rows: [] }); m.get(k).rows.push(p); }
-        return [...m.values()].sort((a, b) => a.lot.localeCompare(b.lot, undefined, { numeric: true }) || String(a.band || '').localeCompare(String(b.band || '')));
-    };
     const visible = (p) => filter === 'all' || (filter === 'ticked' && ticked.has(p.roll_id)) || (filter === 'open' && !ticked.has(p.roll_id)) || (filter === 'unscanned' && !scanned.has(p.roll_id));
     const nOn = (list) => list.filter(p => ticked.has(p.roll_id)).length;
     const chip = (list) => { const n = nOn(list); return n === list.length ? <span className="text-xs font-bold text-emerald-700">✓ all taken</span> : n ? <span className="text-xs font-bold text-emerald-700">{n} of {list.length} taken</span> : <span className="text-xs text-slate-400">none taken</span>; };
     const all = rows.map(p => p.roll_id);
     const picked = rows.filter(p => ticked.has(p.roll_id));
     const toggle = (k) => setOpen(prev => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n; });
-    const btn = 'px-2.5 py-1 rounded-lg text-xs font-bold border disabled:opacity-40';
+    return { ticked, set, all, picked, nOn, chip, visible, filter, setFilter, open, toggle, scanned, scanMsg, savedAt, saveErr };
+}
 
-    const handOver = async () => {
-        setBusy(true); setError('');
-        try {
-            const res = await materialIssueApi.pickup({ order_id: orderId, roll_ids: picked.map(p => p.roll_id), note: note.trim() || undefined });
-            setConfirm(false); onPicked(res.data);
-        } catch (err) { setError(apiError(err, 'The rolls could not be handed over.')); setConfirm(false); } finally { setBusy(false); }
-    };
-
+export function PickToolbar({ p }) {
+    const { all, picked, set, filter, setFilter, scanned, scanMsg, savedAt } = p;
     return (
-        <div className="mt-2">
+        <>
             <div className="flex flex-wrap items-center gap-2 mb-2">
                 <SecondaryButton onClick={() => set(all, true)} disabled={picked.length === all.length}><CheckSquare size={14} /> Take all ({all.length})</SecondaryButton>
                 <SecondaryButton onClick={() => set(all, false)} disabled={!picked.length}><Square size={14} /> Clear</SecondaryButton>
@@ -101,88 +94,35 @@ export default function PickRolls({ orderId, issueId, rows, meta, need, saved, s
             </div>
             {scanMsg && <p className={`mb-2 text-sm font-semibold rounded-lg px-3 py-2 border ${scanMsg.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-800'}`}>{scanMsg.text}</p>}
             {savedAt?.resumed && <p className="mb-2 text-xs text-slate-600 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5">Carrying on from the picking saved {savedAt.by ? `by ${savedAt.by} ` : ''}{when(savedAt.at)}.</p>}
+        </>
+    );
+}
 
-            {types.map(t => (
-                <div key={t.key} className="mb-3">
-                    {types.length > 1 && <p className="text-xs font-black uppercase tracking-wider text-slate-500 mb-1">{t.label}</p>}
-                    {t.fabrics.map(g => {
-                        const fc = need?.[g.key];
-                        const uom = g.rows[0]?.uom || '';
-                        const takeQty = sumQty(g.rows.filter(p => ticked.has(p.roll_id)));
-                        const after = fc ? fc.taken + takeQty : null;
-                        const gap = fc && fc.required ? after - fc.required : null;
-                        const ids = g.rows.map(p => p.roll_id);
-                        const lots = lotsOf(g.rows);
-                        const n = nOn(g.rows);
-                        return (
-                            <section key={g.key} className="bg-white border border-slate-200 rounded-xl mb-2 overflow-x-auto">
-                                <div className="px-3 py-2 bg-indigo-50/70 border-b border-slate-200 flex flex-wrap items-center gap-x-3 gap-y-1">
-                                    <div className="min-w-0">
-                                        <p className="font-black text-slate-900">{g.label}</p>
-                                        <p className="text-xs text-slate-600">{coloursText(g)} · {plural(g.rows.length, 'roll')} waiting · {fmtN(sumQty(g.rows))} {uom} · {plural(lots.length, 'lot')}</p>
-                                    </div>
-                                    <span className="ml-auto flex items-center gap-2">
-                                        {chip(g.rows)}
-                                        <button type="button" className={`${btn} border-emerald-300 text-emerald-800 bg-white hover:bg-emerald-50`} disabled={n === ids.length} onClick={() => set(ids, true)}>Take fabric</button>
-                                        <button type="button" className={`${btn} border-slate-300 text-slate-600 bg-white hover:bg-slate-50`} disabled={!n} onClick={() => set(ids, false)}>Clear</button>
-                                    </span>
-                                    {fc && (
-                                        <p className="basis-full text-xs text-slate-700 tabular-nums">
-                                            Order needs <b>{fmtN(fc.required)} {uom}</b> · at cutting already <b>{fmtN(fc.taken)}</b>{fc.lots_at_cutting?.length ? ` (lot ${fc.lots_at_cutting.map(l => l.lot).join(', ')})` : ''} · taking now <b>{fmtN(takeQty)}</b>
-                                            {gap != null && <span className={`ml-1 font-bold ${gap < -0.0005 ? 'text-amber-700' : 'text-emerald-700'}`}>→ {gap < -0.0005 ? `${fmtN(-gap)} ${uom} still to come after this` : gap > 0.0005 ? `${fmtN(gap)} ${uom} over the need` : 'covers the need'}</span>}
-                                        </p>
-                                    )}
-                                </div>
-                                <table className="w-full text-sm min-w-[760px]">
-                                    <tbody>
-                                        {lots.map(L => {
-                                            const lk = `${g.key}|${L.key}`;
-                                            const lids = L.rows.map(p => p.roll_id);
-                                            const ln = nOn(L.rows);
-                                            const shown = L.rows.filter(visible);
-                                            const isOpen = open.has(lk) || filter !== 'all';
-                                            if (filter !== 'all' && !shown.length) return null;
-                                            const slips = [...new Set(L.rows.map(p => p.issue_no).filter(Boolean))];
-                                            return [
-                                                <tr key={lk} className={`border-t border-slate-200 ${ln === L.rows.length ? 'bg-emerald-50/60' : 'bg-slate-50'}`}>
-                                                    <td className="px-3 py-2 w-8"><button type="button" onClick={() => toggle(lk)} className="text-slate-500 hover:text-indigo-700" aria-label={isOpen ? 'Fold the rolls' : 'Show the rolls'}>{isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</button></td>
-                                                    <td className="px-2 py-2"><b className="text-slate-900">Lot {L.lot}</b>{L.band && <span className="ml-2 text-xs font-semibold text-slate-600">band {L.band}</span>}
-                                                        {showSlip && slips.length > 0 && <span className="block text-[11px] text-slate-500">{slips.join(', ')}</span>}</td>
-                                                    <td className="px-2 py-2 text-right tabular-nums text-xs text-slate-600 whitespace-nowrap">{plural(L.rows.length, 'roll')}{widthText(L.rows) ? ` · ${widthText(L.rows)}` : ''}</td>
-                                                    <td className="px-2 py-2 text-right tabular-nums font-bold whitespace-nowrap">{fmtN(sumQty(L.rows))} {uom}</td>
-                                                    <td className="px-2 py-2 whitespace-nowrap">{chip(L.rows)}</td>
-                                                    <td className="px-3 py-2 text-right whitespace-nowrap">
-                                                        <button type="button" className={`${btn} mr-1 border-emerald-300 text-emerald-800 bg-white hover:bg-emerald-50`} disabled={ln === lids.length} onClick={() => set(lids, true)}>Take lot</button>
-                                                        <button type="button" className={`${btn} border-slate-300 text-slate-600 bg-white hover:bg-slate-50`} disabled={!ln} onClick={() => set(lids, false)}>Clear</button>
-                                                    </td>
-                                                </tr>,
-                                                ...(isOpen ? shown.map(p => {
-                                                    const on = ticked.has(p.roll_id);
-                                                    return (
-                                                        <tr key={p.roll_id} className={`border-t border-slate-100 text-sm cursor-pointer ${on ? 'bg-emerald-50/40' : 'hover:bg-slate-50'}`} onClick={() => set([p.roll_id], !on)}>
-                                                            <td className="px-3 py-1.5"><input type="checkbox" checked={on} onChange={() => set([p.roll_id], !on)} onClick={e => e.stopPropagation()} aria-label={`Take roll ${p.roll_no}`} /></td>
-                                                            <td className="px-2 py-1.5 pl-6"><span className="font-semibold">Roll {p.roll_no}</span>{scanned.has(p.roll_id) && <span className="ml-2 text-[11px] font-bold text-indigo-700">scanned</span>}<span className="block text-xs text-slate-500">{p.location || 'no location'}{showSlip && p.issue_no ? ` · ${p.issue_no}` : ''}</span></td>
-                                                            <td className="px-2 py-1.5 text-right text-xs tabular-nums text-slate-600">{p.width ? `${fmtN(p.width)}${p.width_unit || ''}` : ''}</td>
-                                                            <td className="px-2 py-1.5 text-right tabular-nums whitespace-nowrap">{fmtN(p.qty)} {p.uom}</td>
-                                                            <td className="px-2 py-1.5 text-xs">{on ? <span className="font-semibold text-emerald-700">Taking</span> : <span className="text-slate-400">stays</span>}</td>
-                                                            <td />
-                                                        </tr>
-                                                    );
-                                                }) : []),
-                                            ];
-                                        })}
-                                    </tbody>
-                                    <tfoot className="border-t-2 border-slate-200 bg-slate-50 text-xs font-black text-slate-700">
-                                        <tr><td /><td className="px-2 py-1.5">Total · {plural(lots.length, 'lot')}</td><td className="px-2 py-1.5 text-right tabular-nums">{plural(g.rows.length, 'roll')}</td><td className="px-2 py-1.5 text-right tabular-nums whitespace-nowrap">{fmtN(sumQty(g.rows))} {uom}</td><td className="px-2 py-1.5">{chip(g.rows)}</td><td /></tr>
-                                    </tfoot>
-                                </table>
-                            </section>
-                        );
-                    })}
-                </div>
-            ))}
+// The hand-over: one bar at the bottom of the screen, then one confirmation.
+export function HandOverBar({ p, orderId, rows, meta, showSlip, onPicked }) {
+    const { all, picked, ticked, savedAt, saveErr } = p;
+    const types = useMemo(() => groupByType(meta, rows), [meta, rows]);
+    const [confirm, setConfirm] = useState(false);
+    const [note, setNote] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    // index.css hides the body's sideways overflow, which makes the body its own scroll box, so nothing on the page can stick. "clip"
+    // cuts the overflow the same way without that; only while this bar is on the page.
+    useEffect(() => {
+        const was = document.body.style.overflowX;
+        document.body.style.overflowX = 'clip';
+        return () => { document.body.style.overflowX = was; };
+    }, []);
+    const handOver = async () => {
+        setBusy(true); setError('');
+        try {
+            const res = await materialIssueApi.pickup({ order_id: orderId, roll_ids: picked.map(p => p.roll_id), note: note.trim() || undefined });
+            setConfirm(false); onPicked(res.data);
+        } catch (err) { setError(apiError(err, 'The rolls could not be handed over.')); setConfirm(false); } finally { setBusy(false); }
+    };
 
-            {/* hand over — stays at the bottom of the screen */}
+    return (
+        <>
             <div className="sticky bottom-0 z-10 bg-white/95 backdrop-blur border border-indigo-200 rounded-xl p-3 pr-20 shadow-lg space-y-2">
                 {error && <p className="text-sm font-semibold text-rose-700">{error}</p>}
                 <div className="flex flex-wrap items-center gap-3">
@@ -211,6 +151,6 @@ export default function PickRolls({ orderId, issueId, rows, meta, need, saved, s
                     </div>
                 </Modal>
             )}
-        </div>
+        </>
     );
 }

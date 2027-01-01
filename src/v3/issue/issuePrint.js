@@ -58,7 +58,7 @@ export const groupByColour = (s, rows) => {
 };
 // By fabric type (23 Nov 2026, owner on /v3/material-issue/issues/55: "instead of summary by colors group by fabric type" → shell or
 // pocketing): the fabric's use on the order's BOM (s.item_roles), then each fabric inside it by name, its garment colours as detail.
-const TYPE_LABEL = { SHELL: 'Shell fabric', CONTRAST: 'Contrast fabric', POCKETING: 'Pocketing fabric', LINING: 'Lining fabric', OTHER: 'Other fabric' };
+export const TYPE_LABEL = { SHELL: 'Shell fabric', CONTRAST: 'Contrast fabric', POCKETING: 'Pocketing fabric', LINING: 'Lining fabric', OTHER: 'Other fabric' };
 const TYPE_RANK = ['SHELL', 'CONTRAST', 'POCKETING', 'LINING', 'OTHER'];
 export const groupByType = (s, rows) => {
     const m = new Map();

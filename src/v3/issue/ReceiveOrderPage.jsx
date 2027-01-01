@@ -1,24 +1,27 @@
 // Cutting → Fabric to receive → one order (17 Dec 2026, migration 130). The cutting manager at the fabric store:
-//   - "Fabric yet to receive": per fabric the order's need, what cutting has taken, what is on slips waiting, what is still to come
-//     from the store — with Ping fabric store (owner: "ping button which on click send message to fabric store manager in sales
-//     order chatbox"): a message on the order's chat tagging the fabric store managers, once an hour per order;
-//   - "Fabric issued so far": the lots at cutting, the slips and the pickups (each with its pickup note) — never a blank page;
-//   - the rolls waiting on the order's slips, to pick and hand to cutting in one pickup (PickRolls);
-//   - each slip still open can be closed (store or cutting): its rolls not taken stay in the store, held for the order.
+//   - a strip of four figures: what the order needs, what is at cutting, what is ready to pick, what the store has still to issue —
+//     with Ping fabric store (owner: "ping button which on click send message to fabric store manager in sales order chatbox"): a
+//     message on the order's chat tagging the fabric store managers, once an hour per order;
+//   - one fabric table (ReceiveFabricTable, 2 Jan 2027): each fabric once, its lots at cutting and the rolls to pick inside its row;
+//   - the slips (each open one can be closed by store or cutting: its rolls not taken stay in the store, held for the order) and the
+//     pickups (each with its pickup note), side by side;
+//   - the hand-over bar at the bottom: the ticked rolls go to cutting in one pickup.
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, BellRing, FileDown, Info, Lock, MessageSquare } from 'lucide-react';
+import { ArrowLeft, BellRing, FileDown, Lock, MessageSquare } from 'lucide-react';
 import { materialIssueApi } from '../api/materialIssueApi';
 import { apiError } from '../api/mastersApi';
 import { SecondaryButton, ErrorBox, Loading } from '../components/ui';
 import { fmtDate } from '../salesOrders/SalesOrderStatusBadge';
 import { loadLetterhead } from '../components/letterhead';
 import OrderChat from '../components/OrderChat';
-import PickRolls from './PickRolls';
+import ReceiveFabricTable from './ReceiveFabricTable';
 import CloseSlipDialog from './CloseSlipDialog';
-import { STATUS, fmtN, unitsText, when, exportPickupNote } from './issuePrint';
+import { STATUS, unitsText, when, exportPickupNote } from './issuePrint';
 
-const TH = 'px-3 py-2';
+const TH = 'px-2.5 py-2';
+const HEAD = 'bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider';
+const FOOT = 'bg-slate-50 border-t-2 border-slate-200 font-black';
 const hhmm = (d) => new Date(d).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
 const sumBy = (list, f) => { const m = new Map(); for (const x of list) m.set(x.uom, (m.get(x.uom) || 0) + (Number(f(x)) || 0)); return [...m.entries()].map(([uom, qty]) => ({ uom, qty })); };
 
@@ -49,10 +52,21 @@ export default function ReceiveOrderPage() {
             if (err?.response?.data?.last_ping) setD(x => ({ ...x, last_ping: err.response.data.last_ping }));
         } finally { setPingBusy(false); }
     };
-    const need = Object.fromEntries(d.fabrics.map(f => [f.item_id, { required: f.required, taken: f.taken, lots_at_cutting: f.lots_at_cutting }]));
-    const open = d.slips.filter(s => s.status === 'SUBMITTED');
-    const history = d.slips.filter(s => s.taken > 0 || s.status !== 'SUBMITTED');
-    const lotsAt = d.fabrics.filter(f => f.lots_at_cutting.length);
+    const canPick = d.pickups_ready && d.can.pick && d.pending.length > 0;
+    const openSlips = d.slips.filter(x => x.status === 'SUBMITTED').length;
+    const atCutting = sumBy(d.fabrics, f => f.taken);
+    const needed = sumBy(d.fabrics, f => f.required);
+    const pct = needed.length === 1 && atCutting.length === 1 && needed[0].qty > 0 ? Math.floor((atCutting[0].qty / needed[0].qty) * 100) : null;
+    const rollsAt = d.fabrics.reduce((n, f) => n + f.lots_at_cutting.reduce((m, l) => m + l.rolls, 0), 0);
+    const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    const notePdf = (id) => printPickup(id).catch(err => setError(apiError(err, 'The pickup note could not be made.')));
+    const tile = (label, value, sub, cls = 'text-slate-900', extra = null) => (
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3">
+            <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">{label}</p>
+            <p className={`text-xl font-black tabular-nums ${cls}`}>{value}</p>
+            <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-slate-500">{sub}</p>{extra}</div>
+        </div>
+    );
 
     return (
         <div>
@@ -71,97 +85,62 @@ export default function ReceiveOrderPage() {
                 </div>
             )}
 
-            <div className="space-y-3 mb-3">
-                {/* 1. Yet to receive + ping */}
-                <section className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
-                    <div className="px-4 pt-3 flex flex-wrap items-start gap-2">
-                        <div className="mr-auto"><p className="font-black text-slate-800 flex items-center gap-1.5"><Info size={15} className="text-indigo-600" /> Fabric yet to receive</p>
-                            <p className="text-xs text-slate-500">The order's need, what cutting has, what waits on slips, and what the store has still to issue.</p></div>
-                        {d.can.ping && owed.length > 0 && (
-                            <SecondaryButton onClick={ping} disabled={pingBusy || resting} title={resting ? `Pinged at ${hhmm(lp.created_at)} — again after ${hhmm(lp.next_at)}` : 'Message the fabric store managers on this order\'s chat'}><BellRing size={14} /> Ping fabric store</SecondaryButton>
-                        )}
-                    </div>
-                    {(lp || pinged) && (
-                        <p className="mx-4 mt-2 text-xs rounded-lg border border-indigo-100 bg-indigo-50/60 px-3 py-1.5 text-slate-700">
-                            <MessageSquare size={12} className="inline -mt-0.5 mr-1 text-indigo-600" />
-                            {pinged ? <>Sent on the order chat{pinged.tagged.length ? `, tagged ${pinged.tagged.join(', ')}` : ' (no fabric store manager to tag)'}.</> : <>Last ping by {lp.user_name || '—'} at {when(lp.created_at)}.</>}
-                            {resting && <span className="text-slate-500"> Ping again after {hhmm(lp.next_at)}.</span>}
-                        </p>
-                    )}
-                    <table className="w-full text-sm min-w-[760px] mt-2">
-                        <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider"><tr><th className={TH}>Fabric</th><th className={`${TH} text-right`}>Order needs</th><th className={`${TH} text-right`}>At cutting</th><th className={`${TH} text-right`}>On slips</th><th className={`${TH} text-right`}>Still to come</th></tr></thead>
-                        <tbody>
-                            {d.fabrics.length === 0 && <tr><td colSpan={5} className="px-4 py-6 text-center text-slate-400">No fabric on this order's BOM.</td></tr>}
-                            {d.fabrics.map(f => (
-                                <tr key={f.item_id} className="border-t border-slate-100">
-                                    <td className={TH}><span className="font-semibold text-slate-800">{f.label}</span><span className="block text-xs text-slate-500">{f.role.toLowerCase()}{f.colours.length ? ` · ${f.colours.length <= 3 ? f.colours.join(', ') : `${f.colours.length} colours`}` : ''}</span></td>
-                                    <td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{fmtN(f.required)} {f.uom}</td>
-                                    <td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{fmtN(f.taken)}</td>
-                                    <td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{f.pending ? <>{fmtN(f.pending)}<span className="block text-[11px] text-slate-500">{f.pending_rolls} roll{f.pending_rolls === 1 ? '' : 's'}</span></> : '—'}</td>
-                                    <td className={`${TH} text-right tabular-nums whitespace-nowrap font-bold ${f.still_to_come > 0.0005 ? 'text-amber-700' : 'text-emerald-700'}`}>{f.still_to_come > 0.0005 ? `${fmtN(f.still_to_come)} ${f.uom}` : '✓'}</td>
-                                </tr>
-                            ))}
-                        </tbody>
-                        {d.fabrics.length > 0 && <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-black"><tr><td className={TH}>Total · {d.fabrics.length} fabric{d.fabrics.length === 1 ? '' : 's'}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{unitsText(sumBy(d.fabrics, f => f.required))}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{unitsText(sumBy(d.fabrics, f => f.taken))}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{unitsText(sumBy(d.fabrics.filter(f => f.pending), f => f.pending))}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{owed.length ? unitsText(sumBy(owed, f => f.still_to_come)) : '✓'}</td></tr></tfoot>}
-                    </table>
-                    {owed.length > 0 && !d.pending.length && <p className="px-4 py-2 text-xs text-amber-800">Nothing is on a slip for you yet — the store has not issued this fabric. Ping the store to ask for it.</p>}
-                </section>
-
-                {/* 2. Issued so far */}
-                <section className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
-                    <div className="px-4 pt-3"><p className="font-black text-slate-800 flex items-center gap-1.5"><Info size={15} className="text-indigo-600" /> Fabric issued so far</p>
-                        <p className="text-xs text-slate-500">What cutting has taken, lot by lot, and every slip and pickup of this order.</p></div>
-                    {!history.length && !d.pickups.length ? <p className="px-4 py-3 text-sm text-slate-400">Nothing issued to cutting yet.</p> : (
-                        <>
-                            {lotsAt.length > 0 && (
-                                <table className="w-full text-sm min-w-[480px] mt-2">
-                                    <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider"><tr><th className={TH}>At cutting</th><th className={TH}>Dye lots</th><th className={`${TH} text-right`}>Rolls</th><th className={`${TH} text-right`}>Qty</th></tr></thead>
-                                    <tbody>{lotsAt.map(f => <tr key={f.item_id} className="border-t border-slate-100"><td className={TH}>{f.label}</td><td className={`${TH} text-xs`}>{f.lots_at_cutting.map(l => `${l.lot} (${l.rolls})`).join(', ')}</td><td className={`${TH} text-right tabular-nums`}>{f.lots_at_cutting.reduce((a, l) => a + l.rolls, 0)}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{fmtN(f.lots_at_cutting.reduce((a, l) => a + l.qty, 0))} {f.uom}</td></tr>)}</tbody>
-                                    <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-black"><tr><td className={TH} colSpan={2}>Total</td><td className={`${TH} text-right tabular-nums`}>{lotsAt.reduce((a, f) => a + f.lots_at_cutting.reduce((b, l) => b + l.rolls, 0), 0)}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{unitsText(lotsAt.map(f => ({ uom: f.uom, qty: f.lots_at_cutting.reduce((b, l) => b + l.qty, 0) })))}</td></tr></tfoot>
-                                </table>
-                            )}
-                            {d.pickups.length > 0 && (
-                                <table className="w-full text-sm min-w-[480px] mt-3">
-                                    <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider"><tr><th className={TH}>Pickup</th><th className={TH}>Taken by</th><th className={`${TH} text-right`}>Rolls</th><th className={`${TH} text-right`}>Qty</th><th /></tr></thead>
-                                    <tbody>{d.pickups.map(k => <tr key={k.id} className="border-t border-slate-100"><td className={TH}><b>{k.pickup_no}</b><span className="block text-xs text-slate-500">{k.slips.join(', ')}</span></td><td className={`${TH} text-xs`}>{k.picked_by_name || '—'}<span className="block text-slate-500">{when(k.picked_at)}</span></td><td className={`${TH} text-right tabular-nums`}>{k.rolls}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{unitsText(k.units)}</td><td className={`${TH} text-right`}><button type="button" onClick={() => printPickup(k.id).catch(err => setError(apiError(err, 'The pickup note could not be made.')))} className="text-xs font-semibold text-indigo-700 hover:underline whitespace-nowrap">Note PDF</button></td></tr>)}</tbody>
-                                    <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-black"><tr><td className={TH} colSpan={2}>Total · {d.pickups.length} pickup{d.pickups.length === 1 ? '' : 's'}</td><td className={`${TH} text-right tabular-nums`}>{d.pickups.reduce((a, k) => a + k.rolls, 0)}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{unitsText(d.pickups.flatMap(k => k.units))}</td><td /></tr></tfoot>
-                                </table>
-                            )}
-                            <table className="w-full text-sm min-w-[480px] mt-3">
-                                <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider"><tr><th className={TH}>Slip</th><th className={TH}>Status</th><th className={`${TH} text-right`}>Rolls taken</th><th className={`${TH} text-right`}>Qty taken</th></tr></thead>
-                                <tbody>{d.slips.map(s => { const b = STATUS[s.status] || {}; return <tr key={s.id} className="border-t border-slate-100"><td className={TH}><Link to={`/v3/material-issue/issues/${s.id}`} className="font-semibold text-indigo-700 hover:underline">{s.issue_no}</Link><span className="block text-xs text-slate-500">{s.submitted_by_name || ''}{s.submitted_at ? ` · ${when(s.submitted_at)}` : ''}</span></td><td className={`${TH} text-xs`}><span className={`inline-block font-black px-1.5 py-0.5 rounded border ${s.status === 'SUBMITTED' && s.taken ? 'bg-sky-50 text-sky-800 border-sky-300' : b.cls || ''}`}>{s.status === 'SUBMITTED' && s.taken ? 'Partly taken' : b.label || s.status}</span>{s.pending > 0 && <span className="block text-amber-700">{s.pending} waiting</span>}{s.left_rolls > 0 && <span className="block text-slate-500">{s.left_rolls} left in store</span>}{s.refused > 0 && <span className="block text-rose-700">{s.refused} refused</span>}</td><td className={`${TH} text-right tabular-nums`}>{s.taken}/{s.planned || s.taken}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{s.taken ? unitsText(s.taken_units) : '—'}</td></tr>; })}</tbody>
-                                <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-black"><tr><td className={TH} colSpan={2}>Total · {d.slips.length} slip{d.slips.length === 1 ? '' : 's'}</td><td className={`${TH} text-right tabular-nums`}>{d.slips.reduce((a, s) => a + s.taken, 0)}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{unitsText(d.slips.flatMap(s => s.taken_units))}</td></tr></tfoot>
-                            </table>
-                        </>
-                    )}
-                </section>
+            {/* 1. Where the order stands */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
+                {tile('Order needs', unitsText(needed), plural(d.fabrics.length, 'fabric'))}
+                {tile('At cutting', unitsText(atCutting), `${plural(rollsAt, 'roll')}${pct != null ? ` · ${pct} % of the need` : ''}`, 'text-emerald-700')}
+                {tile('Ready to pick', d.pending.length ? unitsText(d.pending) : '—', d.pending.length ? `${plural(d.pending.length, 'roll')} on ${plural(openSlips, 'slip')}` : 'no rolls waiting', 'text-indigo-700')}
+                {tile('Store still to issue', owed.length ? unitsText(sumBy(owed, f => f.still_to_come)) : '✓', owed.length ? plural(owed.length, 'fabric') : 'nothing', owed.length ? 'text-amber-700' : 'text-emerald-700',
+                    d.can.ping && owed.length > 0 && <SecondaryButton onClick={ping} disabled={pingBusy || resting} title={resting ? `Pinged at ${hhmm(lp.created_at)} — again after ${hhmm(lp.next_at)}` : 'Message the fabric store managers on this order\'s chat'}><BellRing size={14} /> Ping fabric store</SecondaryButton>)}
             </div>
-
-            {/* 3. Open slips */}
-            {open.length > 0 && (
-                <section className="bg-white border border-slate-200 rounded-xl px-4 py-3 mb-3">
-                    <p className="font-black text-slate-800 mb-1">Slips waiting for cutting</p>
-                    <div className="flex flex-wrap gap-2">
-                        {open.map(s => (
-                            <span key={s.id} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-1.5 text-sm">
-                                <Link to={`/v3/material-issue/issues/${s.id}`} className="font-semibold text-indigo-700 hover:underline">{s.issue_no}</Link>
-                                <span className="text-xs text-slate-500">{s.pending} waiting{s.taken ? ` · ${s.taken} taken` : ''}</span>
-                                {d.can.close && d.pickups_ready && <button type="button" onClick={() => setClosing(s)} className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-rose-700"><Lock size={12} /> Close…</button>}
-                            </span>
-                        ))}
-                    </div>
-                </section>
+            {(lp || pinged) && (
+                <p className="mb-3 text-xs rounded-lg border border-indigo-100 bg-indigo-50/60 px-3 py-1.5 text-slate-700">
+                    <MessageSquare size={12} className="inline -mt-0.5 mr-1 text-indigo-600" />
+                    {pinged ? <>Sent on the order chat{pinged.tagged.length ? `, tagged ${pinged.tagged.join(', ')}` : ' (no fabric store manager to tag)'}.</> : <>Last ping by {lp.user_name || '—'} at {when(lp.created_at)}.</>}
+                    {resting && <span className="text-slate-500"> Ping again after {hhmm(lp.next_at)}.</span>}
+                </p>
             )}
 
-            {/* 4. Pick */}
-            {d.pending.length > 0 && d.pickups_ready && d.can.pick && (
-                <>
-                    <p className="my-2 text-sm font-semibold text-slate-700">Rolls waiting at the store — tick what you take now (a roll, a lot, a whole fabric, or scan the label), then hand them to cutting.</p>
-                    <PickRolls key={d.pending.map(p => p.roll_id).join(',')} orderId={orderId} rows={d.pending} meta={d} need={need} saved={d.picks} showSlip={open.length > 1}
-                        onPicked={(res) => { setDone(res); window.scrollTo({ top: 0, behavior: 'smooth' }); load(); }} />
-                </>
-            )}
-            {d.pending.length > 0 && d.pickups_ready && !d.can.pick && <p className="my-2 text-sm text-slate-600">{d.pending.length} roll{d.pending.length === 1 ? '' : 's'} waiting at the store for the cutting manager to pick.</p>}
+            {/* 2. The fabrics, with the rolls to pick; 3. the slips and pickups; then the hand-over bar */}
+            <ReceiveFabricTable key={d.pending.map(p => p.roll_id).join(',')} d={d} orderId={orderId} canPick={canPick} showSlip={openSlips > 1}
+                onPicked={(res) => { setDone(res); window.scrollTo({ top: 0, behavior: 'smooth' }); load(); }}>
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 mb-3 items-start">
+                    <section className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+                        <p className="px-3 py-2 font-black text-slate-800">Slips from the store</p>
+                        {!d.slips.length ? <p className="px-3 pb-3 text-sm text-slate-400">No slip yet.</p> : (
+                            <table className="w-full text-sm min-w-[480px]">
+                                <thead className={HEAD}><tr><th className={TH}>Slip</th><th className={TH}>Status</th><th className={`${TH} text-right`}>Rolls</th><th className={`${TH} text-right`}>Taken</th><th aria-label="Close" /></tr></thead>
+                                <tbody>{d.slips.map(s => { const b = STATUS[s.status] || {}; const part = s.status === 'SUBMITTED' && s.taken > 0; return (
+                                    <tr key={s.id} className="border-t border-slate-100">
+                                        <td className={TH}><Link to={`/v3/material-issue/issues/${s.id}`} className="font-semibold text-indigo-700 hover:underline whitespace-nowrap">{s.issue_no}</Link><span className="block text-xs text-slate-500">{s.submitted_by_name || ''}</span>{s.submitted_at && <span className="block text-xs text-slate-500 whitespace-nowrap">{when(s.submitted_at)}</span>}</td>
+                                        <td className={`${TH} text-xs`}><span className={`inline-block font-black px-1.5 py-0.5 rounded border whitespace-nowrap ${part ? 'bg-sky-50 text-sky-800 border-sky-300' : b.cls || ''}`}>{part ? 'Partly taken' : b.label || s.status}</span>{s.pending > 0 && <span className="block text-amber-700">{s.pending} waiting</span>}{s.left_rolls > 0 && <span className="block text-slate-500">{s.left_rolls} left in store</span>}{s.refused > 0 && <span className="block text-rose-700">{s.refused} refused</span>}</td>
+                                        <td className={`${TH} text-right tabular-nums`}>{s.taken}/{s.planned || s.taken}</td>
+                                        <td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{s.taken ? unitsText(s.taken_units) : '—'}</td>
+                                        <td className={`${TH} text-right`}>{s.status === 'SUBMITTED' && d.can.close && d.pickups_ready && <button type="button" onClick={() => setClosing(s)} className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-rose-700 whitespace-nowrap"><Lock size={12} /> Close…</button>}</td>
+                                    </tr>); })}</tbody>
+                                <tfoot className={FOOT}><tr><td className={TH} colSpan={2}>Total · {plural(d.slips.length, 'slip')}</td><td className={`${TH} text-right tabular-nums`}>{d.slips.reduce((n, s) => n + s.taken, 0)}/{d.slips.reduce((n, s) => n + (s.planned || s.taken), 0)}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{unitsText(d.slips.flatMap(s => s.taken_units))}</td><td /></tr></tfoot>
+                            </table>
+                        )}
+                    </section>
+                    <section className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+                        <p className="px-3 py-2 font-black text-slate-800">Pickups by cutting</p>
+                        {!d.pickups.length ? <p className="px-3 pb-3 text-sm text-slate-400">No pickup yet.</p> : (
+                            <table className="w-full text-sm min-w-[480px]">
+                                <thead className={HEAD}><tr><th className={TH}>Pickup</th><th className={TH}>Taken by</th><th className={`${TH} text-right`}>Rolls</th><th className={`${TH} text-right`}>Qty</th><th aria-label="Pickup note" /></tr></thead>
+                                <tbody>{d.pickups.map(k => (
+                                    <tr key={k.id} className="border-t border-slate-100">
+                                        <td className={TH}><b className="whitespace-nowrap">{k.pickup_no}</b><span className="block text-xs text-slate-500">{k.slips.join(', ')}</span></td>
+                                        <td className={`${TH} text-xs`}>{k.picked_by_name || '—'}<span className="block text-slate-500 whitespace-nowrap">{when(k.picked_at)}</span></td>
+                                        <td className={`${TH} text-right tabular-nums`}>{k.rolls}</td>
+                                        <td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{unitsText(k.units)}</td>
+                                        <td className={`${TH} text-right`}><button type="button" onClick={() => notePdf(k.id)} className="text-xs font-semibold text-indigo-700 hover:underline whitespace-nowrap">Note PDF</button></td>
+                                    </tr>))}</tbody>
+                                <tfoot className={FOOT}><tr><td className={TH} colSpan={2}>Total · {plural(d.pickups.length, 'pickup')}</td><td className={`${TH} text-right tabular-nums`}>{d.pickups.reduce((n, k) => n + k.rolls, 0)}</td><td className={`${TH} text-right tabular-nums whitespace-nowrap`}>{unitsText(d.pickups.flatMap(k => k.units))}</td><td /></tr></tfoot>
+                            </table>
+                        )}
+                    </section>
+                </div>
+            </ReceiveFabricTable>
 
             {closing && <CloseSlipDialog slip={closing} onClose={() => setClosing(null)} onClosed={() => { setClosing(null); load(); }} />}
             <OrderChat orderId={o.id} orderNo={o.order_no} />
