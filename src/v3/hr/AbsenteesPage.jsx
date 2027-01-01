@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import * as XLSX from 'xlsx';
-import { PhoneCall, AlertTriangle, CheckCircle2, XCircle, ClipboardCheck, Settings2, Download, UserX, Info } from 'lucide-react';
+import { ChevronDown, ChevronRight, PhoneCall, AlertTriangle, CheckCircle2, XCircle, ClipboardCheck, Settings2, Download, UserX, Info } from 'lucide-react';
 import Modal from '../../shared/Modal';
 import { hrApi } from '../api/hrApi';
 import { apiError } from '../api/mastersApi';
@@ -59,6 +59,7 @@ function Absent({ data, lists, reload, onFlash, onPerson }) {
     const [line, setLine] = useState('');
     const [calling, setCalling] = useState(null);   // { person, outcome }
     const [exiting, setExiting] = useState(null);
+    const [showCarried, setShowCarried] = useState(false);
     const [error, setError] = useState('');
     const carry = async (a, skip) => {
         setError('');
@@ -68,6 +69,43 @@ function Absent({ data, lists, reload, onFlash, onPerson }) {
     if (data.off) return <div className="bg-white border border-slate-200 rounded-xl px-4 py-8 text-center text-slate-500">{fmtDate(data.date)} is a {data.off} — nobody is absent.</div>;
     const t = data.totals; const feed = data.feed;
     const list = data.list.filter(a => (!line || (a.line_name || 'No line') === line) && (!filter || (filter === 'NOT_CALLED' ? !a.called_today && !a.carried && a.level !== 'LEFT' : a.level === filter)));
+    // everyone an earlier call still covers, in one row (owner, 2 Jan 2027: "collapse all carried into 1 summary row"), soonest back first
+    const carried = list.filter(a => a.carried).sort((a, b) => String(a.carried.expected_back || '9').localeCompare(String(b.carried.expected_back || '9')) || a.name.localeCompare(b.name));
+    const carriedBy = [...carried.reduce((m, a) => m.set(a.carried.label, (m.get(a.carried.label) || 0) + 1), new Map())].sort((a, b) => b[1] - a[1]);
+    const dueToday = carried.filter(a => a.carried.expected_back === data.date).length;   // the day they said they would be back, and still no punch
+    const nextBack = carried.find(a => a.carried.expected_back > data.date)?.carried.expected_back;
+    const card = (a) => (
+        <div key={a.id} className={`bg-white border rounded-xl p-3 ${a.level === 'LEFT' ? 'border-rose-200' : a.level === 'VISIT' ? 'border-amber-200' : 'border-slate-200'}`}>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className={`text-[11px] font-black uppercase px-2 py-0.5 rounded ${LEVEL[a.level][1]}`}>{LEVEL[a.level][0]}</span>
+                <button type="button" onClick={() => onPerson(a.id)} className="text-lg font-black text-slate-900 hover:text-indigo-700">{a.name}</button>
+                <span className="text-sm text-slate-500">{a.id} · {a.line_name || 'no line'}{a.designation ? ` · ${a.designation}` : ''}</span>
+                <span className="text-sm font-bold text-slate-700">{a.never_punched ? 'never punched' : `${a.days_absent} working day${a.days_absent === 1 ? '' : 's'} absent`}</span>
+                <span className="text-xs text-slate-400">{a.last_punch ? `last punch ${fmtDate(a.last_punch)}` : ''}</span>
+                {a.mobile_no && <a href={`tel:${a.mobile_no}`} className="ml-auto inline-flex items-center gap-1 text-sm font-bold text-indigo-700"><PhoneCall size={15} />{a.mobile_no}</a>}
+            </div>
+            {a.carried ? (
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-sm text-emerald-900">
+                    <CheckCircle2 size={16} className="shrink-0" />
+                    <span><b>Carried: {a.carried.label}</b>{a.carried.expected_back ? ` — back ${fmtDate(a.carried.expected_back)}` : ''}{a.carried.note ? ` — ${a.carried.note}` : ''} <span className="text-xs text-emerald-700">(called {fmtDate(a.carried.work_date)}{a.carried.called_by ? ` by ${a.carried.called_by}` : ''} — counts for today, no call needed)</span></span>
+                    {data.may_act && data.totals.can_skip && <button type="button" onClick={() => carry(a, true)} className="ml-auto px-2.5 py-1 rounded-lg border border-emerald-300 bg-white text-xs font-bold text-emerald-800 hover:bg-emerald-100" title="Stop carrying this call from today — they need a fresh call, and the visit / left alerts apply again">Skip — call again</button>}
+                </div>
+            ) : a.carry_skipped ? (
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-900">
+                    <AlertTriangle size={16} className="shrink-0" />
+                    <span>The {fmtDate(a.carry_skipped.work_date)} call ({a.carry_skipped.label}{a.carry_skipped.expected_back ? `, back ${fmtDate(a.carry_skipped.expected_back)}` : ''}) was skipped from {fmtDate(a.carry_skipped.stop_from)}{a.carry_skipped.stopped_by ? ` by ${a.carry_skipped.stopped_by}` : ''} — <b>call them</b>.</span>
+                    {data.may_act && <button type="button" onClick={() => carry(a, false)} className="ml-auto text-xs font-bold text-amber-800 hover:underline">Undo skip</button>}
+                </div>
+            ) : a.last_call && <p className={`mt-1 text-sm ${a.covered ? 'text-emerald-700' : 'text-slate-600'}`}><b>{a.last_call.label}</b>{a.last_call.expected_back ? ` — back ${fmtDate(a.last_call.expected_back)}` : ''}{a.last_call.note ? ` — ${a.last_call.note}` : ''} <span className="text-xs text-slate-400">({a.last_call.called_by}, {fmtWhen(a.last_call.called_at)}{a.calls.length > 1 ? `; ${a.calls.length} calls this absence` : ''})</span></p>}
+            {data.may_act && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                    {Object.entries(lists?.call_outcomes || {}).map(([k, l]) => <button key={k} type="button" onClick={() => setCalling({ person: a, outcome: k })} className={`px-3 py-2 rounded-lg text-white text-sm font-bold ${OUT_BTN[k]}`}>{l}</button>)}
+                    {a.level === 'LEFT' && data.may_hr && <button type="button" onClick={() => setExiting({ id: a.id, name: a.name, suggested_last_day: a.last_punch, why: a.last_call?.outcome === 'QUIT' ? 'QUIT' : 'ABSENT' })} className="ml-auto px-3 py-2 rounded-lg border-2 border-rose-600 text-rose-700 text-sm font-black inline-flex items-center gap-1"><UserX size={16} /> Record exit</button>}
+                    {a.level === 'LEFT' && !data.may_hr && <span className="ml-auto text-sm font-semibold text-rose-700">Tell HR to record the exit</span>}
+                </div>
+            )}
+        </div>
+    );
     return (<>
         {feed.punched === 0 && <div className="mb-3 flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900"><AlertTriangle size={18} className="shrink-0 mt-0.5" /><span><b>No punches have come in for {fmtDate(data.date)} yet</b> — the attendance import from the HR software may be late, so everyone shows absent. Last punch day received: {fmtDate(feed.last_day)}{feed.last_import ? ` (imported ${feed.last_import})` : ''}.</span></div>}
         <div className="grid grid-cols-2 lg:grid-cols-6 gap-2 mb-3">
@@ -81,38 +119,20 @@ function Absent({ data, lists, reload, onFlash, onPerson }) {
         <ErrorBox text={error} />
         {data.by_line.length > 1 && <div className="flex flex-wrap gap-1.5 mb-3">{[{ line: '', n: data.list.length }, ...data.by_line].map(x => <button key={x.line || 'all'} type="button" onClick={() => setLine(x.line)} className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${line === x.line ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white border-slate-200 text-slate-600'}`}>{x.line || 'All lines'} · {x.n}</button>)}</div>}
         <div className="space-y-2">
-            {list.map(a => (
-                <div key={a.id} className={`bg-white border rounded-xl p-3 ${a.level === 'LEFT' ? 'border-rose-200' : a.level === 'VISIT' ? 'border-amber-200' : 'border-slate-200'}`}>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <span className={`text-[11px] font-black uppercase px-2 py-0.5 rounded ${LEVEL[a.level][1]}`}>{LEVEL[a.level][0]}</span>
-                        <button type="button" onClick={() => onPerson(a.id)} className="text-lg font-black text-slate-900 hover:text-indigo-700">{a.name}</button>
-                        <span className="text-sm text-slate-500">{a.id} · {a.line_name || 'no line'}{a.designation ? ` · ${a.designation}` : ''}</span>
-                        <span className="text-sm font-bold text-slate-700">{a.never_punched ? 'never punched' : `${a.days_absent} working day${a.days_absent === 1 ? '' : 's'} absent`}</span>
-                        <span className="text-xs text-slate-400">{a.last_punch ? `last punch ${fmtDate(a.last_punch)}` : ''}</span>
-                        {a.mobile_no && <a href={`tel:${a.mobile_no}`} className="ml-auto inline-flex items-center gap-1 text-sm font-bold text-indigo-700"><PhoneCall size={15} />{a.mobile_no}</a>}
-                    </div>
-                    {a.carried ? (
-                        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-sm text-emerald-900">
-                            <CheckCircle2 size={16} className="shrink-0" />
-                            <span><b>Carried: {a.carried.label}</b>{a.carried.expected_back ? ` — back ${fmtDate(a.carried.expected_back)}` : ''}{a.carried.note ? ` — ${a.carried.note}` : ''} <span className="text-xs text-emerald-700">(called {fmtDate(a.carried.work_date)}{a.carried.called_by ? ` by ${a.carried.called_by}` : ''} — counts for today, no call needed)</span></span>
-                            {data.may_act && data.totals.can_skip && <button type="button" onClick={() => carry(a, true)} className="ml-auto px-2.5 py-1 rounded-lg border border-emerald-300 bg-white text-xs font-bold text-emerald-800 hover:bg-emerald-100" title="Stop carrying this call from today — they need a fresh call, and the visit / left alerts apply again">Skip — call again</button>}
-                        </div>
-                    ) : a.carry_skipped ? (
-                        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-900">
-                            <AlertTriangle size={16} className="shrink-0" />
-                            <span>The {fmtDate(a.carry_skipped.work_date)} call ({a.carry_skipped.label}{a.carry_skipped.expected_back ? `, back ${fmtDate(a.carry_skipped.expected_back)}` : ''}) was skipped from {fmtDate(a.carry_skipped.stop_from)}{a.carry_skipped.stopped_by ? ` by ${a.carry_skipped.stopped_by}` : ''} — <b>call them</b>.</span>
-                            {data.may_act && <button type="button" onClick={() => carry(a, false)} className="ml-auto text-xs font-bold text-amber-800 hover:underline">Undo skip</button>}
-                        </div>
-                    ) : a.last_call && <p className={`mt-1 text-sm ${a.covered ? 'text-emerald-700' : 'text-slate-600'}`}><b>{a.last_call.label}</b>{a.last_call.expected_back ? ` — back ${fmtDate(a.last_call.expected_back)}` : ''}{a.last_call.note ? ` — ${a.last_call.note}` : ''} <span className="text-xs text-slate-400">({a.last_call.called_by}, {fmtWhen(a.last_call.called_at)}{a.calls.length > 1 ? `; ${a.calls.length} calls this absence` : ''})</span></p>}
-                    {data.may_act && (
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                            {Object.entries(lists?.call_outcomes || {}).map(([k, l]) => <button key={k} type="button" onClick={() => setCalling({ person: a, outcome: k })} className={`px-3 py-2 rounded-lg text-white text-sm font-bold ${OUT_BTN[k]}`}>{l}</button>)}
-                            {a.level === 'LEFT' && data.may_hr && <button type="button" onClick={() => setExiting({ id: a.id, name: a.name, suggested_last_day: a.last_punch, why: a.last_call?.outcome === 'QUIT' ? 'QUIT' : 'ABSENT' })} className="ml-auto px-3 py-2 rounded-lg border-2 border-rose-600 text-rose-700 text-sm font-black inline-flex items-center gap-1"><UserX size={16} /> Record exit</button>}
-                            {a.level === 'LEFT' && !data.may_hr && <span className="ml-auto text-sm font-semibold text-rose-700">Tell HR to record the exit</span>}
-                        </div>
-                    )}
+            {carried.length > 0 && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900">
+                    <button type="button" onClick={() => setShowCarried(x => !x)} aria-expanded={showCarried} className="w-full px-3 py-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-left text-sm">
+                        {showCarried ? <ChevronDown size={18} className="shrink-0" /> : <ChevronRight size={18} className="shrink-0" />}
+                        <b className="text-base">{carried.length} carried — no call needed today</b>
+                        <span>{carriedBy.map(([label, n]) => `${label} ${n}`).join(' · ')}</span>
+{dueToday > 0 && <span className="px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 font-bold">{dueToday} due back {data.date === data.today ? 'today' : 'this day'}, not in</span>}
+                        {nextBack && <span className="text-emerald-700">{dueToday ? 'then' : 'next back'} {fmtDate(nextBack)}</span>}
+                        <span className="ml-auto text-xs font-bold">{showCarried ? 'Hide' : 'Show'}</span>
+                    </button>
+                    {showCarried && <div className="px-2 pb-2 space-y-2">{carried.map(card)}</div>}
                 </div>
-            ))}
+            )}
+            {list.filter(a => !a.carried).map(card)}
             {!list.length && <div className="bg-white border border-slate-200 rounded-xl px-4 py-8 text-center text-slate-500">{data.list.length ? 'Nobody here.' : 'Nobody absent.'}</div>}
         </div>
         {calling && <CallModal {...calling} date={data.date} lists={lists} onClose={() => setCalling(null)} onDone={(m) => { setCalling(null); onFlash(m); reload(); }} />}
@@ -320,7 +340,7 @@ function quickRanges(today) {
     if (!today) return [];
     const t = new Date(`${today}T00:00:00`);
     const lastEnd = ymd(new Date(t.getFullYear(), t.getMonth(), 0));
-    return [['Last 7 days', shift(today, -6), today], ['Last 30 days', shift(today, -29), today], ['This month', `${today.slice(0, 7)}-01`, today], ['Last month', `${lastEnd.slice(0, 7)}-01`, lastEnd]];
+    return [['Today', today, today], ['Last 7 days', shift(today, -6), today], ['Last 30 days', shift(today, -29), today], ['This month', `${today.slice(0, 7)}-01`, today], ['Last month', `${lastEnd.slice(0, 7)}-01`, lastEnd]];
 }
 function DateRange({ from, to, max, onChange, quick = false }) {
     const cls = 'px-2 py-1 text-sm border border-slate-300 rounded-lg bg-white';
@@ -334,18 +354,21 @@ function DateRange({ from, to, max, onChange, quick = false }) {
     );
 }
 
-const VIEWS = [['days', 'By day'], ['people', 'By person'], ['lines', 'By line'], ['calls', 'Call log']];
+const VIEWS = [['days', 'By day'], ['people', 'By person'], ['lines', 'By line'], ['quits', 'Has quit'], ['away', 'Away long'], ['calls', 'Call log']];
 const pctTxt = (v) => (v == null ? '—' : `${v}%`);
 const wd = (d) => new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short' });
 const Th = ({ children, right }) => <th className={`px-2.5 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap ${right ? 'text-right' : 'text-left'}`}>{children}</th>;
 const Td = ({ children, right, cls = '' }) => <td className={`px-2.5 py-1.5 ${right ? 'text-right tabular-nums' : ''} ${cls}`}>{children}</td>;
 const STATUS = { ON_ROLL: ['on roll', 'text-emerald-700'], INACTIVE: ['inactive', 'text-slate-500'], LEFT: ['left', 'text-rose-700'] };
 
+const QUIT_STATUS = { TO_REPORT: ['Report to HR', 'bg-rose-100 text-rose-800'], EXIT_RECORDED: ['Exit recorded', 'bg-emerald-100 text-emerald-800'], INACTIVE: ['Inactive in HR software', 'bg-slate-100 text-slate-600'] };
+
 // The desk over a period: what happened to every absent person-day — called that day, covered by an earlier call (expected
 // back still to come), has quit, past the "treat as left" limit with no exit recorded, or nobody called.
 function Report({ today, params, setParams, lists, onPerson, onDay }) {
-    const from = params.get('from') || (today ? `${today.slice(0, 7)}-01` : '');
+    // opens on today (owner, 2 Jan 2027)
     const to = params.get('to') || today;
+    const from = params.get('from') || to;
     const view = params.get('view') || 'days';
     const [data, setData] = useState(null);
     const [error, setError] = useState('');
@@ -353,6 +376,7 @@ function Report({ today, params, setParams, lists, onPerson, onDay }) {
     const [line, setLine] = useState('');
     const [only, setOnly] = useState('');
     const [outcome, setOutcome] = useState('');
+    const [withGone, setWithGone] = useState(false);   // has quit: also those already off the roll
     const [withCarried, setWithCarried] = useState(true);   // the call log fills each carried day with the last call (owner, 1 Dec 2026)
     const setP = (patch) => { const p = Object.fromEntries(params.entries()); for (const [k, v] of Object.entries(patch)) { if (v) p[k] = v; else delete p[k]; } setParams(p, { replace: true }); };
     useEffect(() => {
@@ -361,34 +385,54 @@ function Report({ today, params, setParams, lists, onPerson, onDay }) {
         hrApi.absenceReport(from, to).then(r => setData(r.data)).catch(err => setError(apiError(err, 'Failed to load.')));
     }, [from, to]);
     const t = data?.totals;
-    const lines = useMemo(() => [...new Set((data?.people || []).map(p => p.line_name || 'No line'))].sort(), [data]);
-    const people = (data?.people || []).filter(p => (!line || (p.line_name || 'No line') === line) && (!only || p[only] > 0)
+    // no day counted → the absence is not known yet: a dash, never a zero
+    const none = Boolean(t) && !t.counted_days;
+    const fig = (v) => (none ? '—' : v);
+    const awayTxt = (p) => p.days_away ?? (p.days_since == null ? 'not known' : `over ${data.left_after_days * 4} days`);   // long gone: not counted day by day
+    const pf = (p, v) => (p.days_on_roll ? v : '—');   // none of this person's days counted
+    const noneTxt = t?.working_days ? 'attendance not in yet' : 'no working day here';
+    const callsOn = useMemo(() => (data?.calls || []).reduce((m, c) => ({ ...m, [c.work_date]: (m[c.work_date] || 0) + 1 }), {}), [data]);
+    // the cards count people, and always the people their list shows (owner, 2 Jan 2027); days go in the small text
+    const hit = (p, k) => (k === 'contacted' ? p.called + p.covered : p[k]) > 0;
+    const nPeople = (k) => (data?.people || []).filter(p => hit(p, k)).length;
+    const dayTxt = (n) => `${n} absent day${n === 1 ? '' : 's'}`;
+    const openList = (v) => { setQ(''); setLine(''); setP({ view: v }); };
+    const openCalls = () => { setQ(''); setLine(''); setOutcome(''); setP({ view: 'calls' }); };
+    const lines = useMemo(() => [...new Set([...(data?.people || []), ...(data?.quits || []), ...(data?.away || [])].map(p => p.line_name || 'No line'))].sort(), [data]);
+    const people = (data?.people || []).filter(p => (!line || (p.line_name || 'No line') === line) && (!only || hit(p, only))
         && (!q || p.name.toLowerCase().includes(q.toLowerCase()) || p.id === q.trim()));
     const logRows = useMemo(() => [...(data?.calls || []), ...(withCarried ? data?.carried || [] : [])]
         .sort((a, b) => b.work_date.localeCompare(a.work_date) || Boolean(a.carried_from) - Boolean(b.carried_from) || (a.name || '').localeCompare(b.name || '')), [data, withCarried]);
     const calls = logRows.filter(c => (!outcome || c.outcome === outcome) && (!line || (c.line_name || 'No line') === line)
         && (!q || (c.name || '').toLowerCase().includes(q.toLowerCase()) || c.employee_id === q.trim()));
+    const quits = (data?.quits || []).filter(p => (withGone || p.status === 'TO_REPORT') && (!line || (p.line_name || 'No line') === line) && (!q || p.name.toLowerCase().includes(q.toLowerCase()) || p.id === q.trim()));
+    const away = (data?.away || []).filter(p => (!line || (p.line_name || 'No line') === line) && (!q || p.name.toLowerCase().includes(q.toLowerCase()) || p.id === q.trim()));
+    const toReport = (data?.quits || []).filter(p => p.status === 'TO_REPORT').length;
     const sum = (rows, k) => rows.reduce((s, r) => s + (r[k] || 0), 0);
     const download = () => {
         const wb = XLSX.utils.book_new();
         const add = (name, rows) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), name);
         add('Summary', [
             ['Period', `${data.from} to ${data.to}`], ['Working days', t.working_days], ['Days counted (attendance in)', t.counted_days], ['Days not counted (attendance not in)', t.no_data_days],
-            ['Person-days on the roll', t.on_roll], ['Present', t.present], ['Absent', t.absent], ['Attendance % (whole roll)', t.attendance_pct],
-            ['Attendance % (working roll: without has quit / past the limit)', t.attendance_working_pct], ['Absent — called that day', t.called], ['Absent — carried (an earlier call, expected back still to come)', t.covered],
-            ['Absent — has quit, exit not recorded', t.quit], [`Absent — past ${data.left_after_days} working days, exit not recorded`, t.past_limit], ['Absent — nobody called', t.not_called],
+            ['People absent', fig(nPeople('days_absent'))], ['People called or carried', fig(nPeople('contacted'))], ['People nobody called (at least one day)', fig(nPeople('not_called'))], ['Now: has quit, to report to HR (people)', toReport], [`Now: away ${data.left_after_days}+ working days, no exit (people)`, data.away.length],
+            ['Days on the roll', fig(t.on_roll)], ['Days present', fig(t.present)], ['Days absent', fig(t.absent)], ['Attendance % (whole roll)', t.attendance_pct],
+            ['Attendance % (working roll: without has quit / past the limit)', t.attendance_working_pct], ['Absent days — called that day', fig(t.called)], ['Absent days — carried (an earlier call, expected back still to come)', fig(t.covered)],
+            ['Absent days — has quit, exit not recorded', fig(t.quit)], [`Absent days — past ${data.left_after_days} working days, exit not recorded`, fig(t.past_limit)], ['Absent days — nobody called', fig(t.not_called)],
             ['Calls recorded', t.calls], ...data.outcomes.map(o => [`Calls — ${o.label}`, o.calls]),
         ].map(([k, v]) => ({ Item: k, Value: v })));
-        add('By day', [...data.days.map(d => ({ Date: d.date, Day: wd(d.date), 'Attendance in': d.no_data ? `no (${d.punched} punched)` : 'yes', 'On roll': d.on_roll, Present: d.present, Absent: d.absent, Called: d.called, Carried: d.covered, 'Has quit': d.quit, 'Past limit': d.past_limit, 'Not called': d.not_called, 'Attendance %': d.attendance_pct, 'Working attendance %': d.attendance_working_pct })),
-            { Date: 'Total', 'On roll': t.on_roll, Present: t.present, Absent: t.absent, Called: t.called, Carried: t.covered, 'Has quit': t.quit, 'Past limit': t.past_limit, 'Not called': t.not_called, 'Attendance %': t.attendance_pct, 'Working attendance %': t.attendance_working_pct }]);
+        add('By day', [...data.days.map(d => ({ Date: d.date, Day: wd(d.date), 'Attendance in': d.no_data ? `no (${d.punched} punched)` : 'yes', 'Calls recorded': callsOn[d.date] || 0, ...(d.no_data ? {} : { 'On roll': d.on_roll, Present: d.present, Absent: d.absent, Called: d.called, Carried: d.covered, 'Has quit': d.quit, 'Past limit': d.past_limit, 'Not called': d.not_called }), 'Attendance %': d.attendance_pct, 'Working attendance %': d.attendance_working_pct })),
+            { Date: 'Total', 'Calls recorded': sum(data.days.map(d => ({ n: callsOn[d.date] })), 'n'), ...(none ? {} : { 'On roll': t.on_roll, Present: t.present, Absent: t.absent, Called: t.called, Carried: t.covered, 'Has quit': t.quit, 'Past limit': t.past_limit, 'Not called': t.not_called }), 'Attendance %': t.attendance_pct, 'Working attendance %': t.attendance_working_pct }]);
         add('By person', data.people.map(p => ({ 'Employee no.': Number(p.id), Name: p.name, Line: p.line_name || '', Mobile: p.mobile_no || '', 'Days on roll': p.days_on_roll, 'Days absent': p.days_absent, 'Absence %': p.absence_pct, Spells: p.spells, 'Longest spell': p.longest, Called: p.called, Carried: p.covered, 'Has quit': p.quit, 'Past limit': p.past_limit, 'Not called': p.not_called, Calls: Object.values(p.outcomes).reduce((a, b) => a + b, 0), 'Last call': p.last_call ? `${p.last_call.label} (${p.last_call.work_date})` : '', 'Last note': p.last_call?.note || '', 'Last punch': p.last_punch || '', Status: STATUS[p.status][0] + (p.exit_day ? ` ${p.exit_day}` : '') })));
         add('By line', [...data.lines.map(l => ({ Line: l.line, People: l.people, 'Person-days': l.on_roll, Present: l.present, Absent: l.absent, 'Absence %': l.absence_pct, 'Working absence %': l.working_absence_pct, Called: l.called, Carried: l.covered, 'Has quit': l.quit, 'Past limit': l.past_limit, 'Not called': l.not_called })),
             { Line: 'Total', People: sum(data.lines, 'people'), 'Person-days': t.on_roll, Present: t.present, Absent: t.absent, 'Absence %': t.absence_pct, Called: t.called, Carried: t.covered, 'Has quit': t.quit, 'Past limit': t.past_limit, 'Not called': t.not_called }]);
+        add('Has quit', data.quits.map(p => ({ HR: QUIT_STATUS[p.status][0] + (p.exit_day ? ` ${p.exit_day}` : ''), 'Employee no.': Number(p.id), Name: p.name, Designation: p.designation || '', Line: p.line_name || '', Mobile: p.mobile_no || '', 'Last worked': p.last_worked || '', 'Said has quit on': p.said_on, Note: p.note || '', 'Called by': p.called_by || '', 'Later call': p.later ? `${p.later.label} (${p.later.work_date})${p.later.note ? ` — ${p.later.note}` : ''}` : '' })));
+        add(`Away ${data.left_after_days}+ days`, data.away.map(p => ({ 'Employee no.': Number(p.id), Name: p.name, Designation: p.designation || '', Line: p.line_name || '', Mobile: p.mobile_no || '', 'Last worked': p.last_worked || 'never punched', 'Working days away': awayTxt(p), 'Last call': p.last_call ? `${p.last_call.label} (${p.last_call.work_date})` : 'no call', Note: p.last_call?.note || '' })));
         add('Call log', [...data.calls, ...data.carried].sort((a, b) => b.work_date.localeCompare(a.work_date)).map(c => ({ 'Absent on': c.work_date, 'Carried from': c.carried_from || '', 'Employee no.': Number(c.employee_id), Name: c.name || '', Line: c.line_name || '', Outcome: c.label, 'Expected back': c.expected_back || '', Note: c.note || '', 'Called by': c.called_by || '', 'Called at': fmtWhen(c.called_at) })));
         XLSX.writeFile(wb, `absentee-report-${data.from}-to-${data.to}.xlsx`);
     };
     const kpi = (i, label, value, sub, tip, extra = {}) => <HrKpi i={i} label={label} value={value} sub={sub} tip={tip} {...extra} />;
-    const goPeople = (k) => { setOnly(only === k ? '' : k); setP({ view: 'people' }); };
+    const goPeople = (k) => { setOnly(k); setQ(''); setLine(''); setP({ view: 'people' }); };
+    const onP = (k) => view === 'people' && only === k;
     return (<>
         <div className="flex flex-wrap items-center gap-2 mb-3">
             <DateRange from={from} to={to} max={today} quick onChange={(f, tt) => setP({ from: f, to: tt })} />
@@ -397,68 +441,119 @@ function Report({ today, params, setParams, lists, onPerson, onDay }) {
         <ErrorBox text={error} />
         {!data ? (!error && <Loading />) : (<>
             {t.no_data_days > 0 && <div className="mb-3 flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200 px-4 py-2 text-sm text-amber-900"><AlertTriangle size={16} className="shrink-0 mt-0.5" /><span><b>{t.no_data_days} working day{t.no_data_days === 1 ? '' : 's'} not counted</b> — the attendance from the HR software is not in for {t.no_data_days === 1 ? 'it' : 'them'} (import it on HR imports). Counted: {t.counted_days} of {t.working_days} working days{t.off_days ? `; ${t.off_days} weekly off / holiday days left out` : ''}.</span></div>}
-            <div className="grid grid-cols-2 lg:grid-cols-6 gap-2 mb-2">
-                {kpi(0, 'Attendance', pctTxt(t.attendance_pct), `working roll ${pctTxt(t.attendance_working_pct)}`, <>Present person-days ÷ person-days on the roll, over the {t.counted_days} days whose attendance is in.<br /><b>Working roll:</b> the same, leaving out the days of people who have quit or are past the limit with no exit recorded — people who have in fact gone. That is the absence the floor can still act on.</>)}
-                {kpi(1, 'Absent person-days', t.absent, `${t.avg_absent_per_day ?? '—'} a day · ${t.people_absent} people`, <>One person absent on one working day = 1. Average a day over the counted days, and how many different people were absent at least once.</>)}
-                {kpi(2, 'Called / carried', t.called + t.covered, `${pctTxt(t.call_rate_pct)} of the absences to call`, <><b>Called:</b> a call recorded for that absent day.<br /><b>Carried:</b> no call that day, but an earlier call gave an expected-back date that had not come yet (sick till Friday) — that call counts, and the Call log shows it on each such day. A skipped carry does not count.<br />% of the absent days that needed a call (not counting has quit / past the limit). Click for the people.</>, { onClick: () => goPeople('called'), on: only === 'called' })}
-                {kpi(3, 'Nobody called', t.not_called, 'person-days missed', <>Absent days with no call that day and no earlier call carrying to them — follow-ups that were missed. Click for the people.</>, { warn: t.not_called > 0, onClick: () => goPeople('not_called'), on: only === 'not_called' })}
-                {kpi(4, 'Has quit — no exit', t.quit, 'person-days; record the exits', <>Absent days of people whose call said "Has quit", while HR has not recorded the exit yet. Record their exits (Exits) so they leave the roll. Click for the people.</>, { bad: t.quit > 0, onClick: () => goPeople('quit'), on: only === 'quit' })}
-                {kpi(5, 'Past the limit — no exit', t.past_limit, `absent ${data.left_after_days}+ working days`, <>Absent days of people away {data.left_after_days} or more working days in a row (counting only days whose attendance is in), with no call carrying to it and no exit recorded — almost always people who have left. Record their exits. Click for the people.</>, { bad: t.past_limit > 0, onClick: () => goPeople('past_limit'), on: only === 'past_limit' })}
+            <div className="grid xl:grid-cols-[5fr_2fr] gap-3 mb-2">
+                <section>
+                    <h2 className="mb-1 text-xs font-bold text-slate-600">In this period</h2>
+                    <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-2">
+                        {kpi(0, 'Attendance', pctTxt(t.attendance_pct), none ? noneTxt : `working roll ${pctTxt(t.attendance_working_pct)}`, <>Of everyone on the roll, how much of the time they were present, over the {t.counted_days} days whose attendance is in.<br /><b>Working roll:</b> the same, leaving out people who have quit or are past the limit with no exit recorded — people who have in fact gone.</>)}
+                        {kpi(1, 'People absent', fig(nPeople('days_absent')), none ? noneTxt : dayTxt(t.absent), <>People absent at least once, {t.avg_absent_per_day ?? '—'} a day on average. Away 3 days = 1 person, 3 absent days. Click for the people.</>, { onClick: () => goPeople('days_absent'), on: onP('days_absent') })}
+                        {kpi(2, 'Called / carried', fig(nPeople('contacted')), none ? noneTxt : `people · ${dayTxt(t.called + t.covered)}`, <>People with a call for an absent day, or an earlier call that still covered it (an expected-back date still to come). {pctTxt(t.call_rate_pct)} of the absent days that needed a call.<br />Someone called on one day and missed on another is on this card and on Nobody called. Click for the people.</>, { onClick: () => goPeople('contacted'), on: onP('contacted') })}
+                        {kpi(3, 'Nobody called', fig(nPeople('not_called')), none ? noneTxt : `people · ${dayTxt(t.not_called)}`, <>People with at least one absent day that nobody called about and no earlier call covered. Click for the people.</>, { warn: t.not_called > 0, onClick: () => goPeople('not_called'), on: onP('not_called') })}
+                        {kpi(4, 'Calls recorded', t.calls, 'open the call log', <>Every call recorded for an absent day in this period, whether or not that day's attendance is in. Two calls to one person = 2. Click for the call log.</>, { onClick: openCalls, on: view === 'calls' })}
+                    </div>
+                </section>
+                <section>
+                    <h2 className="mb-1 text-xs font-bold text-slate-600">For HR to close now <span className="font-normal text-slate-500">— whatever the period</span></h2>
+                    <div className="grid grid-cols-2 gap-2">
+                        {kpi(5, 'Has quit', toReport, 'people to report to HR', <>Said "Has quit" when called and still on the roll. Click for the list.</>, { bad: toReport > 0, onClick: () => openList('quits'), on: view === 'quits' })}
+                        {kpi(6, `Away ${data.left_after_days}+ days`, data.away.length, 'people, no exit recorded', <>Still on the roll and away {data.left_after_days} or more working days in a row{data.away_as_at ? `, up to ${fmtDate(data.away_as_at)} (the last attendance in)` : ''}. Not counted: people on the Has quit list, and people whose last call gave a date still to come. Click for the list.</>, { bad: data.away.length > 0, onClick: () => openList('away'), on: view === 'away' })}
+                    </div>
+                </section>
             </div>
-            <p className="mb-3 text-xs text-slate-500 flex items-start gap-1"><Info size={13} className="shrink-0 mt-0.5" />Working roll leaves out people who have quit or are past the limit but are not exited yet — the absence the floor can still act on. {t.calls} call{t.calls === 1 ? '' : 's'} recorded{data.outcomes.length ? `: ${data.outcomes.map(o => `${o.label} ${o.calls}`).join(' · ')}` : ''}.</p>
+            <p className="mb-3 text-xs text-slate-500 flex items-start gap-1"><Info size={13} className="shrink-0 mt-0.5" />Working roll leaves out people who have quit or are past the limit but are not exited yet — the absence the floor can still act on. {data.outcomes.length ? `Calls: ${data.outcomes.map(o => `${o.label} ${o.calls}`).join(' · ')}.` : ''}</p>
             <div className="flex flex-wrap items-center gap-2 mb-2">
-                {VIEWS.map(([k, l]) => <button key={k} type="button" onClick={() => setP({ view: k === 'days' ? '' : k })} className={`px-3 py-1.5 rounded-lg text-sm font-bold border ${view === k ? 'bg-slate-800 text-white border-slate-800' : 'bg-white border-slate-200 text-slate-600'}`}>{l}</button>)}
-                {(view === 'people' || view === 'calls') && <>
+                {VIEWS.map(([k, l]) => <button key={k} type="button" onClick={() => setP({ view: k === 'days' ? '' : k })} className={`px-3 py-1.5 rounded-lg text-sm font-bold border ${view === k ? 'bg-slate-800 text-white border-slate-800' : 'bg-white border-slate-200 text-slate-600'}`}>{k === 'away' ? `Away ${data.left_after_days}+ days` : l}</button>)}
+                {(view === 'people' || view === 'calls' || view === 'quits' || view === 'away') && <>
                     <input className="px-2 py-1.5 text-sm border border-slate-300 rounded-lg bg-white w-48" value={q} onChange={e => setQ(e.target.value)} placeholder="Name or number" />
                     {lines.length > 1 && <select className="px-2 py-1.5 text-sm border border-slate-300 rounded-lg bg-white" value={line} onChange={e => setLine(e.target.value)}><option value="">All lines</option>{lines.map(l => <option key={l} value={l}>{l}</option>)}</select>}
                 </>}
-                {view === 'people' && <select className="px-2 py-1.5 text-sm border border-slate-300 rounded-lg bg-white" value={only} onChange={e => setOnly(e.target.value)}><option value="">Everyone absent</option><option value="not_called">Nobody called</option><option value="called">Called</option><option value="covered">Carried</option><option value="quit">Has quit</option><option value="past_limit">Past the limit</option></select>}
+                {view === 'people' && <select className="px-2 py-1.5 text-sm border border-slate-300 rounded-lg bg-white" value={only} onChange={e => setOnly(e.target.value)}><option value="">Everyone absent or called</option><option value="days_absent">Absent</option><option value="not_called">Nobody called</option><option value="contacted">Called or carried</option><option value="called">Called</option><option value="covered">Carried</option></select>}
+                {view === 'quits' && <label className="inline-flex items-center gap-1.5 text-sm text-slate-600"><input type="checkbox" checked={withGone} onChange={e => setWithGone(e.target.checked)} /> Also show already off the roll ({data.quits.length - toReport})</label>}
                 {view === 'calls' && <label className="inline-flex items-center gap-1.5 text-sm text-slate-600"><input type="checkbox" checked={withCarried} onChange={e => setWithCarried(e.target.checked)} /> Fill carried days</label>}
                 {view === 'calls' && <select className="px-2 py-1.5 text-sm border border-slate-300 rounded-lg bg-white" value={outcome} onChange={e => setOutcome(e.target.value)}><option value="">Every outcome</option>{Object.entries(lists?.call_outcomes || {}).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}
             </div>
             <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
-                {view === 'days' && (
+                {view === 'days' && (<>
+                    <p className="px-3 py-2 text-xs text-slate-500 border-b border-slate-100">Each row is people on that day. The total adds the days up: one person away 5 days counts 5.</p>
                     <table className="w-full text-sm">
                         <thead className="bg-slate-50 border-b border-slate-200"><tr><Th>Day</Th><Th right>On roll</Th><Th right>Present</Th><Th right>Absent</Th><Th right>Called</Th><Th right>Carried</Th><Th right>Has quit</Th><Th right>Past limit</Th><Th right>Not called</Th><Th right>Attendance</Th><Th right>Working roll</Th></tr></thead>
                         <tbody>{data.days.map(d => d.no_data ? (
-                            <tr key={d.date} className="border-t border-slate-100 text-slate-400"><Td>{fmtDate(d.date)} <span className="text-xs">{wd(d.date)}</span></Td><td colSpan={10} className="px-3 py-1.5 text-xs italic">attendance not in{d.punched ? ` (${d.punched} punched)` : ''} — not counted</td></tr>
+                            <tr key={d.date} className="border-t border-slate-100 text-slate-400"><Td cls="whitespace-nowrap"><button type="button" onClick={() => onDay(d.date)} className="font-semibold hover:text-indigo-700" title="Open the desk for this day">{fmtDate(d.date)}</button> <span className="text-xs">{wd(d.date)}</span></Td><td colSpan={10} className="px-3 py-1.5 text-xs italic">attendance not in{d.punched ? ` (${d.punched} punched)` : ''} — not counted{callsOn[d.date] ? <> · <button type="button" onClick={openCalls} className="font-bold not-italic text-indigo-700 hover:underline">{callsOn[d.date]} call{callsOn[d.date] === 1 ? '' : 's'} recorded</button></> : ''}</td></tr>
                         ) : (
                             <tr key={d.date} className="border-t border-slate-100 hover:bg-slate-50">
-                                <Td><button type="button" onClick={() => onDay(d.date)} className="font-semibold hover:text-indigo-700" title="Open the desk for this day">{fmtDate(d.date)}</button> <span className="text-xs text-slate-400">{wd(d.date)}</span></Td>
+                                <Td cls="whitespace-nowrap"><button type="button" onClick={() => onDay(d.date)} className="font-semibold hover:text-indigo-700" title="Open the desk for this day">{fmtDate(d.date)}</button> <span className="text-xs text-slate-400">{wd(d.date)}</span></Td>
                                 <Td right>{d.on_roll}</Td><Td right>{d.present}</Td><Td right cls="font-bold">{d.absent}</Td><Td right>{d.called}</Td><Td right>{d.covered}</Td>
                                 <Td right cls={d.quit ? 'text-rose-700' : ''}>{d.quit}</Td><Td right cls={d.past_limit ? 'text-rose-700' : ''}>{d.past_limit}</Td><Td right cls={d.not_called ? 'text-amber-700 font-bold' : ''}>{d.not_called}</Td>
                                 <Td right>{pctTxt(d.attendance_pct)}</Td><Td right cls="font-bold">{pctTxt(d.attendance_working_pct)}</Td>
                             </tr>))}</tbody>
-                        <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-700"><tr><Td>{t.counted_days} days</Td><Td right>{t.on_roll}</Td><Td right>{t.present}</Td><Td right>{t.absent}</Td><Td right>{t.called}</Td><Td right>{t.covered}</Td><Td right>{t.quit}</Td><Td right>{t.past_limit}</Td><Td right>{t.not_called}</Td><Td right>{pctTxt(t.attendance_pct)}</Td><Td right>{pctTxt(t.attendance_working_pct)}</Td></tr></tfoot>
+                        <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-700"><tr><Td cls="whitespace-nowrap">{t.counted_days} day{t.counted_days === 1 ? '' : 's'} counted</Td><Td right>{fig(t.on_roll)}</Td><Td right>{fig(t.present)}</Td><Td right>{fig(t.absent)}</Td><Td right>{fig(t.called)}</Td><Td right>{fig(t.covered)}</Td><Td right>{fig(t.quit)}</Td><Td right>{fig(t.past_limit)}</Td><Td right>{fig(t.not_called)}</Td><Td right>{pctTxt(t.attendance_pct)}</Td><Td right>{pctTxt(t.attendance_working_pct)}</Td></tr></tfoot>
                     </table>
-                )}
+                </>)}
                 {view === 'people' && (
                     <table className="w-full text-sm">
-                        <thead className="bg-slate-50 border-b border-slate-200"><tr><Th>Person</Th><Th>Line</Th><Th right>On roll</Th><Th right>Absent</Th><Th right>%</Th><Th right>Spells</Th><Th right>Longest</Th><Th right>Called</Th><Th right>Carried</Th><Th right>Not called</Th><Th right>Gone, no exit</Th><Th>Last call</Th></tr></thead>
+                        <thead className="bg-slate-50 border-b border-slate-200"><tr><Th>Person</Th><Th>Line</Th><Th right>Days on roll</Th><Th right>Days absent</Th><Th right>%</Th><Th right>Spells</Th><Th right>Longest</Th><Th right>Called</Th><Th right>Carried</Th><Th right>Not called</Th><Th right>Gone, no exit</Th><Th>Last call</Th></tr></thead>
                         <tbody>{people.map(p => (
                             <tr key={p.id} className="border-t border-slate-100">
                                 <Td><button type="button" onClick={() => onPerson(p.id)} className="font-semibold text-left whitespace-nowrap hover:text-indigo-700">{p.name}</button><span className="block text-xs text-slate-400 whitespace-nowrap">{p.id}{p.mobile_no ? ` · ${p.mobile_no}` : ''}{p.status !== 'ON_ROLL' && <b className={`ml-1 ${STATUS[p.status][1]}`}>{STATUS[p.status][0]}{p.exit_day ? ` ${fmtDate(p.exit_day)}` : ''}</b>}</span></Td>
                                 <Td cls="text-xs whitespace-nowrap">{p.line_name || '—'}</Td>
-                                <Td right>{p.days_on_roll}</Td><Td right cls="font-bold">{p.days_absent}</Td><Td right>{pctTxt(p.absence_pct)}</Td><Td right>{p.spells}</Td><Td right>{p.longest}</Td>
-                                <Td right>{p.called}</Td><Td right>{p.covered}</Td><Td right cls={p.not_called ? 'text-amber-700 font-bold' : ''}>{p.not_called}</Td><Td right cls={p.past_limit ? 'text-rose-700' : ''}>{p.past_limit + p.quit}</Td>
+                                <Td right>{pf(p, p.days_on_roll)}</Td><Td right cls="font-bold">{pf(p, p.days_absent)}</Td><Td right>{pctTxt(p.absence_pct)}</Td><Td right>{pf(p, p.spells)}</Td><Td right>{pf(p, p.longest)}</Td>
+                                <Td right>{pf(p, p.called)}</Td><Td right>{pf(p, p.covered)}</Td><Td right cls={p.not_called ? 'text-amber-700 font-bold' : ''}>{pf(p, p.not_called)}</Td><Td right cls={p.past_limit ? 'text-rose-700' : ''}>{pf(p, p.past_limit + p.quit)}</Td>
                                 <Td cls="text-xs min-w-[150px] max-w-[220px]">{p.last_call ? <><b>{p.last_call.label}</b> {fmtDate(p.last_call.work_date)}{p.last_call.expected_back ? ` → back ${fmtDate(p.last_call.expected_back)}` : ''}{p.last_call.note ? <span className="block text-slate-500">{p.last_call.note}</span> : null}</> : <span className="text-slate-300">no call</span>}</Td>
                             </tr>))}
                             {!people.length && <tr><td colSpan={12} className="px-3 py-8 text-center text-slate-400">Nobody here.</td></tr>}</tbody>
-                        <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-700"><tr><Td>{people.length} people</Td><Td /><Td right>{sum(people, 'days_on_roll')}</Td><Td right>{sum(people, 'days_absent')}</Td><Td /><Td right>{sum(people, 'spells')}</Td><Td /><Td right>{sum(people, 'called')}</Td><Td right>{sum(people, 'covered')}</Td><Td right>{sum(people, 'not_called')}</Td><Td right>{sum(people, 'past_limit') + sum(people, 'quit')}</Td><Td /></tr></tfoot>
+                        <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-700"><tr><Td>{people.length} people</Td><Td /><Td right>{fig(sum(people, 'days_on_roll'))}</Td><Td right>{fig(sum(people, 'days_absent'))}</Td><Td /><Td right>{fig(sum(people, 'spells'))}</Td><Td /><Td right>{fig(sum(people, 'called'))}</Td><Td right>{fig(sum(people, 'covered'))}</Td><Td right>{fig(sum(people, 'not_called'))}</Td><Td right>{fig(sum(people, 'past_limit') + sum(people, 'quit'))}</Td><Td /></tr></tfoot>
                     </table>
                 )}
-                {view === 'lines' && (
+                {view === 'lines' && (<>
+                    <p className="px-3 py-2 text-xs text-slate-500 border-b border-slate-100">Counted in days, not people: one person away 5 days counts 5.</p>
                     <table className="w-full text-sm">
-                        <thead className="bg-slate-50 border-b border-slate-200"><tr><Th>Line / department</Th><Th right>People</Th><Th right>Person-days</Th><Th right>Present</Th><Th right>Absent</Th><Th right>Absence</Th><Th right>Working roll</Th><Th right>Called</Th><Th right>Carried</Th><Th right>Has quit</Th><Th right>Past limit</Th><Th right>Not called</Th></tr></thead>
+                        <thead className="bg-slate-50 border-b border-slate-200"><tr><Th>Line / department</Th><Th right>People</Th><Th right>Days on roll</Th><Th right>Days present</Th><Th right>Days absent</Th><Th right>Absence</Th><Th right>Working roll</Th><Th right>Called</Th><Th right>Carried</Th><Th right>Has quit</Th><Th right>Past limit</Th><Th right>Not called</Th></tr></thead>
                         <tbody>{data.lines.map(l => (
                             <tr key={l.line} className="border-t border-slate-100">
                                 <Td><button type="button" onClick={() => { setLine(l.line); setOnly(''); setP({ view: 'people' }); }} className="font-semibold text-left whitespace-nowrap hover:text-indigo-700">{l.line}</button></Td>
                                 <Td right>{l.people}</Td><Td right>{l.on_roll}</Td><Td right>{l.present}</Td><Td right cls="font-bold">{l.absent}</Td><Td right>{pctTxt(l.absence_pct)}</Td><Td right cls="font-bold">{pctTxt(l.working_absence_pct)}</Td>
                                 <Td right>{l.called}</Td><Td right>{l.covered}</Td><Td right cls={l.quit ? 'text-rose-700' : ''}>{l.quit}</Td><Td right cls={l.past_limit ? 'text-rose-700' : ''}>{l.past_limit}</Td><Td right cls={l.not_called ? 'text-amber-700 font-bold' : ''}>{l.not_called}</Td>
-                            </tr>))}</tbody>
-                        <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-700"><tr><Td>{data.lines.length} lines</Td><Td right>{sum(data.lines, 'people')}</Td><Td right>{t.on_roll}</Td><Td right>{t.present}</Td><Td right>{t.absent}</Td><Td right>{pctTxt(t.absence_pct)}</Td><Td right>{pctTxt(t.working_roll ? Math.round((t.absent - t.quit - t.past_limit) / t.working_roll * 1000) / 10 : null)}</Td><Td right>{t.called}</Td><Td right>{t.covered}</Td><Td right>{t.quit}</Td><Td right>{t.past_limit}</Td><Td right>{t.not_called}</Td></tr></tfoot>
+                            </tr>))}
+                            {!data.lines.length && <tr><td colSpan={12} className="px-3 py-8 text-center text-slate-400">{none ? `Nothing to count — ${noneTxt}.` : 'Nobody here.'}</td></tr>}</tbody>
+                        <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-700"><tr><Td>{data.lines.length} lines</Td><Td right>{sum(data.lines, 'people')}</Td><Td right>{fig(t.on_roll)}</Td><Td right>{fig(t.present)}</Td><Td right>{fig(t.absent)}</Td><Td right>{pctTxt(t.absence_pct)}</Td><Td right>{pctTxt(t.working_roll ? Math.round((t.absent - t.quit - t.past_limit) / t.working_roll * 1000) / 10 : null)}</Td><Td right>{fig(t.called)}</Td><Td right>{fig(t.covered)}</Td><Td right>{fig(t.quit)}</Td><Td right>{fig(t.past_limit)}</Td><Td right>{fig(t.not_called)}</Td></tr></tfoot>
                     </table>
-                )}
+                </>)}
+                {view === 'quits' && (<>
+                    <p className="px-3 py-2 text-xs text-slate-500 border-b border-slate-100"><b className="text-slate-700">Report to HR</b> = said "Has quit" when called and is still on the roll; listed whatever the period, until HR records the exit. People already off the roll can be added above, for calls in this period. Anyone who came back, or gave another reason on a later call, is left out.</p>
+                    <table className="w-full text-sm">
+                        <thead className="bg-slate-50 border-b border-slate-200"><tr><Th>Person</Th><Th>Mobile</Th><Th>Line</Th><Th>Last worked</Th><Th>Said has quit</Th><Th>What they said</Th><Th>Later call</Th><Th>HR</Th></tr></thead>
+                        <tbody>{quits.map(p => (
+                            <tr key={p.id} className="border-t border-slate-100">
+                                <Td><button type="button" onClick={() => onPerson(p.id)} className="font-semibold text-left whitespace-nowrap hover:text-indigo-700">{p.name}</button><span className="block text-xs text-slate-400 whitespace-nowrap">{p.id}{p.designation ? ` · ${p.designation}` : ''}</span></Td>
+                                <Td cls="whitespace-nowrap tabular-nums">{p.mobile_no || '—'}</Td>
+                                <Td cls="text-xs whitespace-nowrap">{p.line_name || '—'}</Td>
+                                <Td cls="whitespace-nowrap">{p.last_worked ? fmtDate(p.last_worked) : 'never punched'}</Td>
+                                <Td cls="whitespace-nowrap">{fmtDate(p.said_on)}<span className="block text-xs text-slate-500">{p.called_by || '—'}</span></Td>
+                                <Td cls="text-slate-600 max-w-[260px]">{p.note || '—'}</Td>
+                                <Td cls="text-xs">{p.later ? <><b>{p.later.label}</b> {fmtDate(p.later.work_date)}{p.later.note ? <span className="block text-slate-500">{p.later.note}</span> : null}</> : '—'}</Td>
+                                <Td cls="whitespace-nowrap"><span className={`inline-block rounded px-2 py-0.5 text-xs font-bold ${QUIT_STATUS[p.status][1]}`}>{QUIT_STATUS[p.status][0]}{p.exit_day ? ` · last day ${fmtDate(p.exit_day)}` : ''}</span></Td>
+                            </tr>))}
+                            {!quits.length && <tr><td colSpan={8} className="px-3 py-8 text-center text-slate-400">Nobody to report.</td></tr>}</tbody>
+                        <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-700"><tr><td className="px-3 py-2" colSpan={8}>{quits.length} {quits.length === 1 ? 'person' : 'people'} · {quits.filter(p => p.status === 'TO_REPORT').length} to report to HR{withGone ? ` · ${quits.filter(p => p.status !== 'TO_REPORT').length} already off the roll` : ''}</td></tr></tfoot>
+                    </table>
+                </>)}
+                {view === 'away' && (<>
+                    <p className="px-3 py-2 text-xs text-slate-500 border-b border-slate-100">Still on the roll and away <b className="text-slate-700">{data.left_after_days} or more working days</b> in a row{data.away_as_at ? `, up to ${fmtDate(data.away_as_at)} (the last attendance in)` : ''}, whatever the period above. HR: confirm and record the exit (open the person). Left out: people on the Has quit list, and people whose last call gave a date still to come.</p>
+                    <table className="w-full text-sm">
+                        <thead className="bg-slate-50 border-b border-slate-200"><tr><Th>Person</Th><Th>Mobile</Th><Th>Line</Th><Th>Last worked</Th><Th right>Working days away</Th><Th>Last call</Th></tr></thead>
+                        <tbody>{away.map(p => (
+                            <tr key={p.id} className="border-t border-slate-100">
+                                <Td><button type="button" onClick={() => onPerson(p.id)} className="font-semibold text-left whitespace-nowrap hover:text-indigo-700">{p.name}</button><span className="block text-xs text-slate-400 whitespace-nowrap">{p.id}{p.designation ? ` · ${p.designation}` : ''}</span></Td>
+                                <Td cls="whitespace-nowrap tabular-nums">{p.mobile_no || '—'}</Td>
+                                <Td cls="text-xs whitespace-nowrap">{p.line_name || '—'}</Td>
+                                <Td cls="whitespace-nowrap">{p.last_worked ? fmtDate(p.last_worked) : <>never punched{p.joining_date ? <span className="block text-xs text-slate-500">joined {fmtDate(p.joining_date)}</span> : null}</>}</Td>
+                                <Td right cls="font-bold">{awayTxt(p)}</Td>
+                                <Td cls="text-xs max-w-[280px]">{p.last_call ? <><b>{p.last_call.label}</b> {fmtDate(p.last_call.work_date)}{p.last_call.expected_back ? ` → back ${fmtDate(p.last_call.expected_back)}` : ''}<span className="block text-slate-500">{[p.last_call.note, p.last_call.called_by].filter(Boolean).join(' · ')}</span></> : 'no call'}</Td>
+                            </tr>))}
+                            {!away.length && <tr><td colSpan={6} className="px-3 py-8 text-center text-slate-400">Nobody here.</td></tr>}</tbody>
+                        <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-700"><tr><td className="px-3 py-2" colSpan={6}>{away.length} {away.length === 1 ? 'person' : 'people'} · {away.filter(p => !p.last_call).length} with no call</td></tr></tfoot>
+                    </table>
+                </>)}
                 {view === 'calls' && (
                     <table className="w-full text-sm">
                         <thead className="bg-slate-50 border-b border-slate-200"><tr><Th>Absent on</Th><Th>Person</Th><Th>Line</Th><Th>Outcome</Th><Th>Expected back</Th><Th>Note</Th><Th>Called by</Th></tr></thead>
