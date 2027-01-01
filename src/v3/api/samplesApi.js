@@ -22,6 +22,9 @@ export const samplesApi = {
     returns: (id, data) => api.post(`/v3/samples/${id}/returns`, data),                      // { reason, lines: [{ issue_line_id, qty }] }
     // the sample plan and the buyer's approval before cutting (27 Nov 2026, migration 94)
     plan: (orderId) => api.get('/v3/samples/plan', { params: { order_id: orderId } }),          // { ready, lines, order_lines: [{ blockers, released }], can }
+    planMissing: () => api.get('/v3/samples/plan/missing'),                                   // lines not cut yet, no plan and no "no sample needed" (30 Dec 2026)
+    noSample: (lineId, reason) => api.post(`/v3/samples/plan/lines/${lineId}/no-sample`, { reason }),
+    noSampleWithdraw: (lineId, reason) => api.post(`/v3/samples/plan/lines/${lineId}/no-sample/withdraw`, { reason }),
     planAll: () => api.get('/v3/samples/plan/all'),                                           // planned samples of approved orders (Approval tab)
     addPlan: (data) => api.post('/v3/samples/plan', data),                                    // { order_line_id, sample_type_id, gates_cutting, needed_by, notes, cells }
     updatePlan: (id, data) => api.put(`/v3/samples/plan/${id}`, data),                        // { gates_cutting, needed_by, notes, cells, reason }

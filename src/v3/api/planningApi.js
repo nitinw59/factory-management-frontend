@@ -11,7 +11,7 @@ export const planningApi = {
     recalculate: (orderId, reason) => api.post(`/v3/planning/orders/${orderId}/recalculate`, { reason }),
     readiness: (params) => api.get('/v3/planning/readiness', { params }),
     orderReadiness: (orderId) => api.get(`/v3/planning/orders/${orderId}/readiness`),
-    overrideReadiness: (orderId, reason, undertakingId) => api.post(`/v3/planning/orders/${orderId}/readiness-override`, { reason, undertaking_document_id: undertakingId }),
+    overrideReadiness: (orderId, reason, undertakingId, samples = []) => api.post(`/v3/planning/orders/${orderId}/readiness-override`, { reason, undertaking_document_id: undertakingId, samples }),
     releaseCheck: (orderId) => api.get(`/v3/planning/orders/${orderId}/release-check`),   // PPM per line, unplanned items (19 Oct 2026)
     fabricRolls: (orderId, itemId) => api.get(`/v3/planning/orders/${orderId}/fabric/${itemId}/rolls`),
     allocateRolls: (data) => api.post('/v3/planning/allocations/rolls', data),

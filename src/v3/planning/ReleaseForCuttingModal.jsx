@@ -2,7 +2,7 @@
 // "merchandiser when tap release for cutting open modal and asked to upload documents" — a signed PPM for every
 // active order line ("separate ppm for each order line") and an undertaking signed by the fabric store, trim store,
 // floor in-charge or factory admin, uploaded here for this release. Items on no requisition and no PO line get a strong
-// warning (warn only).
+// warning (warn only). Lines with no sample plan are asked about here (1 Jan 2027): no sample needed, or they will be planned.
 import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Upload } from 'lucide-react';
 import Modal from '../../shared/Modal';
@@ -23,11 +23,14 @@ function FilePick({ label, busy, onPick }) {
     );
 }
 
+const NO_SAMPLE_REASONS = ['Repeat order — approved earlier', 'Buyer waived the samples', 'Samples approved outside the app'];
+
 // order: { id, order_no }; readiness: the page's readiness (items_total / items_allocated)
 export default function ReleaseForCuttingModal({ order, readiness, onClose, onDone }) {
     const [chk, setChk] = useState(null);
     const [undertaking, setUndertaking] = useState(null);   // { id, display_name } uploaded in this modal
     const [reason, setReason] = useState('');
+    const [samples, setSamples] = useState({});             // line_id → { answer: 'NOT_NEEDED' | 'PLAN', reason }
     const [busy, setBusy] = useState('');                   // '' | 'ppm:<lineId>' | 'undertaking' | 'release'
     const [error, setError] = useState('');
     const loadCheck = () => planningApi.releaseCheck(order.id).then(r => setChk(r.data)).catch(err => setError(apiError(err, 'Failed to load the release check.')));
@@ -47,14 +50,21 @@ export default function ReleaseForCuttingModal({ order, readiness, onClose, onDo
             setUndertaking(newest ? { id: newest.id, display_name: newest.display_name, version: newest.version } : null);
         } catch (err) { setError(apiError(err, 'Failed to upload the undertaking.')); } finally { setBusy(''); }
     };
+    const asked = chk?.sample_needs_plan || [];
+    const answered = (l) => { const a = samples[l.line_id]; return a?.answer === 'PLAN' || (a?.answer === 'NOT_NEEDED' && Boolean((a.reason || '').trim())); };
+    const openSamples = asked.filter(l => !answered(l)).length;
+    const held = asked.filter(l => samples[l.line_id]?.answer === 'PLAN');
+    const answer = (l, patch) => setSamples(s => ({ ...s, [l.line_id]: { ...s[l.line_id], ...patch } }));
     const release = async () => {
         setBusy('release'); setError('');
-        try { const res = await planningApi.overrideReadiness(order.id, reason.trim(), undertaking.id); onDone(res.data); }
+        try { const res = await planningApi.overrideReadiness(order.id, reason.trim(), undertaking.id,
+            asked.map(l => ({ line_id: l.line_id, answer: samples[l.line_id].answer, reason: (samples[l.line_id].reason || '').trim() }))); onDone(res.data); }
         catch (err) { setError(apiError(err, 'Failed to release.')); setBusy(''); }
     };
 
     const missing = chk ? chk.lines.filter(l => !l.ppm).length : 0;
-    const ready = chk && !missing && undertaking && reason.trim();
+    const ready = chk && !missing && undertaking && reason.trim() && !openSamples;
+    const todo = [missing ? `${missing} PPM${missing === 1 ? '' : 's'} missing` : '', !undertaking ? 'undertaking missing' : '', openSamples ? `samples not answered for ${openSamples} line${openSamples === 1 ? '' : 's'}` : '', !reason.trim() ? 'reason missing' : ''].filter(Boolean);
     return (
         <Modal title={`Release ${order.order_no} for cutting`} onClose={onClose}>
             <div className="space-y-4 w-[min(640px,92vw)]">
@@ -101,11 +111,38 @@ export default function ReleaseForCuttingModal({ order, readiness, onClose, onDo
                             <span className="ml-auto"><FilePick label={undertaking ? 'Replace' : 'Upload undertaking'} busy={Boolean(busy)} onPick={uploadUndertaking} /></span>
                         </div>
                     </div>
-                    <Field label="Reason *"><textarea className={`${inputCls} min-h-[70px]`} value={reason} onChange={e => setReason(e.target.value)} maxLength={1000} /></Field>
+                    {asked.length > 0 && (
+                        <div>
+                            <div className="flex items-center justify-between gap-2 mb-1.5">
+                                <p className="text-xs font-black uppercase tracking-wider text-slate-500">Samples — nothing is planned for {asked.length === 1 ? 'this line' : 'these lines'} *</p>
+                                {asked.length > 1 && answered(asked[0]) && <button type="button" className="text-xs font-bold text-indigo-700 hover:underline" onClick={() => setSamples(Object.fromEntries(asked.map(l => [l.line_id, { ...samples[asked[0].line_id] }])))}>Same answer for all lines</button>}
+                            </div>
+                            <div className="border border-slate-200 rounded-xl divide-y divide-slate-100">
+                                {asked.map(l => { const a = samples[l.line_id] || {}; return (
+                                    <div key={l.line_id} className="px-3 py-2 text-sm space-y-2">
+                                        <p><b className="text-slate-800">L{l.line_no}</b> <span className="text-slate-600">{l.style_code}</span> — does it need a PP / size set sample before cutting?</p>
+                                        <div className="grid grid-cols-2 gap-2">
+                                            {[['NOT_NEEDED', 'No sample needed', 'cutting can start after this release'], ['PLAN', 'Samples will be planned', 'cutting stays held until they are approved']].map(([k, t, d]) => (
+                                                <label key={k} className={`flex items-start gap-2 px-3 py-2 rounded-lg border cursor-pointer ${a.answer === k ? 'border-indigo-600 bg-indigo-50' : 'border-slate-300'}`}>
+                                                    <input type="radio" name={`sample-${l.line_id}`} className="mt-1" checked={a.answer === k} onChange={() => answer(l, { answer: k })} /><span><b>{t}</b><span className="block text-xs text-slate-500">{d}</span></span>
+                                                </label>
+                                            ))}
+                                        </div>
+                                        {a.answer === 'NOT_NEEDED' && (<>
+                                            <div className="flex flex-wrap gap-1.5">{NO_SAMPLE_REASONS.map(r => <button key={r} type="button" onClick={() => answer(l, { reason: r })} className={`px-2.5 py-1 rounded-lg border text-xs font-semibold ${a.reason === r ? 'border-indigo-600 bg-indigo-50 text-indigo-800' : 'border-slate-300 text-slate-600'}`}>{r}</button>)}</div>
+                                            <input className={inputCls} value={a.reason || ''} maxLength={1000} onChange={e => answer(l, { reason: e.target.value })} placeholder="Why is no sample needed? (required)" aria-label={`Why no sample is needed for line ${l.line_no}`} />
+                                        </>)}
+                                    </div>
+                                ); })}
+                            </div>
+                            {held.length > 0 && <p className="mt-1.5 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{held.map(l => `Line ${l.line_no}`).join(', ')} can't be cut yet, even after this release: plan the samples on the order's Samples tab; cutting opens when the buyer approves them.</p>}
+                        </div>
+                    )}
+                    <Field label="Reason for releasing *"><textarea className={`${inputCls} min-h-[70px]`} value={reason} onChange={e => setReason(e.target.value)} maxLength={1000} /></Field>
                 </>)}
                 <ErrorBox text={error} />
                 <div className="flex items-center justify-end gap-2">
-                    {chk && (missing > 0 || !undertaking) && <span className="mr-auto text-xs font-semibold text-slate-500">{[missing ? `${missing} PPM${missing === 1 ? '' : 's'} missing` : '', !undertaking ? 'undertaking missing' : ''].filter(Boolean).join(' · ')}</span>}
+                    {chk && todo.length > 0 && <span className="mr-auto text-xs font-semibold text-slate-500">{todo.join(' · ')}</span>}
                     <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
                     <PrimaryButton onClick={release} busy={busy === 'release'} disabled={Boolean(busy) || !ready}>Release for cutting</PrimaryButton>
                 </div>

@@ -43,6 +43,14 @@ export function Rounds({ rounds }) {
 // Cutting pages: may this line be cut, as far as samples go? (sample_gate from the backend; a release for cutting covers
 // only the samples planned before it was given — blocker.covered)
 export function SampleGateBanner({ gate, orderId }) {
+    // 30 Dec 2026: nobody has planned samples for the line yet, or said none is needed
+    if (gate?.needs_plan) return (
+        <div className="mb-3 flex items-start gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-900">
+            <Lock size={16} className="mt-0.5 shrink-0" />
+            <div><b>Cutting held — no samples planned for this line</b>
+                <span className="block text-xs mt-0.5">Before the first cut batch the merchandiser plans the samples (PP, size set), or records “no sample needed” with a reason, on the {orderId ? <Link to={`/v3/sales-orders/${orderId}?tab=samples`} className="font-bold underline">order's Samples tab</Link> : 'order\'s Samples tab'}.</span></div>
+        </div>
+    );
     if (!gate || (!gate.blockers?.length)) return null;
     const held = gate.blockers.filter(b => !b.covered);
     if (gate.allowed) {
@@ -66,8 +74,10 @@ export function SampleGateBanner({ gate, orderId }) {
 }
 
 // One order line's gate as a short line (Samples tab).
-export function LineGate({ blockers, released }) {
+export function LineGate({ blockers, released, needsPlan, waiver }) {
     const held = (blockers || []).filter(b => !b.covered);
+    if (needsPlan) return <span className="inline-flex items-center gap-1 text-xs font-bold text-rose-700"><Lock size={13} /> Cutting held — no samples planned</span>;
+    if (waiver) return <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700"><ShieldCheck size={13} /> No sample needed</span>;
     if (!blockers?.length) return <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700"><ShieldCheck size={13} /> No sample holds cutting</span>;
     if (!held.length) return <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-800"><Unlock size={13} /> Released for cutting{released?.by_name ? ` by ${released.by_name}` : ''} — {blockers.length} sample(s) still waiting</span>;
     return <span className="inline-flex items-center gap-1 text-xs font-bold text-rose-700"><Lock size={13} /> Cutting held — {held.map(b => b.type_name).join(', ')} not approved{released ? ' (planned after the release)' : ''}</span>;

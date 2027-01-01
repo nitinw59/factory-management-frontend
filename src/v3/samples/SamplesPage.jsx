@@ -130,12 +130,14 @@ function TypesModal({ onClose }) {
 }
 
 // Buyer approval — every planned sample of approved orders (the sample plan, 27 Nov 2026): what holds cutting first.
-const APPROVAL_CHIPS = [['waiting', 'Waiting'], ['holding', 'Holding cutting'], ['approved', 'Approved'], ['all', 'All']];
+const APPROVAL_CHIPS = [['missing', 'To plan'], ['waiting', 'Waiting'], ['holding', 'Holding cutting'], ['approved', 'Approved'], ['all', 'All']];
 function ApprovalList({ search }) {
     const [rows, setRows] = useState(null);
     const [error, setError] = useState('');
-    const [chip, setChip] = useState('waiting');
-    const load = useCallback(() => samplesApi.planAll().then(r => setRows(r.data)).catch(err => setError(apiError(err, 'Failed to load the sample plan.'))), []);
+    const [params] = useSearchParams();
+    const [chip, setChip] = useState(params.get('show') === 'missing' ? 'missing' : 'waiting');
+    const [missing, setMissing] = useState([]);   // lines not cut yet, nothing planned and no "no sample needed" (30 Dec 2026)
+    const load = useCallback(() => Promise.all([samplesApi.planAll(), samplesApi.planMissing().catch(() => ({ data: [] }))]).then(([r, m]) => { setMissing(m.data); setRows(r.data); }).catch(err => setError(apiError(err, 'Failed to load the sample plan.'))), []);
     useEffect(() => { load(); }, [load]);
     useV3Live(load);
     if (!rows) return error ? <ErrorBox text={error} /> : <Loading />;
@@ -144,17 +146,18 @@ function ApprovalList({ search }) {
     const of = {
         waiting: live.filter(p => p.state !== 'APPROVED'), holding: live.filter(p => p.blocks_cutting), approved: live.filter(p => p.state === 'APPROVED'), all: rows,
     };
-    const shown = of[chip].filter(p => !q || [p.order_no, p.customer_name, p.style_code, p.type_name, ...p.rounds.map(r => r.request_no)].some(x => String(x || '').toLowerCase().includes(q)))
+    const toPlan = missing.filter(l => !q || [l.order_no, l.customer_name, l.style_code, l.style_name].some(x => String(x || '').toLowerCase().includes(q)));
+    const shown = (of[chip] || []).filter(p => !q || [p.order_no, p.customer_name, p.style_code, p.type_name, ...p.rounds.map(r => r.request_no)].some(x => String(x || '').toLowerCase().includes(q)))
         .sort((a, b) => Number(b.blocks_cutting) - Number(a.blocks_cutting) || String(a.needed_by || '9999').localeCompare(String(b.needed_by || '9999')));
     const today = new Date().toISOString().slice(0, 10);
     return (
         <div>
             <div className="flex flex-wrap gap-2 mb-3">
                 {APPROVAL_CHIPS.map(([k, label]) => (
-                    <button key={k} type="button" onClick={() => setChip(k)} className={`px-3 py-1 rounded-full text-xs font-bold border ${chip === k ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-300 hover:border-slate-400'}`}>{label} · {of[k].length}</button>
+                    <button key={k} type="button" onClick={() => setChip(k)} className={`px-3 py-1 rounded-full text-xs font-bold border ${chip === k ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-300 hover:border-slate-400'}`}>{label} · {k === 'missing' ? missing.length : of[k].length}</button>
                 ))}
             </div>
-            {shown.length === 0 ? <p className="text-sm text-slate-500 bg-white border border-slate-200 rounded-xl p-6 text-center">{rows.length === 0 ? 'No samples planned yet — the merchandiser plans them on the order\'s Samples tab.' : 'Nothing here.'}</p> : (
+            {chip === 'missing' ? <ToPlan rows={toPlan} /> : shown.length === 0 ? <p className="text-sm text-slate-500 bg-white border border-slate-200 rounded-xl p-6 text-center">{rows.length === 0 ? 'No samples planned yet — the merchandiser plans them on the order\'s Samples tab.' : 'Nothing here.'}</p> : (
                 <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
                     <table className="w-full text-sm min-w-[1100px]">
                         <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider"><tr>
@@ -182,6 +185,27 @@ function ApprovalList({ search }) {
                     </table>
                 </div>
             )}
+        </div>
+    );
+}
+
+// Lines of approved orders that can't start cutting: no sample planned and no "no sample needed" (nearest ship date first).
+function ToPlan({ rows }) {
+    if (!rows.length) return <p className="text-sm text-slate-500 bg-white border border-slate-200 rounded-xl p-6 text-center">Every line not cut yet has its samples planned, or “no sample needed” recorded.</p>;
+    return (
+        <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+            <p className="px-4 py-2 text-sm text-rose-900 bg-rose-50 border-b border-rose-100">These lines can't start cutting. Open the order's Samples tab to plan the PP / size set, or to record “no sample needed”.</p>
+            <table className="w-full text-sm">
+                <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider"><tr><th className="px-4 py-2.5">Order · line</th><th className="px-3 py-2.5">Style</th><th className="px-3 py-2.5">Customer</th><th className="px-3 py-2.5 text-right">Ordered</th><th className="px-3 py-2.5">Ship date</th></tr></thead>
+                <tbody>{rows.map(l => (
+                    <tr key={l.line_id} className="border-t border-slate-100 hover:bg-slate-50">
+                        <td className="px-4 py-2.5"><Link to={`/v3/sales-orders/${l.order_id}?tab=samples`} className="font-bold text-indigo-700 hover:underline">{l.order_no}</Link> · line {l.line_no}</td>
+                        <td className="px-3 py-2.5">{l.style_code}{l.style_name && l.style_name !== l.style_code ? <span className="block text-xs text-slate-500">{l.style_name}</span> : null}</td>
+                        <td className="px-3 py-2.5">{l.customer_name}</td><td className="px-3 py-2.5 text-right tabular-nums">{l.ordered.toLocaleString('en-IN')}</td><td className="px-3 py-2.5 whitespace-nowrap">{dayOf(l.ship_date)}</td>
+                    </tr>
+                ))}</tbody>
+                <tfoot><tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold"><td className="px-4 py-2.5" colSpan={3}>Total · {rows.length} line(s) · {new Set(rows.map(l => l.order_id)).size} order(s)</td><td className="px-3 py-2.5 text-right tabular-nums">{rows.reduce((a, l) => a + l.ordered, 0).toLocaleString('en-IN')}</td><td /></tr></tfoot>
+            </table>
         </div>
     );
 }

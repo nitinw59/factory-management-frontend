@@ -22,12 +22,13 @@ export default function OrderSamplePlan({ orderId, orderStatus, onCount }) {
     const [error, setError] = useState('');
     const [form, setForm] = useState(null);     // add / edit: { plan?, line_id, sample_type_id, gates, needed_by, notes, cells, grid, reason }
     const [drop, setDrop] = useState(null);     // { plan, reason }
+    const [noSample, setNoSample] = useState(null);   // "no sample needed" (30 Dec 2026): { line, withdraw, reason }
     const [busy, setBusy] = useState(false);
     const [formError, setFormError] = useState('');
     const load = useCallback(() => samplesApi.plan(orderId).then(r => { setData(r.data); onCount?.(r.data.lines.filter(p => p.status === 'PLANNED').length); })
         .catch(err => setError(apiError(err, 'Failed to load the sample plan.'))), [orderId, onCount]);
     useEffect(() => { load(); samplesApi.types().then(r => setTypes(r.data.filter(t => t.issues_material))).catch(() => {}); }, [load]);
-    useV3Live(() => { if (!form && !drop) load(); });
+    useV3Live(() => { if (!form && !drop && !noSample) load(); });
     if (!data) return error ? <ErrorBox text={error} /> : <Loading />;
     if (!data.ready) return <p className="text-sm text-slate-500 bg-white border border-slate-200 rounded-xl p-6 text-center">The sample plan needs the database update (migration 94).</p>;
     const can = data.can || {};
@@ -76,10 +77,17 @@ export default function OrderSamplePlan({ orderId, orderStatus, onCount }) {
                     <div key={l.id} className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 border-b border-slate-100">
                             <b className="text-slate-800">Line {l.line_no} · {l.style_code}</b><span className="text-sm text-slate-500">{l.style_name}</span>
-                            <LineGate blockers={l.blockers} released={l.released} />
-                            {editable && <span className="ml-auto"><SecondaryButton onClick={() => openAdd(l.id)}><Plus size={14} /> Plan a sample</SecondaryButton></span>}
+                            <LineGate blockers={l.blockers} released={l.released} needsPlan={l.needs_plan} waiver={l.waiver} />
+                            {editable && <span className="ml-auto flex gap-2">
+                                {l.needs_plan && <SecondaryButton onClick={() => { setFormError(''); setNoSample({ line: l, withdraw: false, reason: '' }); }}><Ban size={14} /> No sample needed</SecondaryButton>}
+                                <SecondaryButton onClick={() => openAdd(l.id)}><Plus size={14} /> Plan a sample</SecondaryButton></span>}
                         </div>
-                        {rows.length === 0 ? <p className="px-4 py-3 text-sm text-slate-400">No samples planned for this line{editable ? ' — add the PP / size set the buyer needs.' : '.'}</p> : (
+                        {l.waiver && (
+                            <p className="px-4 py-2 text-sm bg-emerald-50 border-b border-emerald-100 text-emerald-900"><b>No sample needed</b> — {l.waiver.reason}
+                                <span className="text-xs text-emerald-800"> · {l.waiver.by_name || '—'}, {day(new Date(l.waiver.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }))}</span>
+                                {editable && <button type="button" onClick={() => { setFormError(''); setNoSample({ line: l, withdraw: true, reason: '' }); }} className="ml-3 text-xs font-bold text-indigo-700 hover:underline">Withdraw</button>}</p>
+                        )}
+                        {rows.length === 0 ? <p className="px-4 py-3 text-sm text-slate-400">{l.needs_plan ? `No samples planned yet — the line can't be cut until the PP / size set is planned, or “no sample needed” is recorded${editable ? '' : ' by the merchandiser'}.` : l.waiver ? 'No samples planned. Planning one replaces “no sample needed”.' : l.cut_started ? 'No samples were planned before cutting started.' : `No samples planned for this line${editable ? ' — add the PP / size set the buyer needs.' : '.'}`}</p> : (
                             <table className="w-full text-sm min-w-[1000px]">
                                 <thead className="bg-slate-50 text-left text-xs font-bold text-slate-500 uppercase tracking-wider"><tr>
                                     <th className="px-4 py-2">Sample</th><th className="px-3 py-2 text-right">Garments</th><th className="px-3 py-2">Needed by</th><th className="px-3 py-2">Before cutting</th>
@@ -156,6 +164,17 @@ export default function OrderSamplePlan({ orderId, orderStatus, onCount }) {
                         <ErrorBox text={formError} />
                         <div className="flex justify-end gap-2"><SecondaryButton onClick={() => setForm(null)}>Back</SecondaryButton>
                             <PrimaryButton busy={busy} disabled={busy || !form.grid || total === 0 || (!form.plan && !form.sample_type_id)} onClick={saveForm}>{form.plan ? 'Save' : 'Plan sample'} — {total} garment(s)</PrimaryButton></div>
+                    </div>
+                </Modal>
+            )}
+            {noSample && (
+                <Modal title={`${noSample.withdraw ? 'Withdraw “no sample needed”' : 'No sample needed'} — line ${noSample.line.line_no} · ${noSample.line.style_code}`} onClose={() => setNoSample(null)}>
+                    <div className="space-y-3 w-[min(460px,85vw)]">
+                        <p className="text-sm text-slate-600">{noSample.withdraw ? (noSample.line.cut_started ? 'Cutting has already started on this line; it carries on.' : 'The line can\'t be cut again until a sample is planned or this is recorded anew.') : 'The line can be cut without an approved sample. Your name and the reason stay on the order.'}</p>
+                        <Field label="Reason *"><textarea className={`${inputCls} min-h-[80px]`} value={noSample.reason} onChange={e => setNoSample({ ...noSample, reason: e.target.value })} autoFocus maxLength={1000} placeholder={noSample.withdraw ? 'e.g. buyer now asks for a PP' : 'e.g. repeat order — PP approved on order 0013'} /></Field>
+                        <ErrorBox text={formError} />
+                        <div className="flex justify-end gap-2"><SecondaryButton onClick={() => setNoSample(null)}>Back</SecondaryButton>
+                            <PrimaryButton busy={busy} disabled={busy || !noSample.reason.trim()} onClick={() => run(() => (noSample.withdraw ? samplesApi.noSampleWithdraw : samplesApi.noSample)(noSample.line.id, noSample.reason.trim()), () => setNoSample(null))}>{noSample.withdraw ? 'Withdraw' : 'Record — no sample needed'}</PrimaryButton></div>
                     </div>
                 </Modal>
             )}
