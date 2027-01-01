@@ -26,8 +26,9 @@ import { Section, TONE, Caret } from '../components/Section';
 import { fmtDate } from '../salesOrders/SalesOrderStatusBadge';
 import { READY_STATUS, daysText } from '../planning/readinessShared';
 import { useV3Access } from '../V3Access';
-import { PHASES, RagChip, RAG_LABEL } from './trackerShared';
+import { PHASES, RagChip, RAG_LABEL, phaseOf } from './trackerShared';
 import BatchStages from './BatchStages';
+import { PlanChip, Rounds, LineGate } from '../samples/samplePlanShared';
 
 const lower = (s) => String(s || '').toLowerCase().replace(/_/g, ' ');
 const MS_CLS = { DONE: 'text-emerald-700', DONE_LATE: 'text-amber-700', LATE: 'text-rose-700 font-bold', DUE: 'text-amber-700', UPCOMING: 'text-slate-600', NO_DATE: 'text-slate-400', NA: 'text-slate-400' };
@@ -51,6 +52,36 @@ function StepLink({ s }) {
 const PHASE_IX = Object.fromEntries(PHASES.map((p, i) => [p.key, i]));
 const STAGE_STEP = { CHECK: (st) => `${st} check`, LOAD: (st) => `Load onto a ${st} line` };
 const ROWS_SHOWN = 5;
+
+// Samples (30 Dec 2026): each line's planned samples and the buyer's answer, or why none is needed.
+function SamplesSection({ d, L }) {
+    const plans = d.samples.flatMap(l => l.plans).filter(p => p.status === 'PLANNED');
+    return (
+        <Section tone="violet" title="Samples" subtitle={d.phases.samples?.text} right={<L to={`/v3/sales-orders/${d.order_id}?tab=samples`} k="sales.orders">Samples tab →</L>}>
+            <table className="w-full text-sm">
+                <thead className={`${TONE.violet.head} text-left`}><tr><th className={TH}>Line · sample</th><th className={`${TH} text-right`}>Garments</th><th className={TH}>Needed by</th><th className={TH}>Rounds</th><th className={TH}>Where it stands</th></tr></thead>
+                <tbody>{d.samples.map(l => {
+                    const rows = l.plans.filter(p => p.status === 'PLANNED');
+                    if (!rows.length) return (
+                        <tr key={l.line_id} className="border-t border-slate-100"><td className="px-3 py-1.5 font-semibold">Line {l.line_no} · {l.style_code}</td>
+                            <td className="px-3 py-1.5" colSpan={4}>{l.needs_plan || l.waiver ? <LineGate needsPlan={l.needs_plan} waiver={l.waiver} /> : <span className="text-slate-500">{l.cut_started ? 'None planned before cutting started' : 'None planned'}</span>}{l.waiver && <span className="text-xs text-slate-600"> — {l.waiver.reason}{l.waiver.by_name ? ` (${l.waiver.by_name})` : ''}</span>}</td></tr>
+                    );
+                    return rows.map(p => (
+                        <tr key={p.id} className="border-t border-slate-100 align-top">
+                            <td className="px-3 py-1.5"><b>Line {l.line_no}</b> · {p.type_name}{p.holds && <span className="ml-1.5 text-xs font-bold text-rose-700">holds cutting</span>}{p.released && <span className="ml-1.5 text-xs font-bold text-amber-800">released for cutting</span>}</td>
+                            <td className="px-3 py-1.5 text-right tabular-nums">{p.garments}</td>
+                            <td className={`px-3 py-1.5 whitespace-nowrap ${p.late ? 'font-bold text-rose-700' : ''}`}>{p.needed_by ? fmtDate(p.needed_by) : '—'}{p.late ? ' · late' : ''}</td>
+                            <td className="px-3 py-1.5"><Rounds rounds={p.rounds} /></td>
+                            <td className="px-3 py-1.5"><PlanChip state={p.state} /><span className="block text-xs text-slate-500 mt-0.5">{p.state_text}</span></td>
+                        </tr>
+                    ));
+                })}</tbody>
+                <tfoot className={`${TONE.violet.foot} border-t-2 font-bold text-xs`}><tr><td className="px-3 py-2">Total · {plans.length} planned</td><td className="px-3 py-2 text-right tabular-nums">{plans.reduce((a, p) => a + p.garments, 0)}</td><td />
+                    <td className="px-3 py-2" colSpan={2}>{plans.filter(p => p.state === 'APPROVED').length} approved · {d.samples.filter(l => l.holds).length} line(s) held</td></tr></tfoot>
+            </table>
+        </Section>
+    );
+}
 
 // The floor steps of one stage (checks or loads), one row: tap for the batches.
 function StageRow({ row }) {
@@ -123,7 +154,7 @@ function StatusBand({ d, can }) {
     const late = d.status === 'APPROVED' && d.days_to_ship != null && d.days_to_ship < 0 && !fully;
     const f = furthest(d.lines);
     const steps = d.next_steps.filter(s => s.code !== 'MILESTONE');
-    const first = PHASES.map(p => (d.phases[p.key].rag !== 'GREEN' ? steps.find(s => s.phase === p.key) : null)).find(Boolean) || steps[0] || null;
+    const first = PHASES.map(p => (phaseOf(d, p.key).rag !== 'GREEN' ? steps.find(s => s.phase === p.key) : null)).find(Boolean) || steps[0] || null;
     const Fact = ({ label, cls = 'text-slate-800', children }) => (
         <div><p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{label}</p><p className={`text-sm font-bold tabular-nums whitespace-nowrap ${cls}`}>{children}</p></div>
     );
@@ -378,9 +409,9 @@ export default function OrderTrackPage() {
             <OrderTabs orderId={id} active="overview" />
             <StatusBand d={d} can={can} />
             <NextSteps steps={d.next_steps} />
-            <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-2 mb-6">
+            <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2 mb-6">
                 {PHASES.map((p, i) => {
-                    const ph = d.phases[p.key];
+                    const ph = phaseOf(d, p.key);
                     const n = d.next_steps.filter(s => s.phase === p.key && s.code !== 'MILESTONE').length;
                     const chip = p.key === 'materials' && ph.reconcile ? 'Reconcile' : p.key === 'materials' && d.materials ? READY_STATUS[d.materials.status]?.label || RAG_LABEL[ph.rag] : RAG_LABEL[ph.rag];
                     return (
@@ -404,6 +435,8 @@ export default function OrderTrackPage() {
                     <p className="px-3 py-1.5 text-[11px] text-slate-500 border-t border-slate-100">Garments cleared at each stage (piece stages: all its parts cleared there). ↻ in rework, ✗ rejected. Cut: green = as ordered, red = short, amber = over. Stages: green = the ordered quantity reached.</p>
                 </Section>
             ))}
+
+            {d.samples?.length > 0 && <SamplesSection d={d} L={L} />}
 
             {/* In production (12 Dec 2026): what is still short is to reconcile with what was used, not to buy blindly. */}
             <Section tone="amber" title={d.production_started && d.materials?.blockers.length ? 'Materials — reconcile' : 'Materials'} right={d.materials ? `${d.materials.items_allocated}/${d.materials.items_total} allocated${d.materials.needed_by && !d.production_started ? ` · needed by ${fmtDate(d.materials.needed_by)}` : ''}` : ''}>

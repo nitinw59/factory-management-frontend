@@ -290,6 +290,10 @@ function PlanningSection({ data, save, busy }) {
                 <Field label="Default cut allowance %" hint="New order lines; each line can differ."><input className={inputCls} type="number" min="0" max="50" step="any" value={f.default_cut_allowance_pct ?? ''} onChange={e => set({ default_cut_allowance_pct: e.target.value })} /></Field>
                 <Field label="Fabric lead days" hint="Fabric needed this many working days before ship."><input className={inputCls} type="number" min="0" max="365" value={f.fabric_lead_days ?? ''} onChange={e => set({ fabric_lead_days: e.target.value })} /></Field>
                 <Field label="Trim lead days"><input className={inputCls} type="number" min="0" max="365" value={f.trim_lead_days ?? ''} onChange={e => set({ trim_lead_days: e.target.value })} /></Field>
+                {f.by_metres_over_pct != null && (<>   {/* 1 Jan 2027, migration 144: "allow marginal over allocation and issue" */}
+                    <Field label="Pocketing / lining over the need %" hint="How much more than the order needs may be allocated and issued. 0 = nothing over."><input className={inputCls} type="number" min="0" max="20" step="any" value={f.by_metres_over_pct} onChange={e => set({ by_metres_over_pct: e.target.value })} /></Field>
+                    <Field label="… but at most (m)" hint="Per order and fabric, whichever is less. Main fabric goes by whole rolls; trims stay at the exact need."><input className={inputCls} type="number" min="0" max="1000" step="any" value={f.by_metres_over_max} onChange={e => set({ by_metres_over_max: e.target.value })} /></Field>
+                </>)}
                 <div className="sm:col-span-3"><Field label="Cutting gate" hint="What must be allocated before an order can be cut. The merchandiser can still release an order with a reason.">
                     <div className="flex flex-col gap-1.5 pt-1">
                         <label className="text-sm"><input type="radio" checked={f.cutting_gate_mode === 'ALL'} onChange={() => set({ cutting_gate_mode: 'ALL' })} /> All fabric and trims</label>
@@ -352,7 +356,14 @@ function ProductionSection({ data, save, busy }) {
             {f.trim_return_auto_confirm != null && (
                 <div className="mt-4">
                     <Check checked={Boolean(f.trim_return_auto_confirm)} onChange={v => set({ trim_return_auto_confirm: v })}>Trims rejected by the line loader: received back automatically</Check>
-                    <p className="mt-1 text-xs text-slate-500">On: what the loader rejects from a trim kit is taken as back on the shelf when the kit is signed — the store is told (My work) and can still write off what is damaged. Off: the store confirms each one — received back, or written off.</p>
+                    <p className="mt-1 text-xs text-slate-500">On: what the loader rejects from a trim kit is taken as back on the shelf when the kit is signed — the store is told (My work) and can still write off what is damaged. Off: the store confirms each one — received back, or written off. What was short in the bag always waits for the store: it is found, or written off.</p>
+                </div>
+            )}
+            {f.trim_shortage_free_value != null && (   /* 30 Dec 2026, migration 140: "below 500 value store can issue without approval" */
+                <div className="mt-4 grid sm:grid-cols-4 gap-3">
+                    <Field label="Trim shortages the store gives by itself — below (₹ a batch)" hint="Trims short on the line after the kit was signed. All shortages of a batch are added up at the trim rate: while the total is below this, the trim store decides; from it up — or an item with no rate — the merchandiser approves. 0 = always the merchandiser. Default 500.">
+                        <input className={inputCls} type="number" min="0" step="any" value={f.trim_shortage_free_value} onChange={e => set({ trim_shortage_free_value: e.target.value })} />
+                    </Field>
                 </div>
             )}
             {f.scan_undo_seconds != null && (   /* 2 Dec 2026, migration 108 */

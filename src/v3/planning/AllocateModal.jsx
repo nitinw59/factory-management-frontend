@@ -11,8 +11,10 @@ const fmt = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigit
 // target: { mode: 'allocate' | 'release', orderId, orderNo, kind, itemId, label, uom, open, allocated, free, switchable?, canAllocate? }
 // switchable (15 Dec 2026, owner: "change allocate button to allocate/release"): one button on the Order BOM line opens this with an
 // Allocate | Release switch; canAllocate false (a DTM need: allocated through In-house) leaves only Release.
-const maxOf = (target, mode) => (mode === 'allocate' ? Math.max(0, Math.min(target.open, target.free)) : target.allocated);
-const startQty = (target, mode) => { const m = maxOf(target, mode); return m > 0 ? String(target.uom === 'pcs' && mode === 'allocate' ? Math.floor(m + 1e-9) : m) : ''; };
+// overRoom (1 Jan 2027, owner: "allow marginal over allocation and issue"): fabric by metres may go a little over the need; the box
+// still starts at the need.
+const maxOf = (target, mode) => (mode === 'allocate' ? Math.max(0, Math.min(Math.max(target.open, target.overRoom || 0), target.free)) : target.allocated);
+const startQty = (target, mode) => { const m = mode === 'allocate' ? Math.max(0, Math.min(target.open, target.free)) : target.allocated; return m > 0 ? String(target.uom === 'pcs' && mode === 'allocate' ? Math.floor(m + 1e-9) : m) : ''; };
 
 export default function AllocateModal({ target, onClose, onDone }) {
     const [mode, setMode] = useState(target.mode);
@@ -23,6 +25,7 @@ export default function AllocateModal({ target, onClose, onDone }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const pick = (m) => { setMode(m); setQty(startQty(target, m)); setError(''); };
+    const over = allocating ? Math.round((Number(qty || 0) - target.open) * 1000) / 1000 : 0;   // over the need, within the margin
     const canAllocate = target.canAllocate !== false, canRelease = target.allocated > 0;
 
     const save = async () => {
@@ -55,9 +58,10 @@ export default function AllocateModal({ target, onClose, onDone }) {
                     <div className="bg-slate-50 rounded-lg py-2"><p className="text-slate-500">Free stock</p><p className={`font-black ${target.free < 0 ? 'text-rose-700' : 'text-slate-800'}`}>{fmt(target.free)} {target.uom}</p></div>
                 </div>
                 {allocating && max <= 0 && <p className="text-sm text-amber-700">{target.open <= 0 ? 'Already fully allocated.' : target.kind === 'FABRIC' ? 'No free fabric: add rolls in Stores → Fabric stock, or release from another order.' : 'No free stock to allocate.'}</p>}
-                <Field label={`Quantity (${target.uom}) *`} hint={allocating ? `Up to ${fmt(max)} ${target.uom}. Stock isn't moved; it's reserved for this order.` : `Up to ${fmt(max)} ${target.uom} back to free stock.`}>
+                <Field label={`Quantity (${target.uom}) *`} hint={allocating ? `Up to ${fmt(max)} ${target.uom}. ${max > target.open + 1e-9 ? `That is ${fmt(max - target.open)} ${target.uom} over the need, which is allowed. ` : ''}Stock isn't moved; it's reserved for this order.` : `Up to ${fmt(max)} ${target.uom} back to free stock.`}>
                     <input className={inputCls} type="number" min="0" step={target.uom === 'pcs' ? 1 : 'any'} value={qty} onChange={e => setQty(e.target.value)} autoFocus />
                 </Field>
+                {over > 1e-9 && Number(qty) <= max + 1e-9 && <p className="text-sm text-amber-700">{fmt(over)} {target.uom} more than the order needs.</p>}
                 {!allocating && <Field label="Reason *"><input className={inputCls} value={reason} onChange={e => setReason(e.target.value)} /></Field>}
                 <ErrorBox text={error} />
                 <div className="flex justify-end gap-2">

@@ -1,6 +1,7 @@
 // Shared bits of the order tracker pages: phase names and the red / amber / green / grey dot.
 export const PHASES = [
     { key: 'bom', label: 'Style BOM' },
+    { key: 'samples', label: 'Samples' },   // 30 Dec 2026
     { key: 'materials', label: 'Materials' },
     { key: 'issue', label: 'Issue' },
     { key: 'cutting', label: 'Cutting' },
@@ -8,6 +9,7 @@ export const PHASES = [
     { key: 'dispatch', label: 'Dispatch' },
     { key: 'milestones', label: 'Milestones' },
 ];
+export const phaseOf = (o, key) => o.phases?.[key] || { rag: 'GREY', text: '—' };
 const DOT = { GREEN: 'bg-emerald-500', AMBER: 'bg-amber-400', RED: 'bg-rose-500', GREY: 'bg-slate-300' };
 const CHIP = {
     GREEN: 'bg-emerald-50 text-emerald-800 border-emerald-300', AMBER: 'bg-amber-50 text-amber-800 border-amber-300',

@@ -57,7 +57,7 @@ export default function ItemAllocationPage() {
     const today = todayLocal();
     const open = (mode, o) => (item.kind === 'FABRIC'
         ? setRolls({ orderId: o.id, orderNo: o.order_no, itemId: item.id, label: item.label })
-        : setTarget({ mode, orderId: o.id, orderNo: o.order_no, kind: item.kind, itemId: item.id, label: item.label, uom: item.uom, open: o.open, allocated: o.allocated, free: stock.free }));
+        : setTarget({ mode, orderId: o.id, orderNo: o.order_no, kind: item.kind, itemId: item.id, label: item.label, uom: item.uom, open: o.open, overRoom: o.over_room, allocated: o.allocated, free: stock.free }));
     const showBought = item.purchase_uom && (item.purchase_uom !== u || Number(item.usage_per_purchase_uom) !== 1);
     const masterLink = item.kind === 'TRIM' ? `/v3/masters/trim-items?q=${encodeURIComponent(item.code || '')}` : '/v3/masters/fabric-items';
 

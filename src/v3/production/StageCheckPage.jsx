@@ -25,6 +25,7 @@ import { fmtDate } from '../salesOrders/SalesOrderStatusBadge';
 import { PriorityBadge } from '../cutting/cutShared';
 import { useV3Live } from '../live';
 import GarmentBatchList from './GarmentBatchList';
+import { useAuth } from '../../context/AuthContext';
 import InspectOverlay from './InspectOverlay';
 import GarmentScanner from './GarmentScanner';
 import { useWedgeScanner, feedback } from './scanShared';
@@ -32,7 +33,7 @@ import { WorkLogButton, WhyPanel, StatsBar, ProgressRow, StationDialog } from '.
 
 const label = (s) => String(s || '').toLowerCase().replace('_', ' ');
 const UNDO_REASONS = ['Wrong piece tapped', 'Checked by mistake', 'Defect found later', 'Wrong defect'];
-const PART_KEY = 'v3.partFilter';
+const PART_KEY = 'v3.partFilter';   // + the user id (1 Jan 2027: it used to stay on the tablet for the next person)
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* per-browser convenience */ } } };
 
 const toItem = (p, group) => ({
@@ -122,7 +123,12 @@ export default function StageCheckPage() {
     const [view, setView] = useState(null);
     const [codes, setCodes] = useState([]);
     const [groupBy, setGroupBy] = useState(() => store.get('v3.stageGroupBy', 'roll'));
-    const [parts, setParts] = useState(() => { try { return new Set(JSON.parse(store.get(PART_KEY, '[]'))); } catch { return new Set(); } });
+    const { user } = useAuth();
+    const partKey = `${PART_KEY}.${user?.id || ''}`;
+    const [ownParts, setParts] = useState(() => { try { return new Set(JSON.parse(store.get(partKey, '[]'))); } catch { return new Set(); } });
+    // The parts the admin fixed on this workstation (1 Jan 2027, migration 142) — no filter to set then.
+    const fixedParts = st?.station?.parts || [];
+    const parts = fixedParts.length ? new Set(fixedParts) : ownParts;
     const [openParts, setOpenParts] = useState(new Set());
     const [inspect, setInspect] = useState(null);   // { key, fix, highlightId }
     const [ask, setAsk] = useState(null);           // supervisor dialog: { kind, message, submit }
@@ -169,7 +175,9 @@ export default function StageCheckPage() {
     // factory used to make every open checker screen re-read it ~2 s later. The open batch and the numbers stay quick, and
     // your own check still reloads the list at once (done() below).
     const live = useV3Live(() => { loadBatch(); loadRework(); setTick(t => t + 1); }, Boolean(stageId));
-    useV3Live(loadQueue, Boolean(stageId), { minGapMs: 15 * 1000 });
+    // With the list, the workstation itself: a part the admin fixes (or frees) shows without signing in again.
+    const loadStation = useCallback(() => productionApi.station().then(res => setSt(cur => (JSON.stringify(cur?.station?.parts) === JSON.stringify(res.data.station?.parts) ? cur : { ...cur, station: res.data.station }))).catch(() => {}), []);
+    useV3Live(useCallback(() => { loadQueue(); loadStation(); }, [loadQueue, loadStation]), Boolean(stageId), { minGapMs: 15 * 1000 });
     // Scanner and sounds: garment stages only — the stages before Assembly (the universal portal) have no scanner.
     const canScan = isGarment;
     const scannerMode = isGarment && mode === 'SCANNER';
@@ -180,7 +188,7 @@ export default function StageCheckPage() {
     const linesForStage = st.lines.filter(l => stage && l.line_type_id === stage.line_type_id);
     const base = () => ({ batch_id: openId, stage_type_id: stageId, production_line_id: st.station ? undefined : lineId || undefined });
     const pickBatch = (v) => { setBatchPick(v); store.set(`v3.stageBatch.${stageId}`, v); if (v !== 'ALL') setOpenId(v); };
-    const setPartFilter = (x) => { setParts(x); store.set(PART_KEY, JSON.stringify([...x])); };
+    const setPartFilter = (x) => { setParts(x); store.set(partKey, JSON.stringify([...x])); };
     const partVisible = (n) => parts.size === 0 || parts.has(String(n || '').trim().toLowerCase());
     const togglePart = (k) => setOpenParts(s => { const x = new Set(s); if (x.has(k)) x.delete(k); else x.add(k); return x; });
 
@@ -203,6 +211,7 @@ export default function StageCheckPage() {
                 return false;
             }
             if (isGarment) feedback('error');
+            if (err?.response?.data?.code === 'WRONG_PART') { loadStation(); loadQueue(); }
             throw new Error(apiError(err, 'Failed.'));
         } finally { setBusy(false); }
     };
@@ -318,7 +327,9 @@ export default function StageCheckPage() {
                                 {queue.map(q => <option key={q.id} value={String(q.id)}>#{q.floor_no} · {q.batch_code}</option>)}
                             </select>
                         )}
-                        {stage && !isGarment && <PartFilter names={partNames} sel={parts} onChange={setPartFilter} />}
+                        {stage && !isGarment && (fixedParts.length
+                            ? <span className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-black uppercase tracking-widest" title="Set by the factory admin (Admin → Workstations)"><Component className="w-4 h-4" />{fixedParts.join(' + ')} only</span>
+                            : <PartFilter names={partNames} sel={parts} onChange={setPartFilter} />)}
                         {isGarment && (
                             <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 shadow-inner">
                                 {[['SCANNER', 'Scanner', Barcode], ['BATCH', 'Batch list', List]].map(([k, l, I]) => (

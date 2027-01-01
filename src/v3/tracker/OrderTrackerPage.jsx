@@ -13,7 +13,7 @@ import { apiError } from '../api/mastersApi';
 import { PageHeader, inputCls, SecondaryButton, ErrorBox, Loading } from '../components/ui';
 import { fmtDate } from '../salesOrders/SalesOrderStatusBadge';
 import { daysText } from '../planning/readinessShared';
-import { PHASES, Dot } from './trackerShared';
+import { PHASES, Dot, phaseOf } from './trackerShared';
 import ProductionOrders from './ProductionOrders';
 
 const TYPE_LABEL = { ORDER: 'Order', PO: 'PO', GRN: 'GRN', ISSUE: 'Issue slip', BATCH: 'Cut batch', GARMENT: 'Garment', PIECE: 'Piece' };
@@ -101,7 +101,7 @@ export default function OrderTrackerPage() {
                             <tr><th className="px-3 py-2">Order</th><th className="px-3 py-2">Ship</th><th className="px-3 py-2 text-right">Ordered</th><th className="px-3 py-2 text-right">Cut</th><th className="px-3 py-2">Your steps</th>
                                 {PHASES.map(p => <th key={p.key} className="px-2 py-2 text-center">{p.label}</th>)}</tr>
                         </thead>
-                        <tbody>{rows.length === 0 ? <tr><td colSpan={11} className="px-3 py-6 text-center text-slate-400">{mine ? 'Nothing waiting for you.' : 'No approved orders.'}</td></tr> : rows.map(o => (
+                        <tbody>{rows.length === 0 ? <tr><td colSpan={5 + PHASES.length} className="px-3 py-6 text-center text-slate-400">{mine ? 'Nothing waiting for you.' : 'No approved orders.'}</td></tr> : rows.map(o => (
                             <tr key={o.order_id} className="border-t border-slate-100 hover:bg-slate-50 cursor-pointer" onClick={() => navigate(`/v3/orders/${o.order_id}`)}>
                                 <td className="px-3 py-2"><span className="inline-flex items-center gap-2"><Dot rag={o.rag} title={`Overall: ${o.rag.toLowerCase()}`} /><b>{o.order_no}</b></span>
                                     <span className="block text-xs text-slate-500">{o.customer_name}{o.buyer_po_no ? ` · PO ${o.buyer_po_no}` : ''} · {o.styles}</span></td>
@@ -109,7 +109,7 @@ export default function OrderTrackerPage() {
                                 <td className="px-3 py-2 text-right tabular-nums">{o.ordered}</td>
                                 <td className="px-3 py-2 text-right tabular-nums">{o.cut}</td>
                                 <td className="px-3 py-2 text-xs">{o.my_steps ? <span className="font-semibold text-indigo-700" title={o.my_step_labels.join('\n')}>{o.my_steps} · {o.my_step_labels[0]}{o.my_steps > 1 ? ' …' : ''}</span> : <span className="text-slate-300">—</span>}</td>
-                                {PHASES.map(p => <td key={p.key} className="px-2 py-2 text-center"><Dot rag={o.phases[p.key].rag} title={`${p.label}: ${o.phases[p.key].text}`} /></td>)}
+                                {PHASES.map(p => <td key={p.key} className="px-2 py-2 text-center"><Dot rag={phaseOf(o, p.key).rag} title={`${p.label}: ${phaseOf(o, p.key).text}`} /></td>)}
                             </tr>
                         ))}</tbody>
                     </table>

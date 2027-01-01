@@ -126,7 +126,7 @@ export default function PackOrderPage() {
             <ErrorBox text={error} />
 
             <h2 className="font-black text-slate-800 mb-1">1. Tick the batches going on this truck</h2>
-            <p className="text-xs text-slate-500 mb-2">Any number of batches, from any line — garments approved at a garment stage by that line and not yet dispatched. One receipt shows each batch with its line.</p>
+            <p className="text-xs text-slate-500 mb-2">Any number of batches, from any line — garments approved at a garment stage by that line and not yet dispatched. A garment is listed once, at the last stage it passed. One receipt shows each batch with its line.</p>
             {sources.length === 0 ? <p className="bg-white border border-slate-200 rounded-xl px-4 py-6 text-center text-sm text-slate-500 mb-4">No garment of this order has been approved on a line yet.</p> : (
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 mb-4">
                     {sources.map(s => {
@@ -136,9 +136,9 @@ export default function PackOrderPage() {
                             <div key={`${s.stage_type_id}|${s.source_line_id}`} className={`rounded-xl border-2 bg-white ${n ? 'border-indigo-500' : 'border-slate-200'} ${s.available ? '' : 'opacity-60'}`}>
                                 <div className="flex items-baseline gap-2 px-4 pt-3 pb-2 border-b border-slate-100">
                                     <span className="font-black text-slate-900">{s.line}</span><span className="text-xs font-semibold text-slate-500">{s.stage}</span>
-                                    <span className="ml-auto text-xs text-slate-500"><b className={`text-lg tabular-nums ${s.available ? 'text-indigo-700' : 'text-slate-400'}`}>{s.available}</b> available · {s.approved} approved</span>
+                                    <span className="ml-auto text-xs text-slate-500"><b className={`text-lg tabular-nums ${s.available ? 'text-indigo-700' : 'text-slate-400'}`}>{s.available}</b> to ship · {s.approved} approved{s.passed_on ? ` · ${s.passed_on} gone on` : ''}</span>
                                 </div>
-                                {free.length === 0 ? <p className="px-4 py-2 text-xs text-slate-400">Nothing free here.</p> : (
+                                {free.length === 0 ? <p className="px-4 py-2 text-xs text-slate-400">{s.passed_on ? 'Everything passed here has gone on to the next stage or been dispatched.' : 'Nothing free here.'}</p> : (
                                     <div className="px-2 py-1.5">
                                         {free.length > 1 && canNew && <button type="button" className="px-2 text-[11px] font-bold text-indigo-700 hover:underline" onClick={() => { const ks = free.map(bt => selKey(s, bt)); const all = ks.every(k => sel.includes(k)); setSel(x => (all ? x.filter(k => !ks.includes(k)) : [...x, ...ks.filter(k => !x.includes(k))])); }}>{free.every(bt => sel.includes(selKey(s, bt))) ? 'untick all' : 'tick all batches'}</button>}
                                         {free.map(bt => {

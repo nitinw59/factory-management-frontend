@@ -56,6 +56,7 @@ export default function OrderMilestonesPanel({ orderId, canEdit }) {
 
     return (
         <div className="space-y-3">
+            {data.short_time && <p className="text-xs text-slate-500">This order has less time than the lead days in Settings → Planning, so the planned dates are fitted between the order date and the ship date.</p>}
             {stale.length > 0 && (
                 <div className="flex flex-wrap items-center gap-3 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 text-sm text-amber-900">
                     <span><b>{stale.length} milestone{stale.length === 1 ? '' : 's'}</b> planned by hand no longer match{stale.length === 1 ? 'es' : ''} the ship date ({shortDate(data.ship_date)}): {stale.map(m => m.name).join(', ')}.</span>

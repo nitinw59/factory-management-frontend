@@ -219,6 +219,8 @@ export default function OrderRequirementsPage() {
                                 title={r.override ? `Released by ${r.override.by_name || '—'} on ${new Date(r.override.at).toLocaleString()}: ${r.override.reason}${r.override.stale ? ' (given before the latest revision)' : ''}` : undefined}>
                                 {r.override ? <><ShieldCheck size={11} className="inline -mt-0.5" /> cutting released{r.override.stale ? ' (old)' : ''}</> : r.status === 'READY' ? 'cutting cleared' : 'cutting blocked'}
                             </span>
+                            {check?.sample_needs_plan?.length > 0 && (
+                                <Link to={`/v3/sales-orders/${order.id}?tab=samples`} className="text-xs font-bold rounded px-1.5 py-0.5 bg-rose-50 text-rose-700 hover:underline">No samples planned for line {check.sample_needs_plan.map(l => l.line_no).join(', ')} — cutting can't start</Link>)}
                             {sampleWaits.length > 0 && (() => { const held = sampleWaits.filter(b => !b.covered).length; return (
                                 <span className={`text-xs font-bold rounded px-1.5 py-0.5 ${held ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-800'}`} title={sampleWaits.map(b => `L${b.line_no} ${b.text}${b.covered ? ' (released)' : ''}`).join('\n')}>
                                     {held ? `${held} sample(s) hold cutting — not approved by the buyer${r.override ? ' (planned after the release; revoke and release again)' : ''}` : `${sampleWaits.length} sample(s) wait for buyer approval (released)`}</span>); })()}
@@ -309,7 +311,7 @@ export default function OrderRequirementsPage() {
                     onAllocate={(it) => {   // Allocate / Release (15 Dec 2026): opens on Allocate when there is something to allocate, else Release
                         const canAllocate = !it.info?.dtm;
                         const mode = canAllocate && it.shortfall > 0 && it.free > 0 ? 'allocate' : it.allocated > 0 ? 'release' : canAllocate ? 'allocate' : 'release';
-                        setTarget({ mode, switchable: true, canAllocate, orderId: order.id, orderNo: order.order_no, kind: it.kind, itemId: it.item_id, label: it.label, uom: it.uom, open: it.shortfall, allocated: it.allocated, free: it.free });
+                        setTarget({ mode, switchable: true, canAllocate, orderId: order.id, orderNo: order.order_no, kind: it.kind, itemId: it.item_id, label: it.label, uom: it.uom, open: it.shortfall, overRoom: it.over_room, allocated: it.allocated, free: it.free });
                     }} />
                 </>
             )}
