@@ -46,6 +46,8 @@ function exportExcel(r, prices = true, detail = null) {
             ...(prices ? { Rate: x.rate, 'Rate from': x.rate_source_label || (x.rate == null ? 'no rate' : ''), 'Kit value': x.kit_value, 'Handed value': x.handed_value, 'Used value': x.used_value, 'Net value': x.net_value, 'Over / under value': x.variance_value } : {}) })),
             ...(prices && f.money ? [{ Item: 'Total (priced items)', 'Kit value': f.money.kit_value, 'Handed value': f.money.handed_value, 'Used value': f.money.used_value, 'Net value': f.money.net_value, 'Over / under value': r2x(f.money.lost_value - f.money.saved_value) },
                 { Item: `Trim cost a garment — planned ${f.money.cost_per_garment_planned ?? '—'}, actual ${f.money.cost_per_garment_actual ?? '—'}` }] : [])]), 'Trims');
+        if (f.shortages?.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...f.shortages.map(x => ({ Item: x.label, Unit: x.uom, 'Handed again': x.qty, Why: x.reason, Line: x.line, 'Asked by': x.raised_by || '', 'Given by': x.decided_by || '', ...(prices ? { Rate: x.rate, Value: x.value } : {}) })),
+            { Item: `Total · ${f.shortages.length}`, ...(prices ? { Value: f.shortage_value } : {}) }]), 'Shortages');
     }
     // Flagged rows behind the figures (31 Oct 2026) — one line per flagged row (a row shown under two figures once).
     if (detail?.sections) {
@@ -299,6 +301,18 @@ export default function ReconciliationPage() {
                         ))}</tbody>
                         {prices && f.money && <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-700 text-right tabular-nums"><tr><td className="px-3 py-2 text-left" colSpan={1 + TRIM_COLS.length}>{f.items.length} item(s){f.money.unpriced_items ? ` · ${f.money.unpriced_items} without a rate (not valued)` : ''}</td><td className="px-3 py-2">{money(f.money.kit_value)}</td><td className="px-3 py-2">{money(f.money.used_value)}</td><td className="px-3 py-2">{money(f.money.net_value)}</td><td className="px-3 py-2">{money(r2x(f.money.lost_value - f.money.saved_value))}</td></tr></tfoot>}
                     </table>
+                    {f.shortages?.length > 0 && (   /* 30 Dec 2026, migration 140: handed again after signing */
+                        <div className="mx-4 my-3 border border-slate-200 rounded-lg overflow-x-auto">
+                            <p className="px-3 py-2 text-sm font-bold text-slate-800 bg-slate-50">Shortages handed again — counted in Handed, not in Kit</p>
+                            <table className="w-full text-sm min-w-[720px]">
+                                <thead className="text-xs font-bold text-slate-500 uppercase tracking-wider text-left"><tr><th className="px-3 py-2">Item</th><th className="px-3 py-2 text-right">Handed again</th><th className="px-3 py-2">Why</th><th className="px-3 py-2">Line</th><th className="px-3 py-2">Asked · given by</th>{prices && <th className="px-3 py-2 text-right">Value</th>}</tr></thead>
+                                <tbody>{f.shortages.map((x, i) => (
+                                    <tr key={i} className="border-t border-slate-100"><td className="px-3 py-2 font-semibold text-slate-800">{x.label}</td><td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">{fmt(x.qty)} {x.uom}</td><td className="px-3 py-2">{x.reason}</td><td className="px-3 py-2">{x.line}</td>
+                                        <td className="px-3 py-2 text-xs">{x.raised_by || '—'} · {x.decided_by || '—'}</td>{prices && <td className="px-3 py-2 text-right tabular-nums">{x.value == null ? 'no rate' : money(x.value)}</td>}</tr>))}</tbody>
+                                <tfoot><tr className="border-t-2 border-slate-200 bg-slate-50 font-bold"><td className="px-3 py-2" colSpan={5}>Total · {f.shortages.length} · {[...new Set(f.shortages.map(x => x.line))].map(l => `${l}: ${f.shortages.filter(x => x.line === l).length}`).join(' · ')}</td>{prices && <td className="px-3 py-2 text-right tabular-nums">{money(f.shortage_value)}</td>}</tr></tfoot>
+                            </table>
+                        </div>
+                    )}
                     <p className="px-4 pb-3 text-xs text-slate-500">Over (+) = handed and not used or returned: lost / unaccounted. Under (−) = used more than handed.</p>
                 </div>
             )}

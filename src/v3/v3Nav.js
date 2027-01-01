@@ -70,6 +70,7 @@ export const NAV = [
     { to: '/v3/material-issue', label: 'Issue fabric', icon: Forklift, key: 'issue.materialIssue', text: 'Fabric to cutting: what to send, slips, what cutting has received' },
     { to: '/v3/roll-checks', label: 'Roll checks', icon: Ruler, key: 'issue.rollChecks', text: 'Width and shade band per roll — the cutting planner asks; the fabric store measures rolls in stock, the cutting manager rolls at cutting' },
     { to: '/v3/trim-orders', label: 'Trim orders & kits', icon: Package, key: 'store.trimKits', text: 'A trim order per cut batch; the store prepares it in kits, the line loader counts and signs each kit' },
+    { to: '/v3/trim-shortages', label: 'Trim shortages', icon: PackageMinus, key: 'production.trimShortages', text: 'Trims lost, damaged or short after the kit was signed — the line reports it, the store or the merchandiser decides' },
     { to: '/v3/material-returns', label: 'Material returns', icon: Undo2, key: 'store.materialReturns', text: 'Fabric back from the cutting room, trims back from the lines — count and receive (partial allowed)' },
     { to: '/v3/replacement-fabric', label: 'Fabric for replacements', icon: PackageMinus, key: 'store.replacementFabric', text: 'Issue a whole roll when the cutting room has nothing for a replacement panel' },
     { section: 'Spares & general items' },

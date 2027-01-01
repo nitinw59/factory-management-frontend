@@ -4,7 +4,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { drawPdfLetterhead } from '../components/letterhead';
-import { groupKitLines, byStage, stageKey, stageName, pickCaps, freeStockLine, SHORT_REASON } from './trimKitShared';
+import { groupKitLines, byStage, stageKey, stageName, pickCaps, freeStockLine, isApart, SHORT_REASON } from './trimKitShared';
 
 const num = (v, d = 3) => (v == null ? '' : Number(v).toLocaleString('en-IN', { maximumFractionDigits: d }));
 const money = (v) => (v == null ? '—' : `₹${Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
@@ -95,7 +95,7 @@ export function exportPickList(k, lh, kit = null) {
     const showShort = !kit || ['PREPARING', 'READY'].includes(kit.status);
     const shortOf = (g, free) => {
         if (!showShort || g.extra) return null;
-        const ls = k.lines.filter(l => l.item_id === g.item_id && l.part !== 'EXTRA' && freeStockLine(l) === free && l.to_kit > 1e-9 && !l.held);
+        const ls = k.lines.filter(l => l.item_id === g.item_id && !isApart(l) && freeStockLine(l) === free && l.to_kit > 1e-9 && !l.held);
         const q = Math.round(ls.reduce((a, l) => a + Math.max(0, l.to_kit - (Number(l.can_now) || 0)), 0) * 1000) / 1000;
         if (!(q > 1e-9)) return null;
         const why = ls.find(l => l.to_kit - (Number(l.can_now) || 0) > 1e-9)?.wait_why || 'stock';
@@ -111,7 +111,7 @@ export function exportPickList(k, lh, kit = null) {
         body: [...rows.flatMap((x, i) => {
             const g = x.g; const o = part(x, false); const ov = part(x, true);
             const so = shortOf(g, false); const sv = shortOf(g, true);
-            const row = [g.line_no, g.type_name || '—', `${g.label}${g.extra ? ' (extra line)' : ''}${!kit && x.cp.cause ? ' — rest waits' : ''}`,
+            const row = [g.line_no, g.type_name || '—', `${g.label}${g.shortage ? ' (shortage — handed again)' : g.extra ? ' (extra line)' : ''}${!kit && x.cp.cause ? ' — rest waits' : ''}`,
                 o.qty > 0 ? `${amt(g, o.qty, o.units)}${so ? `\n${so}` : ''}` : so || '—', ov.qty > 0 ? `${amt(g, ov.qty, ov.units)}${sv ? `\n${sv}` : ''}` : sv || '—', amt(g, o.qty + ov.qty, o.units + ov.units),
                 `${num(g.stock_on_hand)} ${g.uom}`, done ? pickedText(x) : '', done ? noteText(x) : ''];
             if (so || sv) shortCells.set(row, new Set([...(so ? [3] : []), ...(sv ? [4] : [])]));
@@ -140,7 +140,7 @@ export function exportPickList(k, lh, kit = null) {
     const missing = byStage(groupKitLines(k.lines.filter(l => l.to_kit > 0))).map(g => ({ g, cp: pickCaps(g) }))
         .map(x => ({ ...x, wait: x.g.in_units ? x.g.units_to_kit - (kit ? 0 : x.cp.total) : Math.round((x.g.to_kit - (kit ? 0 : x.cp.total)) * 1000) / 1000 })).filter(x => x.wait > 1e-9);
     if (missing.length) {
-        const WHY = { stock: 'not in store', res: `not reserved for ${k.order_no}`, free: 'no free stock for the over-cut' };
+        const WHY = { stock: 'not in store', res: `not reserved for ${k.order_no}`, free: 'no free stock' };
         const due = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '');
         if (y > 240) { doc.addPage(); y = 20; }
         doc.setFontSize(10); doc.setFont(undefined, 'bold');

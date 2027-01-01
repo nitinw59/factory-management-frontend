@@ -242,7 +242,7 @@ function PendingView({ data }) {
                             {i.lines.map(l => (
                                 <tr key={l.order_line_id} onClick={rowGo(navigate, `/v3/trim-orders/${l.trim_order_id}`).onClick} className="border-t border-slate-100 hover:bg-slate-50 cursor-pointer">
                                     <td className="px-3 py-1.5"><Link to={`/v3/trim-orders/${l.trim_order_id}`} className="font-bold text-indigo-700 hover:underline">{l.trim_order_no}</Link> <span className="text-[11px] text-slate-500">{ORDER_STATUS[l.kit_status]?.label}</span></td>
-                                    <td className="px-3 py-1.5">{l.order_no}{l.floor_no ? ` · #${l.floor_no}` : ''}{l.part !== 'ORDER' && <span className="ml-1 text-[11px] text-sky-700">{l.part === 'EXTRA' ? 'extra line' : 'over-cut'} · free stock</span>}</td>
+                                    <td className="px-3 py-1.5">{l.order_no}{l.floor_no ? ` · #${l.floor_no}` : ''}{l.part !== 'ORDER' && <span className="ml-1 text-[11px] text-sky-700">{l.part === 'EXTRA' ? 'extra line' : l.part === 'SHORTAGE' ? 'shortage' : 'over-cut'} · free stock</span>}</td>
                                     <td className="px-3 py-1.5 text-right tabular-nums font-semibold">{qty(l.owed, l.uom)} {l.uom}</td>
                                     <td className="px-3 py-1.5 text-xs">{SHORT_REASON[l.reason] || l.reason}{l.note ? ` — ${l.note}` : ''}{l.picked_by_name ? <span className="text-slate-500"> · {l.picked_by_name}</span> : null}</td>
                                     <td className="px-3 py-1.5 text-xs text-slate-500">{new Date(l.since).toLocaleDateString('en-IN')}</td>

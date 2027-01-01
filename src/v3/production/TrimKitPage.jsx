@@ -21,10 +21,13 @@ import { apiError, mastersApi } from '../api/mastersApi';
 import { useV3Live } from '../live';
 import { Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading } from '../components/ui';
 import { loadLetterhead } from '../components/letterhead';
-import { ORDER_STATUS, KIT_STATE, ACTION, SHORT_REASON, COUNT_ISSUE, qty, handout, groupKitLines, spread, isOver, byStage, stageKey, stageName, pickCaps, WAIT_CAUSE } from './trimKitShared';
+import { ORDER_STATUS, KIT_STATE, ACTION, SHORT_REASON, COUNT_ISSUE, qty, handout, groupKitLines, spread, isOver, byStage, stageKey, stageName, pickCaps, WAIT_CAUSE, isApart, apartLabel } from './trimKitShared';
 import { exportPickList, exportKitBill } from './kitPrint';
 import KitLabelsPanel from './KitLabelsPanel';
 import KitReturns from './KitReturns';
+import ShortageRows from './ShortageRows';
+import { trimShortagesApi } from '../api/trimShortagesApi';
+import { useAuth } from '../../context/AuthContext';
 import ItemFilter, { itemMatcher } from './ItemFilter';
 
 const money = (n) => (n == null ? '—' : `₹${Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
@@ -33,7 +36,7 @@ const when = (d) => (d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', m
 const OPEN = ['OPEN', 'PARTLY_ISSUED'];
 const KIT_OPEN = ['PREPARING', 'READY'];
 
-const PART_LABEL = { ORDER: 'order', OVER_FREE: 'over-cut (free limit)', OVER_APPROVAL: 'over-cut (above it)', EXTRA: 'extra line' };
+const PART_LABEL = { ORDER: 'order', OVER_FREE: 'over-cut (free limit)', OVER_APPROVAL: 'over-cut (above it)', EXTRA: 'extra line', SHORTAGE: 'shortage (handed again)' };
 
 // What the batch cut, per colour × size (27 Oct 2026, "in header clearly state in detailed small table"): ordered, cut in
 // earlier batches, cut now, for the order, over-cut within the free limit and above it, the over-cut garment numbers —
@@ -109,6 +112,8 @@ function OrderView({ id }) {
     const [formError, setFormError] = useState('');
     const [labelsOpen, setLabelsOpen] = useState(false);
     const [showCut, setShowCut] = useState(false);
+    const { user } = useAuth();
+    const [sPerm, setSPerm] = useState(null);         // shortages after signing (30 Dec 2026)
     const [showCancelled, setShowCancelled] = useState(false);
     const [prodLines, setProdLines] = useState(null);
     const [handOver, setHandOver] = useState(null);   // a sample's kit to sampling (26 Nov 2026): { kit, name, note }
@@ -127,7 +132,7 @@ function OrderView({ id }) {
     const toggle = (key) => setShown(s => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; });
     const kitRefs = useRef({});
     const load = useCallback(() => trimKitsApi.get(id).then(res => setK(res.data)).catch(err => setError(apiError(err, 'Failed to load the trim order.'))), [id]);
-    useEffect(() => { load(); trimKitsApi.permissions().then(res => setPerm(res.data)).catch(() => {}); }, [load]);
+    useEffect(() => { load(); trimKitsApi.permissions().then(res => setPerm(res.data)).catch(() => {}); trimShortagesApi.permissions().then(res => setSPerm(res.data)).catch(() => {}); }, [load]);
     useV3Live(() => { if (!edit && !extra && !labelsOpen && !handOver && !change) load(); });
     const loaded = Boolean(k);
     useEffect(() => { if (loaded && focusKit && kitRefs.current[focusKit]) kitRefs.current[focusKit].scrollIntoView({ block: 'center' }); }, [loaded, focusKit]);
@@ -152,6 +157,8 @@ function OrderView({ id }) {
     const liveKits = kits.filter(t => t.status !== 'CANCELLED');
     const cancelledKits = kits.filter(t => t.status === 'CANCELLED');
     const openKits = kits.filter(t => KIT_OPEN.includes(t.status));
+    const shortages = k.shortages || [];   // trims short on the line after signing: asked, given, refused (migration 140)
+    const waitingShort = shortages.filter(r => ['STORE', 'MERCHANDISER'].includes(r.status));
     const pendingExtra = (k.extra_requests || []).filter(r => r.status === 'PENDING');
     // One row per item; all in the pick list's order — issue stage (route order), trim type, line no. (26 Nov 2026).
     const rows = byStage(groupKitLines(k.lines));
@@ -171,7 +178,7 @@ function OrderView({ id }) {
     const bomLink = `/v3/planning/orders/${k.order_id}?tab=TRIM`;
     // what can go in a kit now (the server's can_now — net of every open kit) and what waits, with its cause
     const canNow = toKitRows.filter(g => pickCaps(g).total > 0);
-    const causeText = (list) => [['stock', 'not in store'], ['res', 'not reserved'], ['free', k.kind === 'SAMPLE' ? 'no free stock' : 'no free stock for the over-cut']]
+    const causeText = (list) => [['stock', 'not in store'], ['res', 'not reserved'], ['free', 'no free stock']]
         .map(([c, t]) => { const n = list.filter(x => (x.cp.cause || 'stock') === c).length; return n ? `${n} ${t}` : ''; }).filter(Boolean).join(' · ');
     // The reservation notice by what the store has to do (26 Nov 2026, owner: "this banner is confusing" — 20 items "go in the
     // next kit" while 13 were in a kit already and 7 not in the store): in an open kit (it can't be marked ready or signed
@@ -194,7 +201,7 @@ function OrderView({ id }) {
     const searchItems = async (q) => {
         try { const r = await mastersApi.trimItems({ search: q || undefined, active: 'true', real: '1' }); setExtra(x => x && { ...x, items: r.data.filter(i => String(i.id) !== x.line.item_id) }); } catch (err) { setFormError(apiError(err, 'Failed.')); }
     };
-    const extraFor = (g) => g.lines.find(l => l.part === 'ORDER' && l.remaining > 0 && !(l.in_kits > 0)) || g.lines.find(l => l.remaining > 0 && l.part !== 'EXTRA' && !(l.in_kits > 0));
+    const extraFor = (g) => g.lines.find(l => l.part === 'ORDER' && l.remaining > 0 && !(l.in_kits > 0)) || g.lines.find(l => l.remaining > 0 && !isApart(l) && !(l.in_kits > 0));
     const openExtra = (head) => { setFormError(''); setExtra({ line: head, search: '', items: null, item_id: '', qty: '', reason: head.pick?.reason ? SHORT_REASON[head.pick.reason] : '' }); searchItems(''); };
 
     // ── kit editor (store): new kit, or change one being prepared. Rows = what can go in now (the order read with this
@@ -292,7 +299,7 @@ function OrderView({ id }) {
                                         <td className="px-4 py-1.5 tabular-nums text-slate-500">{g.line_no}</td>
                                         <td className="px-3 py-1.5 text-xs font-semibold text-slate-600 whitespace-nowrap">{stageName(g)}</td>
                                         <td className="px-3 py-1.5 text-xs whitespace-nowrap">{g.type_name || '—'}</td>
-                                        <td className="px-3 py-1.5"><span className="font-semibold text-slate-800">{g.label}</span>{g.extra && <span className="ml-1 text-[11px] text-violet-700">extra line · free stock</span>}{g.lines.some(isOver) && <span className="ml-1 text-[11px] text-sky-700">order + over-cut</span>}</td>
+                                        <td className="px-3 py-1.5"><span className="font-semibold text-slate-800">{g.label}</span>{g.extra && <span className="ml-1 text-[11px] text-violet-700">{apartLabel(g)} · free stock</span>}{g.lines.some(isOver) && <span className="ml-1 text-[11px] text-sky-700">order + over-cut</span>}</td>
                                         <td className="px-3 py-1.5 text-right tabular-nums font-bold whitespace-nowrap">{g.in_units ? `${g.picked_units} ${g.purchase_uom} = ${qty(g.picked, g.uom)} ${g.uom}` : `${qty(g.picked, g.uom)} ${g.uom}`}</td>
                                     </tr>
                                 ))}
@@ -333,7 +340,7 @@ function OrderView({ id }) {
         can: { label: 'Can go in now', chip: 'bg-emerald-50 text-emerald-800 border-emerald-300' },
         res: { label: 'Waits for reservation', chip: 'bg-amber-50 text-amber-800 border-amber-300' },
         stock: { label: 'Not in store', chip: 'bg-rose-50 text-rose-800 border-rose-300' },
-        free: { label: isSample ? 'No free stock' : 'No free stock (over-cut)', chip: 'bg-rose-50 text-rose-800 border-rose-300' },
+        free: { label: 'No free stock', chip: 'bg-rose-50 text-rose-800 border-rose-300' },
         inkit: { label: 'In a kit', chip: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
         handed: { label: 'Handed', chip: 'bg-slate-100 text-slate-600 border-slate-300' },
         closed: { label: 'Closed', chip: 'bg-slate-100 text-slate-500 border-slate-300' },
@@ -420,7 +427,7 @@ function OrderView({ id }) {
                 <Tile n={stCount(['handed', 'closed'])} label="Handed" sub={stCount(['closed']) ? `${stCount(['closed'])} of them closed` : 'in full'} onClick={() => showItems('done')} />
                 <Tile n={stCount(['inkit'])} label="In kits" sub={`${liveKits.filter(t => KIT_OPEN.includes(t.status)).length} open kit(s)`} onClick={() => showItems('inkit')} />
                 <Tile n={nOwed} label="Still owed" tone={nOwed ? 'amber' : 'slate'} onClick={() => showItems('owed')}
-                    sub={nOwed ? <>{[['can', 'can go in now', 'text-emerald-700'], ['res', 'wait for reservation', 'text-amber-700'], ['stock', 'not in store', 'text-rose-700'], ['free', isSample ? 'no free stock' : 'no free stock (over-cut)', 'text-rose-700']]
+                    sub={nOwed ? <>{[['can', 'can go in now', 'text-emerald-700'], ['res', 'wait for reservation', 'text-amber-700'], ['stock', 'not in store', 'text-rose-700'], ['free', 'no free stock', 'text-rose-700']]
                         .filter(([s]) => stCount([s])).map(([s, t, c], i) => <span key={s}>{i ? ' · ' : ''}<b className={c}>{stCount([s])}</b> {t}</span>)}</> : 'nothing — every item is handed or in a kit'} />
             </div>
 
@@ -442,6 +449,13 @@ function OrderView({ id }) {
             {pendingExtra.length > 0 && (
                 <div className="mb-2 flex flex-wrap items-center gap-x-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
                     <b>{pendingExtra.length} extra line{pendingExtra.length === 1 ? '' : 's'} waiting for the merchandiser</b>
+                    <button type="button" onClick={() => setTab('activity')} className="font-bold underline">Open</button>
+                </div>
+            )}
+
+            {waitingShort.length > 0 && (
+                <div className="mb-2 flex flex-wrap items-center gap-x-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+                    <b>{waitingShort.length} shortage{waitingShort.length === 1 ? '' : 's'} from the line waiting for {[waitingShort.some(r => r.status === 'STORE') && 'the store', waitingShort.some(r => r.status === 'MERCHANDISER') && 'the merchandiser'].filter(Boolean).join(' and ')}</b>
                     <button type="button" onClick={() => setTab('activity')} className="font-bold underline">Open</button>
                 </div>
             )}
@@ -513,7 +527,7 @@ function OrderView({ id }) {
                                                 <tr key={g.key} className={`border-t border-slate-100 text-right tabular-nums align-top ${['handed', 'closed'].includes(st) ? 'text-slate-500' : ''}`}>
                                                     <td className="px-2 py-2 text-left">{g.line_no}</td>
                                                     <td className="px-2 py-2 text-left min-w-[220px] max-w-[300px]"><span className="font-semibold text-slate-800">{g.label}</span>
-                                                        {g.extra && <span className="ml-1 text-[10px] font-black px-1.5 py-0.5 rounded border bg-violet-50 text-violet-800 border-violet-300">extra line · free stock{g.lines[0].replaces_line_id ? ` · replaces line ${lineOf.get(g.lines[0].replaces_line_id)?.line_no}` : ''}</span>}
+                                                        {g.extra && <span className="ml-1 text-[10px] font-black px-1.5 py-0.5 rounded border bg-violet-50 text-violet-800 border-violet-300">{apartLabel(g)} · free stock{g.lines[0].replaces_line_id ? ` · replaces line ${lineOf.get(g.lines[0].replaces_line_id)?.line_no}` : ''}</span>}
                                                         {replaced && <span className="ml-1 text-[10px] font-black px-1.5 py-0.5 rounded border bg-slate-100 text-slate-600 border-slate-300">closed — replaced by line {lineOf.get(replaced.replaced_by_line_id)?.line_no}</span>}
                                                         {g.lines.filter(l => l.changed_reason).map(l => <span key={l.id} className="block text-[11px] text-violet-700">changed by the store: {l.changed_reason}</span>)}
                                                         <span className="block text-xs text-slate-500">{g.type_name}{g.lines.some(l => l.basis?.cells?.length) ? <> · <button type="button" className="text-indigo-700 hover:underline" onClick={() => setBasis(g)}>how it's worked out</button></> : null}</span></td>
@@ -579,6 +593,10 @@ function OrderView({ id }) {
 
             {tab === 'activity' && (
                 <div className="mb-4 space-y-3">
+                    {shortages.length > 0 && (
+                        <div><p className="font-bold text-slate-800 mb-2">Short on the line after signing — handed again from free stock</p>
+                            <ShortageRows rows={shortages} perm={sPerm} me={user?.id} onDone={load} hideOrder /></div>
+                    )}
                     {(k.extra_requests || []).length > 0 && (
                         <div className="bg-white border border-violet-200 rounded-xl p-4">
                             <p className="font-bold text-slate-800 mb-2">Extra lines (from free stock — the merchandiser approves)</p>
@@ -765,7 +783,7 @@ function OrderView({ id }) {
                                                         <td className="px-2 py-1.5 text-center"><input type="checkbox" checked={r.on} onChange={() => setRow(g, { on: !r.on })} aria-label={`${g.label} in this kit`} /></td>
                                                         <td className="px-2 py-1.5 text-center text-xs tabular-nums">{g.line_no}</td>
                                                         <td className="px-2 py-1.5 text-xs font-semibold whitespace-nowrap">{g.type_name || '—'}</td>
-                                                        <td className="px-2 py-1.5"><span className={`font-semibold ${r.on ? 'text-slate-800' : ''}`}>{g.label}</span>{g.extra && <span className="block text-[11px] text-violet-700">extra line · free stock</span>}{ov > 0 && <span className="block text-[11px] text-sky-700">incl. over-cut {qty(ov, g.uom)} {g.uom} (free stock)</span>}</td>
+                                                        <td className="px-2 py-1.5"><span className={`font-semibold ${r.on ? 'text-slate-800' : ''}`}>{g.label}</span>{g.extra && <span className="block text-[11px] text-violet-700">{apartLabel(g)} · free stock</span>}{ov > 0 && !g.extra && <span className="block text-[11px] text-sky-700">incl. over-cut {qty(ov, g.uom)} {g.uom} (free stock)</span>}</td>
                                                         <td className="px-2 py-1.5 text-right tabular-nums whitespace-nowrap">{g.in_units ? `${g.units_to_kit} ${g.purchase_uom}` : `${qty(g.to_kit, g.uom)} ${g.uom}`}</td>
                                                         <td className="px-2 py-1.5 text-right tabular-nums whitespace-nowrap">{qty(g.stock_on_hand, g.uom)} {g.uom}</td>
                                                         <td className="px-2 py-1.5 text-right tabular-nums whitespace-nowrap">{g.extra ? <span className="text-xs">free stock</span> : <>{qty(reservedOf(g), g.uom)} {g.uom}</>}</td>

@@ -296,6 +296,7 @@ const V3ReplacementFabricPage = lazyPage(() => import('./v3/returns/ReplacementF
 const V3StageCheckPage = lazyPage(() => import('./v3/production/StageCheckPage'));
 const V3RecutsPage = lazyPage(() => import('./v3/production/RecutsPage'));
 const V3LineLoadingPage = lazyPage(() => import('./v3/production/LineLoadingPage'));
+const V3TrimShortagesPage = lazyPage(() => import('./v3/production/TrimShortagesPage'));
 const V3TrimKitsPage = lazyPage(() => import('./v3/production/TrimKitsPage'));
 const V3TrimKitPage = lazyPage(() => import('./v3/production/TrimKitPage'));
 const V3TrimKitDetailPage = lazyPage(() => import('./v3/production/TrimKitDetailPage'));   // the loader's kit page (26 Nov 2026; was a redirect to the trim order)
@@ -487,6 +488,7 @@ const appRoutes = (
           <Route path="trim-orders" element={<V3TrimKitsPage />} />
           <Route path="trim-orders/slips/:id" element={<V3MaterialIssueSlipPage />} />
           <Route path="trim-orders/:id" element={<V3TrimKitPage />} />
+          <Route path="trim-shortages" element={<V3TrimShortagesPage />} />
           <Route path="trim-kits" element={<V3TrimKitsPage />} />
           <Route path="trim-kits/slips/:id" element={<V3MaterialIssueSlipPage />} />
           <Route path="trim-kits/:kitId" element={<V3TrimKitDetailPage />} />

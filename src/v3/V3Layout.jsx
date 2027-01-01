@@ -68,7 +68,9 @@ function SearchBox() {
     );
 }
 
-function TopBar({ me, user, logout, navigate, onMenu, navHidden, onToggleNav, children }) {
+function TopBar({ me, user, logout, navigate, onMenu, navHidden, onToggleNav, tight = false, children }) {
+    // tight (30 Dec 2026): a floor user with six or more tabs — on an upright tablet the words give way to the tabs, the icons stay
+    const word = tight ? 'hidden lg:inline' : 'hidden sm:inline';
     const extra = me?.granted_roles?.length ? ` + ${me.granted_roles.map(g => g.label).join(', ')}` : '';
     return (
         <header className="h-14 shrink-0 bg-white border-b border-slate-200 flex items-center gap-3 px-3 md:px-4 sticky top-0 z-20">
@@ -78,7 +80,7 @@ function TopBar({ me, user, logout, navigate, onMenu, navHidden, onToggleNav, ch
             {/* Matrix logo (20 Oct 2026, was a "3.0" badge) — the same logo as the 2.0 portals; back to My work. */}
             <NavLink to="/v3" className="flex items-center gap-2 shrink-0" title="MATRIX — My work">
                 <img src="/matrix_logo.png" alt="MATRIX" className="h-8 w-auto" />
-                <span className="hidden sm:inline text-sm font-black tracking-[0.2em] text-slate-800">MATRIX</span>
+                <span className={`${word} text-sm font-black tracking-[0.2em] text-slate-800`}>MATRIX</span>
             </NavLink>
             {children}
             <div className="ml-auto flex items-center gap-2 shrink-0">
@@ -94,7 +96,7 @@ function TopBar({ me, user, logout, navigate, onMenu, navHidden, onToggleNav, ch
                 )}
                 <button type="button" onClick={logout} title="Log out"
                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 border border-slate-200 hover:border-rose-300 hover:text-rose-600 px-2.5 py-1.5 rounded-lg">
-                    <LogOut size={13} /> <span className="hidden sm:inline">Log out</span>
+                    <LogOut size={13} /> <span className={word}>Log out</span>
                 </button>
             </div>
         </header>
@@ -257,7 +259,7 @@ export default function V3Layout() {
         return (
             <V3AccessContext.Provider value={ctx}>
                 <div className="min-h-screen bg-slate-50 flex flex-col">
-                    <TopBar me={me} user={user} logout={logout} navigate={navigate}>
+                    <TopBar me={me} user={user} logout={logout} navigate={navigate} tight={screens.length > 5}>
                         {screens.length > 1 && (
                             <nav className="flex gap-1">{screens.map(n => (
                                 <NavLink key={n.key} to={n.to} className={({ isActive }) => `px-2.5 py-1 rounded-lg text-xs font-bold ${isActive ? 'bg-indigo-600 text-white' : 'border border-slate-200 text-slate-600'}`}>{n.label}</NavLink>

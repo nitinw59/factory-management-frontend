@@ -16,7 +16,8 @@ export const KIT_STATE = {
 export const KIT_STATUS = { ...KIT_STATE, ...ORDER_STATUS };   // either (a row's own field says which)
 export const ACTION = { CREATED: 'Created', EDITED: 'Changed', KIT_MADE: 'Kit made', KIT_EDITED: 'Kit changed', KIT_CANCELLED: 'Kit cancelled', READY: 'Kit ready for pickup', UNREADY: 'Kit pulled back', SENT_BACK: 'Kit sent back by the line', SIGNED: 'Kit signed for', CLOSED: 'Closed', CANCELLED: 'Cancelled',
     OVER_CUT: 'Over-cut', PICKED: 'Picked (nothing went in)', COUNTED: 'Counted', LINE_BACK: 'Back to the store', EXTRA_REQUESTED: 'Extra line asked', EXTRA_APPROVED: 'Extra line approved', EXTRA_REFUSED: 'Extra line refused',
-    REMADE: 'Remade from the order\'s BOM', BOM_CHANGED: 'Order BOM changed', BOM_CHANGE_SEEN: 'BOM change dealt with', LINE_CHANGED: 'Lines changed', RETURN_CONFIRMED: 'Rejected trims confirmed' };   // 25 Oct 2026 (kits follow the BOM)
+    REMADE: 'Remade from the order\'s BOM', BOM_CHANGED: 'Order BOM changed', BOM_CHANGE_SEEN: 'BOM change dealt with', LINE_CHANGED: 'Lines changed', RETURN_CONFIRMED: 'Rejected trims confirmed',
+    SHORTAGE_ASKED: 'Shortage asked', SHORTAGE_GRANTED: 'Shortage given', SHORTAGE_REFUSED: 'Shortage refused', SHORTAGE_WITHDRAWN: 'Shortage withdrawn' };   // 25 Oct 2026 (kits follow the BOM)
 // Picking (21 Oct 2026): why less than owed went in the kit; the loader's count.
 export const SHORT_REASON = { NOT_IN_STOCK: 'Not in stock', DAMAGED: 'Damaged', COUNT_SHORT: 'Count short (shelf has less)', OTHER: 'Other' };
 export const COUNT_ISSUE = { OK: 'As picked', SHORT: 'Short', EXCESS: 'Excess', WRONG_ITEM: 'Wrong item', DAMAGED: 'Damaged', OTHER: 'Rejected' };
@@ -27,6 +28,18 @@ export const RETURN_STATE = {
     RECEIVED: { label: 'Back on the shelf', cls: 'bg-emerald-50 text-emerald-800 border-emerald-300' },
     WRITTEN_OFF: { label: 'Written off', cls: 'bg-slate-100 text-slate-600 border-slate-300' },
 };
+// Short on the line after the kit was signed (30 Dec 2026, migration 140) — backend controllers/v3/trimShortagesController.js.
+export const SHORTAGE_REASON = { LOST: 'Lost', DAMAGED: 'Damaged on the line', SHORT_IN_BAG: 'Short in the bag', BOM_LOW: 'BOM quantity too low' };
+export const SHORTAGE_STEP = {
+    STORE: { label: 'Trim store decides', cls: 'bg-amber-50 text-amber-800 border-amber-300' },
+    MERCHANDISER: { label: 'Merchandiser approves', cls: 'bg-amber-50 text-amber-800 border-amber-300' },
+    TO_PREPARE: { label: 'Given — to prepare', cls: 'bg-slate-100 text-slate-700 border-slate-300' },
+    IN_KIT: { label: 'In a kit', cls: 'bg-indigo-50 text-indigo-700 border-indigo-300' },
+    HANDED: { label: 'Handed over', cls: 'bg-emerald-50 text-emerald-800 border-emerald-300' },
+    CLOSED: { label: 'Closed, not handed', cls: 'bg-slate-50 text-slate-500 border-slate-300' },
+    REFUSED: { label: 'Refused', cls: 'bg-rose-50 text-rose-800 border-rose-300' },
+    WITHDRAWN: { label: 'Withdrawn', cls: 'bg-slate-50 text-slate-400 border-slate-200' },
+};
 export const qty = (n, uom) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: uom === 'pcs' ? 0 : 3 });
 // "3 cones = 15,000 m" for threads, "300 pcs" otherwise.
 export const handout = (l, q = l.qty) => (l.in_units ? `${Math.round((q / l.factor) * 1000) / 1000} ${l.purchase_uom} = ${qty(q, l.uom)} ${l.uom}` : `${qty(q, l.uom)} ${l.uom}`);
@@ -35,10 +48,13 @@ export const handout = (l, q = l.qty) => (l.in_units ? `${Math.round((q / l.fact
 // cut quantity requirement and total quantity"): an item's ORDER / OVER_FREE / OVER_APPROVAL lines shown together —
 // order, over-cut, total. The lines stay apart underneath (order from the allocation, over-cut from free stock — the
 // issue slip, bill and reconciliation keep them apart); picking and counting spread one number over them, order first.
-// Extra lines stay rows of their own.
+// Extra lines and shortage lines (handed again) stay rows of their own.
 const PART_RANK = { ORDER: 0, OVER_FREE: 1, OVER_APPROVAL: 2 };
 const r3 = (n) => Math.round(Number(n) * 1000) / 1000;
 export const isOver = (l) => l.part === 'OVER_FREE' || l.part === 'OVER_APPROVAL';
+export const isApart = (l) => l.part === 'EXTRA' || l.part === 'SHORTAGE';
+// The tag of a row that is not the order's own: an extra line, or a shortage handed again.
+export const apartLabel = (g) => (g.shortage ? 'shortage · handed again' : 'extra line');
 export const unitsOwedOf = (l) => Math.ceil(l.remaining / l.factor - 1e-9);
 // The order a kit's items are shown and printed in (23 Nov 2026, owner: "trim kit pdf and put in the kit must match items
 // sequence"): trim type A–Z, then kit line no. Used by the pick list PDF and every list on the kit page.
@@ -65,13 +81,13 @@ export function pickCaps(g) {
     return { caps, total, cause,
         orderQty: r3(g.lines.reduce((a, l, i) => a + (freeStockLine(l) ? 0 : caps[i].qty), 0)), overQty: r3(g.lines.reduce((a, l, i) => a + (freeStockLine(l) ? caps[i].qty : 0), 0)) };
 }
-export const WAIT_CAUSE = { stock: 'not in store', res: 'not reserved for the order', free: 'no free stock for the over-cut' };
+export const WAIT_CAUSE = { stock: 'not in store', res: 'not reserved for the order', free: 'no free stock' };
 
 export function groupKitLines(lines) {
     const groups = new Map();
     for (const l of lines) {
-        const key = l.part === 'EXTRA' ? `x:${l.id}` : `i:${l.item_id}`;
-        if (!groups.has(key)) groups.set(key, { key, extra: l.part === 'EXTRA', lines: [] });
+        const key = isApart(l) ? `x:${l.id}` : `i:${l.item_id}`;
+        if (!groups.has(key)) groups.set(key, { key, extra: isApart(l), shortage: l.part === 'SHORTAGE', lines: [] });
         groups.get(key).lines.push(l);
     }
     return [...groups.values()].map(g => {
