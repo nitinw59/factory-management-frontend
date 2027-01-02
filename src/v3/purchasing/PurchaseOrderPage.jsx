@@ -23,7 +23,7 @@ import GstSelect from '../components/GstSelect';
 import { fmtDate } from '../salesOrders/SalesOrderStatusBadge';
 import { todayIst, PO_STATUS, EXTRA_REASONS, inr, amountInWords } from './poShared';
 import DtmCodeField from './DtmCodeField';
-import { exportPoPdf, exportPoExcel } from './poPrint';
+import { exportPoPdf, exportPoExcel, exportPoLinesInternal } from './poPrint';
 import RequisitionLinePicker from './RequisitionLinePicker';
 import DirectItemsEditor, { directProblem, directPayload } from './DirectItemsEditor';
 import { GRN_STATUS } from './grnShared';
@@ -232,6 +232,7 @@ export default function PurchaseOrderPage() {
                     {/* The PO document carries rates: not for the stores. */}
                     {prices && <SecondaryButton onClick={exportPdf}><FileDown size={14} /> PDF</SecondaryButton>}
                     {prices && <SecondaryButton onClick={exportExcel}><FileSpreadsheet size={14} /> Excel</SecondaryButton>}
+                    {prices && <SecondaryButton onClick={() => exportPoLinesInternal(po).catch(err => setError(err.message || 'Failed to make the Excel file.'))} title="For us only: requisitions, orders covered, garment colours. Don't send it to the supplier."><FileSpreadsheet size={14} /> Internal Excel</SecondaryButton>}
                 </span>
             </div>
             <ErrorBox text={error} />
@@ -459,7 +460,7 @@ export default function PurchaseOrderPage() {
                                         ? <DtmCodeField itemId={lineEdit.line.item_id} value={lineEdit.supplier_code} matchedId={lineEdit.matched_item_id} matchedLabel={lineEdit.matched_label} onChange={(code, matched, name) => setLineEdit({ ...lineEdit, supplier_code: code, matched_item_id: matched, matched_label: name })} />
                                         : <input className={inputCls} maxLength={60} value={lineEdit.supplier_code} onChange={e => setLineEdit({ ...lineEdit, supplier_code: e.target.value })} />}
                                 </Field>
-                                {lineEdit.line.dtm && <Field label="Garment colour *" hint="Suppliers see this, not the fabric."><input className={inputCls} maxLength={200} value={lineEdit.garment_colour} onChange={e => setLineEdit({ ...lineEdit, garment_colour: e.target.value })} /></Field>}
+                                {lineEdit.line.dtm && <Field label="Garment colour *" hint="For us. Not printed on the PO once the line has its code."><input className={inputCls} maxLength={200} value={lineEdit.garment_colour} onChange={e => setLineEdit({ ...lineEdit, garment_colour: e.target.value })} /></Field>}
                             </div>
                         )}
                         <div className="grid grid-cols-2 gap-3">

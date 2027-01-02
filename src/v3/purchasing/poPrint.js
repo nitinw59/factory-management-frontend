@@ -9,7 +9,7 @@
 //   End       amount in words + HSN-wise tax summary | totals; numbered terms; supplier acknowledgement | for <company>
 //   Footer    registered office · computer-generated · page x of N; DRAFT / CANCELLED stamped across the page
 // Excel: the same layout as a formatted sheet with live formulas (taxable, GST, totals, HSN summary), set up to print
-// A4 landscape; the line data stays on a second sheet.
+// A4 landscape. Our own line data (requisitions, orders covered) is a separate internal file: exportPoLinesInternal.
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { inr, amountInWords } from './poShared';
@@ -74,8 +74,9 @@ function hsnSummary(po) {
     return { intra, rows: [...m.values()].sort((a, b) => String(a.hsn).localeCompare(String(b.hsn)) || a.gst - b.gst) };
 }
 
-// A PO goes to the supplier: a DTM line prints the real item (its code is the supplier's) and the garment colour, never the fabric (3 Nov 2026).
-const supplierLines = (l) => [l.supplier_code && !String(l.doc_label || l.label).includes(l.supplier_code) ? `Supplier code: ${l.supplier_code}` : null, l.garment_colour ? `Garment colour: ${l.garment_colour}` : null];
+// A PO goes to the supplier: a DTM line prints the real item (its code is the supplier's), never the fabric (3 Nov 2026).
+// The garment colours print only while a draft line has no shade code yet; the supplier works from the code (owner, 2 Jan 2027).
+const supplierLines = (l) => [l.supplier_code && !String(l.doc_label || l.label).includes(l.supplier_code) ? `Supplier code: ${l.supplier_code}` : null, l.dtm_pending && l.garment_colour ? `Garment colour: ${l.garment_colour}` : null];
 const termLines = (terms) => String(terms || '').split(/\r?\n/).map(t => t.trim()).filter(Boolean)
     .map((t, i) => (/^\d+[.)]/.test(t) ? t : `${i + 1}. ${t}`));
 
@@ -411,7 +412,14 @@ export async function exportPoExcel(po, company, assets = {}) {
     ws.pageSetup.printTitlesRow = `${HEAD}:${HEAD}`;
     ws.views = [{ showGridLines: false, state: 'frozen', ySplit: HEAD, xSplit: 0, topLeftCell: `A${HEAD + 1}` }];
 
-    // Second sheet: the line data for analysis
+    await saveWorkbook(wb, `${fileBase(po)}.xlsx`);
+}
+
+// Our own copy of the lines: requisitions, the orders each line covers, stock not committed, why extra was bought, garment
+// colours. Never for the supplier — a separate file since 2 Jan 2027 (it was a second sheet of the PO Excel).
+export async function exportPoLinesInternal(po) {
+    const intra = po.tax_mode === 'INTRA';
+    const wb = await newWorkbook();
     const data = wb.addWorksheet('Lines data');
     const keys = ['PO no.', 'Supplier', 'Line', 'Item', 'Supplier code', 'Garment colour', 'HSN', 'Qty', 'Unit', 'Usage qty', 'Usage unit', 'Rate', 'Taxable', 'GST %', ...(intra ? ['CGST', 'SGST'] : ['IGST']), 'Amount', 'Delivery', 'Requisitions', 'Covers orders', 'Uncommitted', 'No requisition', 'Why'];
     data.addRow(keys).font = BOLD;
@@ -422,6 +430,5 @@ export async function exportPoExcel(po, company, assets = {}) {
     }
     data.columns.forEach((c, i) => { c.width = [16, 28, 6, 40][i] || 14; });
     data.views = [{ state: 'frozen', ySplit: 1 }];
-
-    await saveWorkbook(wb, `${fileBase(po)}.xlsx`);
+    await saveWorkbook(wb, `INTERNAL-${fileBase(po)}-lines.xlsx`);
 }
