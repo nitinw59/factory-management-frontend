@@ -4,7 +4,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { drawPdfLetterhead } from '../components/letterhead';
-import { groupKitLines, byStage, stageKey, stageName, pickCaps, freeStockLine, isApart, SHORT_REASON } from './trimKitShared';
+import { groupKitLines, byStage, stageKey, stageName, pickCaps, freeStockLine, isApart, placeText, SHORT_REASON } from './trimKitShared';
 
 const num = (v, d = 3) => (v == null ? '' : Number(v).toLocaleString('en-IN', { maximumFractionDigits: d }));
 const money = (v) => (v == null ? '—' : `₹${Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
@@ -102,34 +102,35 @@ export function exportPickList(k, lh, kit = null) {
         return `SHORT ${num(q)} ${g.uom} — ${SHORT_WHY[why] || why}`;
     };
     const shortCells = new Map();   // body row → columns with a shortfall (printed in red)
-    const labelsRow = kit && kit.labels_qty > 0 ? [[{ content: 'GARMENT BARCODE LABELS', colSpan: 9, styles: { fillColor: [224, 231, 255], fontStyle: 'bold', textColor: 30, halign: 'left' } }],
-        ['L', 'Labels', 'Garment barcode labels (printed by the store)', `${kit.labels_qty} pcs`, '—', `${kit.labels_qty} pcs`, '', done ? `${kit.labels_qty} pcs` : '', '']] : [];
+    // Location (2 Jan 2027, owner: "yes add location column"): where the store finds the item; '—' = no place recorded.
+    const labelsRow = kit && kit.labels_qty > 0 ? [[{ content: 'GARMENT BARCODE LABELS', colSpan: 10, styles: { fillColor: [224, 231, 255], fontStyle: 'bold', textColor: 30, halign: 'left' } }],
+        ['L', 'Labels', 'Garment barcode labels (printed by the store)', '—', `${kit.labels_qty} pcs`, '—', `${kit.labels_qty} pcs`, '', done ? `${kit.labels_qty} pcs` : '', '']] : [];
     autoTable(doc, {
         startY: y,
-        head: [['#', 'Trim type', 'Item', 'For the order', 'Over-cut', kit ? 'In the kit' : 'Can go in', 'In stock', 'Picked', 'Note']],
+        head: [['#', 'Trim type', 'Item', 'Location', 'For the order', 'Over-cut', kit ? 'In the kit' : 'Can go in', 'In stock', 'Picked', 'Note']],
         // a header row per issue stage (26 Nov 2026) — the store picks one stage's section at a time
         body: [...rows.flatMap((x, i) => {
             const g = x.g; const o = part(x, false); const ov = part(x, true);
             const so = shortOf(g, false); const sv = shortOf(g, true);
-            const row = [g.line_no, g.type_name || '—', `${g.label}${g.shortage ? ' (shortage — handed again)' : g.extra ? ' (extra line)' : ''}${!kit && x.cp.cause ? ' — rest waits' : ''}`,
+            const row = [g.line_no, g.type_name || '—', `${g.label}${g.shortage ? ' (shortage — handed again)' : g.extra ? ' (extra line)' : ''}${!kit && x.cp.cause ? ' — rest waits' : ''}`, placeText(g.place) || '—',
                 o.qty > 0 ? `${amt(g, o.qty, o.units)}${so ? `\n${so}` : ''}` : so || '—', ov.qty > 0 ? `${amt(g, ov.qty, ov.units)}${sv ? `\n${sv}` : ''}` : sv || '—', amt(g, o.qty + ov.qty, o.units + ov.units),
                 `${num(g.stock_on_hand)} ${g.uom}`, done ? pickedText(x) : '', done ? noteText(x) : ''];
-            if (so || sv) shortCells.set(row, new Set([...(so ? [3] : []), ...(sv ? [4] : [])]));
+            if (so || sv) shortCells.set(row, new Set([...(so ? [4] : []), ...(sv ? [5] : [])]));
             if (i > 0 && stageKey(rows[i - 1].g) === stageKey(g)) return [row];
             const n = rows.filter(z => stageKey(z.g) === stageKey(g)).length;
-            return [[{ content: `${stageName(g).toUpperCase()} — ${n} item(s)`, colSpan: 9, styles: { fillColor: [226, 232, 240], fontStyle: 'bold', textColor: 30, halign: 'left' } }], row];
+            return [[{ content: `${stageName(g).toUpperCase()} — ${n} item(s)`, colSpan: 10, styles: { fillColor: [226, 232, 240], fontStyle: 'bold', textColor: 30, halign: 'left' } }], row];
         }), ...labelsRow],
-        foot: [[{ content: `Total · ${groups.length} item(s) · ${types.size} trim type(s)${labelsRow.length ? ' + garment labels' : ''}${shortCells.size ? ` · ${shortCells.size} with a shortfall (red)` : ''}`, colSpan: 3 }, '', '', '', '',
+        foot: [[{ content: `Total · ${groups.length} item(s) · ${types.size} trim type(s)${labelsRow.length ? ' + garment labels' : ''}${shortCells.size ? ` · ${shortCells.size} with a shortfall (red)` : ''}`, colSpan: 4 }, '', '', '', '',
             done ? `${groups.length + (labelsRow.length ? 1 : 0)} line(s)` : '', done ? (() => { const n = rows.filter(x => noteText(x)).length; return n ? `${n} short` : 'none short'; })() : '']],
         ...GRID, showFoot: 'lastPage', styles: { ...GRID.styles, fontSize: 8, cellPadding: 1.6, minCellHeight: 8, valign: 'middle' },
         headStyles: { fillColor: [30, 41, 59], textColor: 255, fontStyle: 'bold', valign: 'middle' },
         footStyles: { fillColor: [241, 245, 249], textColor: 20, fontStyle: 'bold' },
         // a done kit: narrower number columns so Picked and Note fit and the item keeps its width
         columnStyles: done
-            ? { 0: { cellWidth: 8, halign: 'center' }, 1: { cellWidth: 22 }, 3: { halign: 'right', cellWidth: 20 }, 4: { halign: 'right', cellWidth: 15 }, 5: { halign: 'right', cellWidth: 22, fontStyle: 'bold' }, 6: { halign: 'right', cellWidth: 18 }, 7: { cellWidth: 20, halign: 'right' }, 8: { cellWidth: 32, fontSize: 7 } }
-            : { 0: { cellWidth: 8, halign: 'center' }, 1: { cellWidth: 24 }, 3: { halign: 'right', cellWidth: 24 }, 4: { halign: 'right', cellWidth: 20 }, 5: { halign: 'right', cellWidth: 27, fontStyle: 'bold' }, 6: { halign: 'right', cellWidth: 20 }, 7: { cellWidth: 14 }, 8: { cellWidth: 20 } },
+            ? { 0: { cellWidth: 8, halign: 'center' }, 1: { cellWidth: 20 }, 3: { cellWidth: 20, fontStyle: 'bold' }, 4: { halign: 'right', cellWidth: 18 }, 5: { halign: 'right', cellWidth: 15 }, 6: { halign: 'right', cellWidth: 19, fontStyle: 'bold' }, 7: { halign: 'right', cellWidth: 16 }, 8: { cellWidth: 17, halign: 'right' }, 9: { cellWidth: 25, fontSize: 7 } }
+            : { 0: { cellWidth: 8, halign: 'center' }, 1: { cellWidth: 20 }, 3: { cellWidth: 20, fontStyle: 'bold' }, 4: { halign: 'right', cellWidth: 21 }, 5: { halign: 'right', cellWidth: 16 }, 6: { halign: 'right', cellWidth: 23, fontStyle: 'bold' }, 7: { halign: 'right', cellWidth: 17 }, 8: { cellWidth: 15 }, 9: { cellWidth: 17 } },
         didParseCell: (d) => {
-            if (d.section === 'head' && [3, 4, 5, 6].includes(d.column.index)) d.cell.styles.halign = 'right';
+            if (d.section === 'head' && [4, 5, 6, 7].includes(d.column.index)) d.cell.styles.halign = 'right';
             if (d.section === 'body' && shortCells.get(d.row.raw)?.has(d.column.index)) { d.cell.styles.textColor = [159, 18, 57]; d.cell.styles.fontStyle = 'bold'; d.cell.styles.fillColor = [255, 241, 242]; }
         },
         margin: { left: 8, right: 8 },
@@ -139,7 +140,17 @@ export function exportPickList(k, lh, kit = null) {
     // order still owes outside every open kit — with why it waits and what is on order. Printed apart, marked not to pick.
     const missing = byStage(groupKitLines(k.lines.filter(l => l.to_kit > 0))).map(g => ({ g, cp: pickCaps(g) }))
         .map(x => ({ ...x, wait: x.g.in_units ? x.g.units_to_kit - (kit ? 0 : x.cp.total) : Math.round((x.g.to_kit - (kit ? 0 : x.cp.total)) * 1000) / 1000 })).filter(x => x.wait > 1e-9);
-    if (missing.length) {
+    if (missing.length && kit) {
+        // 2 Jan 2027, owner: "only list items not in list … so page is not longer", then "in plain table of 3 columns each cell
+        // contains trim item" — trim type and item only; quantities, why and POs are on the trim order's page.
+        const cells = missing.map(({ g }) => `${g.type_name ? `${g.type_name}: ` : ''}${String(g.label).split(' — ')[0]}`);
+        const body = []; for (let i = 0; i < cells.length; i += 3) body.push([cells[i], cells[i + 1] || '', cells[i + 2] || '']);
+        if (y > 265) { doc.addPage(); y = 20; }
+        doc.setFontSize(8); doc.setFont(undefined, 'bold'); doc.text(`Not in this kit (${missing.length} item${missing.length === 1 ? '' : 's'}, still owed on ${k.trim_order_no}):`, 8, y); doc.setFont(undefined, 'normal');
+        autoTable(doc, { startY: y + 1.5, body, ...GRID, styles: { ...GRID.styles, fontSize: 7, cellPadding: 0.9, valign: 'middle' },
+            columnStyles: { 0: { cellWidth: 194 / 3 }, 1: { cellWidth: 194 / 3 }, 2: { cellWidth: 194 / 3 } }, margin: { left: 8, right: 8 } });
+        y = doc.lastAutoTable.finalY + 6;
+    } else if (missing.length) {
         const WHY = { stock: 'not in store', res: `not reserved for ${k.order_no}`, free: 'no free stock' };
         const due = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '');
         if (y > 240) { doc.addPage(); y = 20; }

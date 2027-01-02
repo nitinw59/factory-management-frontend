@@ -24,7 +24,9 @@ export default function AllocateModal({ target, onClose, onDone }) {
     const [reason, setReason] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
-    const pick = (m) => { setMode(m); setQty(startQty(target, m)); setError(''); };
+    const [packed, setPacked] = useState(null);   // { kits, packed, not_packed, uom } — what is released sits in a kit (3 Jan 2027)
+    const pick = (m) => { setMode(m); setQty(startQty(target, m)); setError(''); setPacked(null); };
+    const changeQty = (v) => { setQty(v); setPacked(null); };
     const over = allocating ? Math.round((Number(qty || 0) - target.open) * 1000) / 1000 : 0;   // over the need, within the margin
     const canAllocate = target.canAllocate !== false, canRelease = target.allocated > 0;
 
@@ -32,10 +34,10 @@ export default function AllocateModal({ target, onClose, onDone }) {
         setBusy(true); setError('');
         try {
             const body = { order_id: target.orderId, kind: target.kind, item_id: target.itemId, qty: Number(qty) };
-            if (allocating) await planningApi.allocate(body); else await planningApi.release({ ...body, reason });
+            if (allocating) await planningApi.allocate(body); else await planningApi.release({ ...body, reason, ...(packed ? { release_packed: true } : {}) });
             onDone();
         } catch (err) {
-            setError(apiError(err, 'Failed.'));
+            if (err?.response?.data?.code === 'PACKED_IN_KITS') setPacked(err.response.data); else setError(apiError(err, 'Failed.'));
             setBusy(false);
         }
     };
@@ -59,14 +61,22 @@ export default function AllocateModal({ target, onClose, onDone }) {
                 </div>
                 {allocating && max <= 0 && <p className="text-sm text-amber-700">{target.open <= 0 ? 'Already fully allocated.' : target.kind === 'FABRIC' ? 'No free fabric: add rolls in Stores → Fabric stock, or release from another order.' : 'No free stock to allocate.'}</p>}
                 <Field label={`Quantity (${target.uom}) *`} hint={allocating ? `Up to ${fmt(max)} ${target.uom}. ${max > target.open + 1e-9 ? `That is ${fmt(max - target.open)} ${target.uom} over the need, which is allowed. ` : ''}Stock isn't moved; it's reserved for this order.` : `Up to ${fmt(max)} ${target.uom} back to free stock.`}>
-                    <input className={inputCls} type="number" min="0" step={target.uom === 'pcs' ? 1 : 'any'} value={qty} onChange={e => setQty(e.target.value)} autoFocus />
+                    <input className={inputCls} type="number" min="0" step={target.uom === 'pcs' ? 1 : 'any'} value={qty} onChange={e => changeQty(e.target.value)} autoFocus />
                 </Field>
                 {over > 1e-9 && Number(qty) <= max + 1e-9 && <p className="text-sm text-amber-700">{fmt(over)} {target.uom} more than the order needs.</p>}
                 {!allocating && <Field label="Reason *"><input className={inputCls} value={reason} onChange={e => setReason(e.target.value)} /></Field>}
+                {packed && (
+                    <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 space-y-1.5" role="alert">
+                        <p className="font-bold">This stock is packed in a kit:</p>
+                        <ul className="list-disc ml-5">{packed.kits.map(k => <li key={k.kit_no}><b>{k.kit_no}</b> — {fmt(k.qty)} {packed.uom}, {k.status === 'READY' ? 'ready for pickup' : 'being prepared'}</li>)}</ul>
+                        <p>If you release it, the line loader cannot sign {packed.kits.length === 1 ? 'that kit' : 'those kits'}. {packed.not_packed > 0 ? `${fmt(packed.not_packed)} ${packed.uom} is not in a kit and can be released.` : 'Take it out of the kit first.'}</p>
+                        {packed.not_packed > 0 && <button type="button" onClick={() => changeQty(String(packed.not_packed))} className="font-bold text-indigo-700 hover:underline">Release only {fmt(packed.not_packed)} {packed.uom}</button>}
+                    </div>
+                )}
                 <ErrorBox text={error} />
                 <div className="flex justify-end gap-2">
                     <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
-                    <PrimaryButton onClick={save} busy={busy} disabled={busy || !(Number(qty) > 0) || (!allocating && !reason.trim()) || (allocating && max <= 0)}>{allocating ? 'Allocate' : 'Release'}</PrimaryButton>
+                    <PrimaryButton onClick={save} busy={busy} disabled={busy || !(Number(qty) > 0) || (!allocating && !reason.trim()) || (allocating && max <= 0)}>{allocating ? 'Allocate' : packed ? 'Release anyway' : 'Release'}</PrimaryButton>
                 </div>
             </div>
         </Modal>

@@ -20,9 +20,10 @@ export const ACTION = { CREATED: 'Created', EDITED: 'Changed', KIT_MADE: 'Kit ma
     SHORTAGE_ASKED: 'Shortage asked', SHORTAGE_GRANTED: 'Shortage given', SHORTAGE_REFUSED: 'Shortage refused', SHORTAGE_WITHDRAWN: 'Shortage withdrawn' };   // 25 Oct 2026 (kits follow the BOM)
 // Picking (21 Oct 2026): why less than owed went in the kit; the loader's count.
 export const SHORT_REASON = { NOT_IN_STOCK: 'Not in stock', DAMAGED: 'Damaged', COUNT_SHORT: 'Count short (shelf has less)', OTHER: 'Other' };
-export const COUNT_ISSUE = { OK: 'As picked', SHORT: 'Short', EXCESS: 'Excess', WRONG_ITEM: 'Wrong item', DAMAGED: 'Damaged', OTHER: 'Rejected' };
-// What the line loader rejects from a kit goes back to the store (26 Nov 2026, migration 92).
-export const REJECT_REASON = { WRONG_ITEM: 'Wrong item', DAMAGED: 'Damaged', SHORT: 'Short — not in the bag', OTHER: 'Other' };
+export const COUNT_ISSUE = { OK: 'As picked', SHORT: 'Short', EXCESS: 'Excess', WRONG_ITEM: 'Wrong item', DAMAGED: 'Damaged', NOT_NEEDED: 'Not needed', OTHER: 'Rejected' };
+// What the line loader rejects from a kit goes back to the store (26 Nov 2026, migration 92). Not needed (3 Jan 2027, migration 147): also
+// closed on the trim order, so the store doesn't pack it again; the others stay owed.
+export const REJECT_REASON = { WRONG_ITEM: 'Wrong item', DAMAGED: 'Damaged', SHORT: 'Short — not in the bag', NOT_NEEDED: 'Not needed', OTHER: 'Other' };
 export const RETURN_STATE = {
     PENDING: { label: 'Coming back — to confirm', cls: 'bg-rose-50 text-rose-800 border-rose-300' },
     RECEIVED: { label: 'Back on the shelf', cls: 'bg-emerald-50 text-emerald-800 border-emerald-300' },
@@ -83,6 +84,24 @@ export function pickCaps(g) {
 }
 export const WAIT_CAUSE = { stock: 'not in store', res: 'not reserved for the order', free: 'no free stock' };
 
+// Kit lines whose order stock is no longer allocated (3 Jan 2027: a release after the kit was packed → nobody could sign it, and the
+// loader only learned at the last step). take(line) = what of the line is wanted now. The same rule as signing: under one cone short
+// is fine when that much is free. → Map item id → { need, allocated, short, label, uom }
+export function notAllocated(lines, take) {
+    const by = new Map();
+    for (const l of lines.filter(x => !x.free_stock)) {
+        const x = by.get(l.item_id) || { l, need: 0 };
+        x.need = r3(x.need + (Number(take(l)) || 0)); by.set(l.item_id, x);
+    }
+    const out = new Map();
+    for (const [id, { l, need }] of by) {
+        const allocated = l.order_allocated || 0; const short = r3(need - allocated);
+        if (short <= 1e-9 || (l.in_units && short < l.factor - 1e-9 && short <= (l.stock_free || 0) + 1e-9)) continue;
+        out.set(id, { need, allocated, short, label: l.label, uom: l.uom });
+    }
+    return out;
+}
+
 export function groupKitLines(lines) {
     const groups = new Map();
     for (const l of lines) {
@@ -98,7 +117,7 @@ export function groupKitLines(lines) {
         const order = ls.filter(l => !isOver(l));
         return {
             ...g, lines: ls, line_no: f.line_no, item_id: f.item_id, label: f.label, type_name: f.type_name, uom: f.uom, purchase_uom: f.purchase_uom,
-            factor: f.factor, in_units: f.in_units, stock_on_hand: f.stock_on_hand, stock_free: f.stock_free, on_order: f.on_order, order_allocated: f.order_allocated, issue_stage: f.issue_stage || null,
+            factor: f.factor, in_units: f.in_units, stock_on_hand: f.stock_on_hand, stock_free: f.stock_free, on_order: f.on_order, order_allocated: f.order_allocated, place: f.place || null, issue_stage: f.issue_stage || null,
             order_qty: sum(order, l => l.qty), over_qty: sum(over, l => l.qty), qty: sum(ls, l => l.qty),
             over_free_qty: sum(ls.filter(l => l.part === 'OVER_FREE'), l => l.qty), over_limit_qty: sum(ls.filter(l => l.part === 'OVER_APPROVAL'), l => l.qty),
             issued: sum(ls, l => l.issued), closed: sum(ls, l => l.closed), remaining: sum(ls, l => l.remaining), picked: sum(ls, l => l.picked),
@@ -108,6 +127,9 @@ export function groupKitLines(lines) {
         };
     }).sort((a, b) => a.line_no - b.line_no);
 }
+// Where an item is kept, for the pick list (2 Jan 2027): its main place, the other places with their quantity, else the trim
+// type's home; '' when no place is recorded.
+export const placeText = (p) => (!p ? '' : [p.main || (p.others?.length ? null : p.home), ...(p.others || []).map(o => `${o.code} (${Number(o.qty).toLocaleString('en-IN', { maximumFractionDigits: 3 })})`)].filter(Boolean).join('\n'));
 // Spread a whole-row amount over the row's lines in order (order part first): caps[i] is what line i can take; whatever
 // is left over goes on the last line (an excess at counting).
 export function spread(total, caps) {

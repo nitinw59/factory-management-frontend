@@ -10,8 +10,24 @@ export const itemMatcher = (q, type) => {
 };
 
 // q / setQ, type / setType: the filter; types: the trim types to choose from; shown / total: items matching / all.
-export default function ItemFilter({ q, setQ, type, setType, types, shown, total, big = false }) {
+// line: as high as the buttons beside it, and it shares their row — the search takes the room that is left (3 Jan 2027).
+export default function ItemFilter({ q, setQ, type, setType, types, shown, total, big = false, line = false }) {
     const on = Boolean(q.trim() || type);
+    if (line) return (
+        <div className="flex items-center gap-2">
+            <div className="relative flex-1 min-w-0">
+                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search item, code, line no." aria-label="Search items"
+                    className="w-full h-[38px] pl-9 pr-2 text-base border border-slate-300 rounded-lg focus:outline-none focus:border-indigo-500 text-ellipsis" />
+            </div>
+            <select value={type} onChange={e => setType(e.target.value)} aria-label="Trim type"
+                className={`w-40 shrink-0 h-[38px] px-2 text-base border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-indigo-500 ${type ? 'font-bold text-indigo-800 border-indigo-400' : 'text-slate-700'}`}>
+                <option value="">All trim types</option>
+                {types.map(t => <option key={t} value={t}>{t}</option>)}
+            </select>
+            {on && <button type="button" onClick={() => { setQ(''); setType(''); }} title="Show all items" aria-label="Show all items" className="shrink-0 h-[38px] inline-flex items-center gap-1 text-sm font-bold text-slate-600 hover:text-indigo-700 whitespace-nowrap"><X size={16} /> {shown} of {total}</button>}
+        </div>
+    );
     return (
         <div className={`flex flex-wrap items-center gap-2 ${big ? 'mb-3' : 'mb-3'}`}>
             <div className="relative">

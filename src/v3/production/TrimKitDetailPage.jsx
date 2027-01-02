@@ -3,24 +3,27 @@
 // are sorting in kit pdf" · "loader might reject 1 or more item and confirm kit rejected items goes back to store with
 // notification" · "yes build for partial reject also"). The line loader's screen, tablet first (like 2.0's floor screens):
 // the kit's items in the pick list's order (issue stage → trim type → line no.), a heading per trim type; tap a line = taken
-// in full; Reject = take part or none of it, with why (wrong item / damaged / short — not in the bag / other). Confirm signs
+// in full; Partial = slide to what is taken, Reject = none of it, both with why (wrong item / damaged / short — not in the bag / other;
+// 3 Jan 2027, KitLineReject.jsx). Confirm signs
 // the kit: what is taken is issued (one TI slip + one TB bill), what is rejected stays owed on the trim order and goes back
 // to the store (migration 92: a return the store confirms — or auto-confirmed, Settings). The store sees the same page read-only.
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Check, X, RotateCcw, FileDown, PenLine } from 'lucide-react';
+import { ArrowLeft, AlertTriangle, Check, X, RotateCcw, FileDown, PenLine } from 'lucide-react';
 import Modal from '../../shared/Modal';
 import { trimKitsApi } from '../api/trimKitsApi';
 import { apiError } from '../api/mastersApi';
 import { useV3Live } from '../live';
 import { Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading } from '../components/ui';
 import { loadLetterhead } from '../components/letterhead';
-import { KIT_STATE, REJECT_REASON, qty, groupKitLines, byStage, stageKey, stageName, spread } from './trimKitShared';
+import { KIT_STATE, REJECT_REASON, qty, groupKitLines, byStage, stageKey, stageName, spread, notAllocated } from './trimKitShared';
 import { exportPickList } from './kitPrint';
 import KitReturns from './KitReturns';
+import KitLineReject from './KitLineReject';
 import ItemFilter, { itemMatcher } from './ItemFilter';
 
 const r3 = (n) => Math.round(Number(n) * 1000) / 1000;
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const when = (d) => (d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 
 export default function TrimKitDetailPage() {
@@ -31,7 +34,7 @@ export default function TrimKitDetailPage() {
     const [lines, setLines] = useState([]);     // production lines the kit can go to
     const [marks, setMarks] = useState({});     // group key → { state: 'ok' | 'reject', got, reason, note }
     const [lineId, setLineId] = useState('');
-    const [reject, setReject] = useState(null); // the row being rejected: { g, got, reason, note }
+    const [reject, setReject] = useState(null); // the item whose Partial / Reject panel is open: { key, mode }
     const [confirm, setConfirm] = useState(null); // { note }
     const [sendBack, setSendBack] = useState(null); // { reason }
     const [busy, setBusy] = useState(false);
@@ -73,19 +76,34 @@ export default function TrimKitDetailPage() {
     const mark = (key) => marks[key];
     const nOk = keys.filter(x => mark(x)?.state === 'ok').length;
     const nRej = keys.filter(x => mark(x)?.state === 'reject').length;
+    const nPart = keys.filter(x => mark(x)?.state === 'reject' && mark(x).got > 0).length;
     const nTodo = keys.length - nOk - nRej;
     const canSign = perm.sign && kit.status === 'READY' && k.kind !== 'SAMPLE';
     const signedLines = kit.status === 'SIGNED' ? (k.handovers.find(h => h.id === kit.handover_id)?.lines || []) : [];
     const returns = (k.returns || []).filter(r => r.kit_id === String(kit.id));
     const st = KIT_STATE[kit.status] || KIT_STATE.PREPARING;
-    const tap = (key) => { if (!canSign) return; setMarks(m => ({ ...m, [key]: m[key]?.state === 'ok' ? undefined : { state: 'ok' } })); };
+    const tap = (key) => { if (!canSign) return; if (reject?.key === key) { setReject(null); return; } setMarks(m => ({ ...m, [key]: m[key]?.state === 'ok' ? undefined : { state: 'ok' } })); };
     const allOk = () => setMarks(m => Object.fromEntries(keys.map(x => [x, m[x]?.state === 'reject' ? m[x] : { state: 'ok' }])));
-    const openReject = (g) => { setFormError(''); const cur = mark(g.key); setReject({ g, got: cur?.state === 'reject' ? String(cur.got) : '0', reason: cur?.reason || '', note: cur?.note || '' }); };
-    const rejMax = reject ? (reject.g.labels ? kit.labels_qty : inKit(reject.g)) : 0;
-    const rejGot = reject ? Number(reject.got || 0) : 0;
-    const rejBad = reject && (reject.got === '' || !(rejGot >= 0) || rejGot >= rejMax - 1e-9 || ((reject.g.labels || reject.g.in_units || reject.g.uom === 'pcs') && !Number.isInteger(rejGot))
-        || (!reject.g.labels && !reject.reason) || (reject.reason === 'OTHER' && !reject.note.trim()));
-    const saveReject = () => { setMarks(m => ({ ...m, [reject.g.key]: { state: 'reject', got: rejGot, reason: reject.reason, note: reject.note.trim() } })); setReject(null); };
+    const openPanel = (g, mode) => setReject(cur => (cur?.key === g.key && cur.mode === mode ? null : { key: g.key, mode }));
+    const panel = (g) => { if (!canSign || reject?.key !== g.key) return null; const cur = mark(g.key)?.state === 'reject' ? mark(g.key) : null; return (
+        <KitLineReject key={reject.mode} mode={reject.mode} labels={Boolean(g.labels)} total={g.labels ? kit.labels_qty : inKit(g)} whole={Boolean(g.labels || g.in_units || g.uom === 'pcs')}
+            unit={g.labels ? 'pcs' : unit(g)} show={v => (g.labels ? `${v} pcs` : g.in_units ? `${v} ${g.purchase_uom}` : `${qty(v, g.uom)} ${g.uom}`)} initial={cur}
+            onSave={x => { setMarks(m => ({ ...m, [g.key]: { state: 'reject', ...x } })); setReject(null); }} onUndo={() => { setMarks(m => ({ ...m, [g.key]: undefined })); setReject(null); }} onClose={() => setReject(null)} />); };
+
+    // Not allocated to the order any more → the kit cannot be signed with it: said on the row from the start (3 Jan 2027).
+    // `lacking` = the whole kit, `blocked` = what is being taken now (a part or a reject may fit what is allocated).
+    const openKit = ['PREPARING', 'READY'].includes(kit.status);
+    const kitLines = groups.flatMap(g => g.lines.map((l, i) => {
+        const m = mark(g.key); const caps = g.lines.map(x => (g.in_units ? x.picked_units || 0 : x.picked));
+        const share = m?.state === 'reject' ? spread(m.got, caps)[i] : null;
+        return { ...l, taking: share == null ? l.picked : g.in_units ? r3(Math.min(l.picked, share * g.factor)) : share };
+    }));
+    const lacking = openKit ? notAllocated(kitLines, l => l.picked) : new Map();
+    const blocked = openKit ? notAllocated(kitLines, l => l.taking) : new Map();
+    const lackText = (x) => (x.allocated > 0 ? `only ${qty(x.allocated, x.uom)} of ${qty(x.need, x.uom)} ${x.uom} is allocated to ${k.order_no}` : `not allocated to ${k.order_no}`);
+    const lackOf = (g) => (g.lines?.some(l => !l.free_stock) ? blocked.get(g.item_id) : null);
+    const rejected = keys.filter(x => mark(x)?.state === 'reject');
+    const notNeeded = rejected.some(x => mark(x).reason === 'NOT_NEEDED'); const owed = rejected.some(x => x !== 'labels' && mark(x).reason !== 'NOT_NEEDED');
 
     // one number per item, spread over its lines (order first); a line not taken in full carries the reject reason
     const payload = (note) => ({
@@ -99,7 +117,7 @@ export default function TrimKitDetailPage() {
                 ? { order_line_id: l.id, [key]: shares[i], reject_reason: m.reason, note: m.note || undefined }
                 : { order_line_id: l.id, [key]: caps[i] }));
         }),
-        ...(LAB ? { labels: { counted: mark('labels').state === 'ok' ? kit.labels_qty : mark('labels').got, note: mark('labels').note || undefined } } : {}),
+        ...(LAB ? { labels: { counted: mark('labels').state === 'ok' ? kit.labels_qty : mark('labels').got, note: [REJECT_REASON[mark('labels').reason], mark('labels').note].filter(Boolean).join(' — ') || undefined } } : {}),
     });
     const sign = async () => {
         setBusy(true); setFormError('');
@@ -115,20 +133,21 @@ export default function TrimKitDetailPage() {
     const rejectedOf = (g) => returns.filter(r => g.lines.some(l => l.id === r.order_line_id));
 
     const Row = ({ g }) => {
-        const m = mark(g.key); const isLab = Boolean(g.labels);
+        const m = mark(g.key); const isLab = Boolean(g.labels); const part = m?.state === 'reject' && m.got > 0;
         const total = isLab ? kit.labels_qty : inKit(g);
-        const tone = m?.state === 'ok' ? 'border-emerald-400 bg-emerald-50' : m?.state === 'reject' ? 'border-rose-400 bg-rose-50' : 'border-slate-200 bg-white';
+        const tone = m?.state === 'ok' ? 'border-emerald-400 bg-emerald-50' : part ? 'border-amber-400 bg-amber-50' : m?.state === 'reject' ? 'border-rose-400 bg-rose-50' : 'border-slate-200 bg-white';
         const rj = !isLab && kit.status === 'SIGNED' ? rejectedOf(g) : [];
         return (
             <div role={canSign ? 'button' : undefined} tabIndex={canSign ? 0 : undefined} onClick={() => tap(g.key)} onKeyDown={e => { if (canSign && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); tap(g.key); } }}
                 className={`flex items-center gap-3 rounded-xl border-2 px-3 py-3 min-h-[64px] ${tone} ${canSign ? 'cursor-pointer select-none active:scale-[0.995]' : ''}`}>
-                <span className={`shrink-0 w-9 h-9 rounded-full border-2 flex items-center justify-center ${m?.state === 'ok' ? 'bg-emerald-600 border-emerald-600 text-white' : m?.state === 'reject' ? 'bg-rose-600 border-rose-600 text-white' : 'border-slate-300 text-slate-300'}`}>
-                    {m?.state === 'reject' ? <X size={20} /> : <Check size={20} />}
+                <span className={`shrink-0 w-9 h-9 rounded-full border-2 flex items-center justify-center ${m?.state === 'ok' ? 'bg-emerald-600 border-emerald-600 text-white' : part ? 'bg-amber-500 border-amber-500 text-white' : m?.state === 'reject' ? 'bg-rose-600 border-rose-600 text-white' : 'border-slate-300 text-slate-300'}`}>
+                    {part ? <span className="text-lg font-black leading-none">½</span> : m?.state === 'reject' ? <X size={20} /> : <Check size={20} />}
                 </span>
                 <span className="shrink-0 w-8 text-sm tabular-nums text-slate-500">{isLab ? 'L' : g.line_no}</span>
                 <span className="min-w-0 flex-1">
                     <span className="block font-bold text-slate-900 leading-snug">{isLab ? 'Garment barcode labels' : g.label}</span>
-                    {m?.state === 'reject' && <span className="block text-sm font-semibold text-rose-800">Took {isLab ? `${m.got} pcs` : amount(g, m.got)} · rejected {isLab ? `${total - m.got} pcs` : amount(g, r3(total - m.got))}{m.reason ? ` — ${REJECT_REASON[m.reason]}` : ''}{m.note ? ` (${m.note})` : ''}</span>}
+                    {lackOf(g) && <span className="flex items-start gap-1 text-sm font-semibold text-amber-800"><AlertTriangle size={15} className="shrink-0 mt-0.5" /> <span>{cap(lackText(lackOf(g)))} — {perm.prepare ? 'allocate it on the Order BOM' : 'ask the store'}</span></span>}
+                    {m?.state === 'reject' && <span className="block text-sm font-semibold text-rose-800">{part && <b className="text-emerald-700">Took {isLab ? `${m.got} pcs` : amount(g, m.got)} · </b>}{part ? 'rejected' : 'Rejected'} {isLab ? `${total - m.got} pcs` : amount(g, r3(total - m.got))}{m.reason ? ` — ${REJECT_REASON[m.reason]}` : ''}{m.note ? ` (${m.note})` : ''}</span>}
                     {kit.status === 'SIGNED' && !isLab && <span className="block text-sm text-slate-600">Signed {qty(signedOf(g), g.uom)} {g.uom}{rj.length ? <b className="text-rose-700"> · rejected {rj.map(r => `${qty(r.qty, r.uom)} ${r.uom} (${REJECT_REASON[r.reason]})`).join(', ')}</b> : ''}</span>}
                 </span>
                 <span className="shrink-0 text-right">
@@ -136,7 +155,10 @@ export default function TrimKitDetailPage() {
                     {!isLab && g.lines.length > 1 && <span className="block text-[11px] text-sky-700">order + over-cut</span>}
                 </span>
                 {canSign && (
-                    <button type="button" onClick={e => { e.stopPropagation(); openReject(g); }} className="shrink-0 ml-1 px-3 py-2 rounded-lg border-2 border-rose-300 text-rose-800 text-sm font-bold bg-white hover:bg-rose-50">Reject</button>
+                    <span className="shrink-0 ml-1 flex gap-2">
+                        {total > 1 && <button type="button" aria-expanded={reject?.key === g.key && reject.mode === 'partial'} onClick={e => { e.stopPropagation(); openPanel(g, 'partial'); }} className={`min-h-[44px] px-3 rounded-lg border-2 text-sm font-bold ${reject?.key === g.key && reject.mode === 'partial' ? 'bg-amber-500 border-amber-500 text-white' : 'bg-white border-amber-300 text-amber-800 hover:bg-amber-50'}`}>Partial</button>}
+                        <button type="button" aria-expanded={reject?.key === g.key && reject.mode === 'all'} onClick={e => { e.stopPropagation(); openPanel(g, 'all'); }} className={`min-h-[44px] px-3 rounded-lg border-2 text-sm font-bold ${reject?.key === g.key && reject.mode === 'all' ? 'bg-rose-600 border-rose-600 text-white' : 'bg-white border-rose-300 text-rose-800 hover:bg-rose-50'}`}>Reject</button>
+                    </span>
                 )}
             </div>
         );
@@ -201,18 +223,25 @@ export default function TrimKitDetailPage() {
                 );
             })()}
             <ErrorBox text={error} />
+            {lacking.size > 0 && (
+                <div className="mb-3 rounded-xl border-2 border-amber-400 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="alert">
+                    <p className="flex items-center gap-2 text-base font-bold"><AlertTriangle size={18} className="shrink-0" /> {lacking.size} item{lacking.size === 1 ? '' : 's'} in this kit cannot be signed yet</p>
+                    <ul className="list-disc ml-10 mt-1">{[...lacking.entries()].map(([id, x]) => <li key={id}><b>{x.label}</b>: {lackText(x)}</li>)}</ul>
+                    <p className="ml-7 mt-1">{perm.prepare ? <>The stock was released after the kit was packed. Allocate it again on the <Link to={`/v3/planning/orders/${k.order_id}`} className="font-bold text-indigo-700 hover:underline">Order BOM ›</Link></> : 'Ask the store to allocate it. This page updates by itself.'}</p>
+                </div>
+            )}
 
             {/* one toolbar: the actions on the left, the search and trim type on the right */}
             <div className="flex flex-wrap items-center gap-2 mb-2">
                 {canSign && <>
                     <SecondaryButton onClick={allOk}><Check size={14} /> All received</SecondaryButton>
-                    <SecondaryButton onClick={() => setMarks({})}>Clear</SecondaryButton>
+                    <SecondaryButton onClick={() => { setMarks({}); setReject(null); }}>Clear</SecondaryButton>
                     <SecondaryButton onClick={() => { setFormError(''); setSendBack({ reason: '' }); }}><RotateCcw size={14} /> Send whole kit back</SecondaryButton>
                 </>}
                 {['PREPARING', 'READY'].includes(kit.status) && <SecondaryButton onClick={async () => exportPickList(k, await loadLetterhead(), kit)}><FileDown size={14} /> Pick list</SecondaryButton>}
-                <div className="xl:ml-auto [&>div]:mb-0"><ItemFilter q={fq} setQ={setFq} type={ftype} setType={setFtype} types={itemTypes} shown={groups.filter(match).length} total={groups.length} big /></div>
+                <div className="flex-1 min-w-[340px] max-w-xl ml-auto"><ItemFilter q={fq} setQ={v => { setFq(v); setReject(null); }} type={ftype} setType={v => { setFtype(v); setReject(null); }} types={itemTypes} shown={groups.filter(match).length} total={groups.length} line /></div>
             </div>
-            {canSign && <p className="mb-3 text-sm text-slate-500">Tap each item you find in the bag. Wrong, damaged or missing → <b>Reject</b> (all or part) — it goes back to the store.</p>}
+            {canSign && <p className="mb-3 text-sm text-slate-500">Tap each item you find in the bag. Only some of it good → <b>Partial</b>. Wrong, damaged or missing → <b>Reject</b>. What you don't take goes back to the store.</p>}
             {filtering && canSign && <p className="-mt-1 mb-3 text-sm text-amber-800">Filtered — the other items are hidden, not skipped: every item still needs a tick or a reject before Confirm.</p>}
             <div className="space-y-4">
                 {filtering && !sections.length && <p className="text-sm text-slate-500 bg-white border border-slate-200 rounded-xl p-6 text-center">No item in this kit matches.</p>}
@@ -222,13 +251,13 @@ export default function TrimKitDetailPage() {
                             <h2 className="text-base font-black uppercase tracking-wider text-slate-800">{sec.type}</h2>
                             <span className="text-xs text-slate-500">{sec.stage} · {sec.rows.length} item{sec.rows.length === 1 ? '' : 's'}{canSign ? ` · ${sec.rows.filter(g => mark(g.key)).length} checked` : ''}</span>
                         </div>
-                        <div className="space-y-2">{sec.rows.map(g => <Row key={g.key} g={g} />)}</div>
+                        <div className="space-y-2">{sec.rows.map(g => <div key={g.key}><Row g={g} />{panel(g)}</div>)}</div>
                     </div>
                 ))}
                 {LAB && !filtering && (
                     <div>
                         <div className="flex items-baseline gap-2 mb-1.5 px-1"><h2 className="text-base font-black uppercase tracking-wider text-slate-800">Labels</h2><span className="text-xs text-slate-500">printed by the store</span></div>
-                        <Row g={LAB} />
+                        <Row g={LAB} />{panel(LAB)}
                     </div>
                 )}
             </div>
@@ -243,46 +272,12 @@ export default function TrimKitDetailPage() {
             {canSign && (
                 <div className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t-2 border-slate-200 px-4 py-3">
                     <div className="max-w-5xl mx-auto flex flex-wrap items-center gap-x-4 gap-y-2">
-                        <span className="text-base"><b className="text-emerald-700">{nOk} received</b> · <b className="text-rose-700">{nRej} rejected</b> · <b className={nTodo ? 'text-amber-700' : 'text-slate-400'}>{nTodo} to check</b> <span className="text-slate-400">of {keys.length}</span></span>
+                        <span className="text-base"><b className="text-emerald-700">{nOk} received</b> · {nPart > 0 && <><b className="text-amber-700">{nPart} partial</b> · </>}<b className="text-rose-700">{nRej - nPart} rejected</b> · <b className={nTodo ? 'text-amber-700' : 'text-slate-400'}>{nTodo} to check</b> <span className="text-slate-400">of {keys.length}</span></span>
                         <span className="ml-auto" />
                         {!lineId && <span className="text-sm font-semibold text-amber-700">pick the line</span>}
-                        <PrimaryButton disabled={nTodo > 0 || !lineId || busy} onClick={() => { setFormError(''); setConfirm({ note: '' }); }}><PenLine size={16} /> Confirm kit</PrimaryButton>
+                        <PrimaryButton disabled={nTodo > 0 || !lineId || busy || Boolean(reject)} onClick={() => { setFormError(''); setConfirm({ note: '' }); }}><PenLine size={16} /> Confirm kit</PrimaryButton>
                     </div>
                 </div>
-            )}
-
-            {reject && (
-                <Modal title={`Reject — ${reject.g.labels ? 'garment labels' : reject.g.label}`} onClose={() => setReject(null)}>
-                    <div className="space-y-4">
-                        <p className="text-sm text-slate-700">In the kit: <b>{reject.g.labels ? `${kit.labels_qty} pcs` : amount(reject.g, rejMax)}</b>. How many do you take? The rest goes back to the store.</p>
-                        <div className="flex flex-wrap items-center gap-2">
-                            <input type="number" min="0" max={rejMax} step={reject.g.labels || reject.g.in_units || reject.g.uom === 'pcs' ? 1 : 'any'} inputMode="decimal"
-                                className={`w-40 px-3 py-2.5 text-xl text-right border-2 rounded-lg ${rejBad && reject.got !== '' && rejGot >= rejMax ? 'border-rose-400' : 'border-slate-300'}`}
-                                value={reject.got} onChange={e => setReject({ ...reject, got: e.target.value })} aria-label="Taken" autoFocus />
-                            <span className="text-base text-slate-600">{reject.g.labels ? 'pcs' : unit(reject.g)} taken</span>
-                            <button type="button" className="px-3 py-2 rounded-lg border border-slate-300 text-sm font-bold" onClick={() => setReject({ ...reject, got: '0' })}>None — reject all</button>
-                            {reject.got !== '' && rejGot < rejMax && <span className="text-base font-bold text-rose-700">rejected {reject.g.labels ? `${rejMax - rejGot} pcs` : `${r3(rejMax - rejGot)} ${unit(reject.g)}`}</span>}
-                        </div>
-                        {rejGot >= rejMax && reject.got !== '' && <p className="text-sm text-rose-700">Taking all of it is not a reject — close this and tap the line.</p>}
-                        {!reject.g.labels && (
-                            <div>
-                                <p className="text-sm font-bold text-slate-700 mb-1.5">Why?</p>
-                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                                    {Object.entries(REJECT_REASON).map(([code, label]) => (
-                                        <button key={code} type="button" onClick={() => setReject({ ...reject, reason: code })}
-                                            className={`px-3 py-3 rounded-lg border-2 text-sm font-bold ${reject.reason === code ? 'border-rose-500 bg-rose-50 text-rose-800' : 'border-slate-200 bg-white text-slate-700'}`}>{label}</button>
-                                    ))}
-                                </div>
-                            </div>
-                        )}
-                        <Field label={reject.reason === 'OTHER' ? 'What is wrong' : 'Note (optional)'}><input className={inputCls} value={reject.note} onChange={e => setReject({ ...reject, note: e.target.value })} placeholder={reject.reason === 'WRONG_ITEM' ? 'what was in the bag instead' : ''} /></Field>
-                        <div className="flex justify-end gap-2">
-                            {mark(reject.g.key)?.state === 'reject' && <SecondaryButton onClick={() => { setMarks(m => ({ ...m, [reject.g.key]: undefined })); setReject(null); }}>Undo reject</SecondaryButton>}
-                            <SecondaryButton onClick={() => setReject(null)}>Back</SecondaryButton>
-                            <PrimaryButton disabled={rejBad} onClick={saveReject}><X size={14} /> Reject</PrimaryButton>
-                        </div>
-                    </div>
-                </Modal>
             )}
 
             {confirm && (
@@ -291,12 +286,19 @@ export default function TrimKitDetailPage() {
                         <p className="text-base text-slate-800">You take <b className="text-emerald-700">{nOk + keys.filter(x => mark(x)?.state === 'reject' && mark(x).got > 0).length} item(s)</b> for <b>{lines.find(l => l.id === lineId)?.name || 'the line'}</b> — they are issued to the line on one trim slip.</p>
                         {nRej > 0 && (
                             <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900">
-                                <p className="font-bold mb-1">{nRej} rejected — goes back to the store (the store is told):</p>
+                                <p className="font-bold mb-1">{nRej} not taken in full — the rest goes back to the store (the store is told):</p>
                                 <ul className="list-disc ml-5">{keys.filter(x => mark(x)?.state === 'reject').map(x => {
                                     const g = x === 'labels' ? LAB : groups.find(y => y.key === x); const m = mark(x); const total = x === 'labels' ? kit.labels_qty : inKit(g);
                                     return <li key={x}>{x === 'labels' ? 'Garment labels' : g.label}: {x === 'labels' ? `${total - m.got} pcs` : amount(g, r3(total - m.got))}{m.reason ? ` — ${REJECT_REASON[m.reason]}` : ''}{m.note ? ` (${m.note})` : ''}</li>;
                                 })}</ul>
-                                <p className="mt-1 text-xs">They stay owed on the trim order — the store puts them in another kit.</p>
+                                {(owed || notNeeded) && <p className="mt-1 text-xs">{[notNeeded && `${owed ? 'What is not needed' : 'It'} is closed on the trim order: the store does not pack it again.`, owed && `${notNeeded ? 'The rest' : 'It'} stays owed on the trim order: the store puts it in another kit.`].filter(Boolean).join(' ')}</p>}
+                            </div>
+                        )}
+                        {blocked.size > 0 && (
+                            <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="alert">
+                                <p className="font-bold">The kit cannot be signed yet:</p>
+                                <ul className="list-disc ml-5">{[...blocked.entries()].map(([id, x]) => <li key={id}>{x.label}: {lackText(x)}</li>)}</ul>
+                                <p className="mt-1">{perm.prepare ? 'Allocate it on the Order BOM first.' : 'Ask the store to allocate it first.'}</p>
                             </div>
                         )}
                         <Field label="Note (optional)"><input className={inputCls} value={confirm.note} onChange={e => setConfirm({ note: e.target.value })} /></Field>

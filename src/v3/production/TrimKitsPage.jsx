@@ -71,7 +71,7 @@ export default function TrimKitsPage() {
     const status = params.get('tab') || (params.get('status') ? `${kitsPath ? 'kits:' : ''}${params.get('status')}` : null);
     const sentBack = params.get('sent_back') === '1' && !params.get('tab');
     const [rows, setRows] = useState(null);
-    const [search, setSearch] = useState('');
+    const [search, setSearch] = useState(params.get('q') || '');   // ?q= — the Order BOM's button opens one order's trim orders (2 Jan 2027)
     const [error, setError] = useState('');
     useEffect(() => { trimKitsApi.permissions().then(res => setPerm(res.data)).catch(() => setPerm({ prepare: false, sign: false })); }, []);
     // Default tab: the store sees what it has to prepare, the line loader the ready kits, the merchandiser the extra lines.
