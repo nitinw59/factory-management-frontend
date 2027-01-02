@@ -8,7 +8,7 @@
 // Assembly stages (2.0's ASSEMBLY scope: assembly, post assembly, finishing) switch on together — loading one loads the
 // same rolls onto the others, on the line chosen or the lowest-WIP line. The stage detail lists rework & rejected pieces;
 // pieces in rework can be sent for material replacement (the cutting manager accepts and fulfils on the Re-cuts page).
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Package, ArrowRight, X, RefreshCw, Zap, Loader2, CheckCircle2, AlertTriangle, History, Layers, Ruler, Shirt, ChevronDown, ChevronRight } from 'lucide-react';
 import { trimKitsApi } from '../api/trimKitsApi';
@@ -133,12 +133,10 @@ const Connector = ({ ready }) => (
     </div>
 );
 
-// Where a batch stands for the loader (1 Jan 2027: 59 batches on 26 tablet screens, oldest first): READY = a roll (size) can go on a
-// line now, at a stage the factory has a line for; RUNNING = on a line, nothing to load; THROUGH = passed the last stage that
-// has a line (to ship and close); else WAITING for the stage before.
-const readyOf = (b) => b.stages.reduce((n, st) => n + (st.first || st.has_line === false ? 0 : st.units.filter(u => u.state === 'READY').length), 0);
-const allThrough = (b) => { const last = b.stages.filter(st => st.has_line !== false).pop(); return Boolean(last?.units.length) && last.units.every(u => u.state === 'DONE'); };
-const standOf = (b) => (readyOf(b) ? 'READY' : allThrough(b) ? 'THROUGH' : b.stages.some(st => st.units.some(u => u.state === 'ON_LINE')) ? 'RUNNING' : 'WAITING');
+// Where a batch stands for the loader (1 Jan 2027; worked out by the server since 3 Jan 2027, productionStagesController.standOf):
+// READY = a roll (size) can go on a line now, at a stage the factory has a line for; RUNNING = on a line, nothing to load; THROUGH =
+// passed the last stage that has a line (to ship and close); else WAITING for the stage before.
+const PAGE = 10;   // batches shown at first, and added by "Show more"
 const STANDS = [['READY', 'To load now'], ['RUNNING', 'On the lines'], ['WAITING', 'Waiting'], ['THROUGH', 'Through all stages']];
 
 function BatchCard({ b, focus, onOpen, onComplete, busyId }) {
@@ -692,11 +690,24 @@ export default function LineLoadingPage() {
     const [params] = useSearchParams();
     const focusBatch = params.get('batch');   // from the order tracker
     const [perms, setPerms] = useState({});
-    const [rows, setRows] = useState(null);
-    const [showDone, setShowDone] = useState(false);
+    const [rows, setRows] = useState(null);       // the batches shown, latest first (3 Jan 2027: a page at a time — every batch took 20 s on production)
+    const [more, setMore] = useState(false);      // there are batches after the last one shown
+    const [moreBusy, setMoreBusy] = useState(false);
+    const [kept, setKept] = useState(null);       // the batch whose stage is open, when it has left the list
+    const [counts, setCounts] = useState(null);   // what each button counts
+    const [limit, setLimit] = useState(PAGE);
+    const [showDone, setShowDoneState] = useState(false);
     const [open, setOpen] = useState(null);       // { batchId, stageId }
     const [find, setFind] = useState('');
-    const [stand, setStand] = useState('');       // '' = all, READY | RUNNING | WAITING
+    const [search, setSearch] = useState('');     // what was typed, once the typing stops
+    const [stand, setStandState] = useState('');  // '' = the open batches (not those through all stages), else a STANDS key
+    const fresh = () => { setRows(null); setMore(false); setLimit(PAGE); };
+    const setStand = (v) => { if (v !== stand) { fresh(); setStandState(v); } };
+    const setShowDone = (v) => { fresh(); setCounts(null); setShowDoneState(v); };
+    useEffect(() => { const t = setTimeout(() => { setSearch(find.trim()); }, 300); return () => clearTimeout(t); }, [find]);
+    useEffect(() => { setLimit(PAGE); }, [search]);
+    const openId = useRef(null); openId.current = open?.batchId || null;
+    const turn = useRef(0);                       // a slow answer to an older question is dropped
     const [assign, setAssign] = useState(false);
     const [move, setMove] = useState(false);
     const [unload, setUnload] = useState(null);   // unit to take off the line
@@ -710,16 +721,22 @@ export default function LineLoadingPage() {
     const [lineFilter, setLineFilterState] = useState(() => readLineFilter(LINE_FILTER_KEY));
     const [lineList, setLineList] = useState([]);
     const [linePanel, setLinePanel] = useState(null);
-    const setLineFilter = (v) => { saveLineFilter(LINE_FILTER_KEY, v); setRows(null); setLinePanel(v ? { loading: true, batches: [] } : null); setLineFilterState(v); };
+    const setLineFilter = (v) => { saveLineFilter(LINE_FILTER_KEY, v); fresh(); setCounts(null); setLinePanel(v ? { loading: true, batches: [] } : null); setLineFilterState(v); };
     const load = useCallback(() => {
-        productionApi.pipeline({ ...(showDone ? { all: true } : {}), ...(lineFilter ? { line_id: lineFilter } : {}) }).then(r => { setRows(r.data); setError(''); }).catch(err => setError(apiError(err, 'Failed to load the batches.')));
+        const mine = ++turn.current;
+        const scope = { ...(showDone ? { all: true } : {}), ...(lineFilter ? { line_id: lineFilter } : {}), ...(search ? { q: search } : {}) };
+        productionApi.board({ ...scope, limit, ...(stand ? { stand } : {}), ...(focusBatch ? { batch: focusBatch } : {}), ...(openId.current ? { keep: openId.current } : {}) })
+            .then(r => { if (mine !== turn.current) return null; setRows(r.data.rows); setMore(r.data.more); setKept(r.data.kept); setError('');
+                return productionApi.boardCounts(scope).then(c => { if (mine === turn.current) setCounts(c.data); }).catch(() => {}); })   // after the page: it looks at every batch
+            .catch(err => { if (mine === turn.current) setError(apiError(err, 'Failed to load the batches.')); })
+            .finally(() => { if (mine === turn.current) setMoreBusy(false); });
         trimKitsApi.kits({ status: 'READY' }).then(res => setKits(res.data)).catch(() => setKits(null));
         productionApi.lineWipAll().then(r => setLineList(r.data.map(l => ({ id: l.id, name: l.name, type: l.stage, current: l.open_batches, limit: l.wip_limit })))).catch(() => {});
         if (lineFilter) {
             productionApi.lineWip(lineFilter).then(r => setLinePanel(toLinePanel(r.data))   // 2.0 + 3.0 batches on the line
             ).catch(err => setLinePanel({ error: apiError(err, 'Could not load the line.'), batches: [] }));
         }
-    }, [showDone, lineFilter]);
+    }, [showDone, lineFilter, search, stand, limit, focusBatch]);
     // A remembered line that is no longer active: back to all lines.
     useEffect(() => { if (lineFilter && lineList.length && !lineList.some(l => l.id === lineFilter)) setLineFilter(''); }, [lineList]); // eslint-disable-line react-hooks/exhaustive-deps
     useEffect(() => { productionApi.permissions().then(r => setPerms(r.data)).catch(() => {}); }, []);
@@ -742,15 +759,11 @@ export default function LineLoadingPage() {
             load();
         } catch (err) { setError(apiError(err, 'Failed to check the stage.')); } finally { setBusyId(null); }
     };
-    const ob = open && rows?.find(b => b.id === open.batchId);
+    const ob = open && (rows?.find(b => b.id === open.batchId) || (kept?.id === open.batchId ? kept : null));
     const oi = ob ? ob.stages.findIndex(s => s.stage_type_id === open.stageId) : -1;
     const ost = oi >= 0 ? ob.stages[oi] : null;
-    // What can be loaded now comes first, then what runs, then what waits; inside each group the server's order (priority, ship date).
-    const words = find.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const found = rows && rows.filter(b => { const t = `#${b.floor_no} ${b.batch_code} ${b.order_no} ${b.style_code} ${b.style_name || ''} ${b.customer_name}`.toLowerCase(); return words.every(w => t.includes(w)); });
-    const rank = Object.fromEntries(STANDS.map(([k], i) => [k, i]));
-    const list = found && found.filter(b => !stand || standOf(b) === stand).map((b, i) => [b, i])
-        .sort(([a, i], [b, j]) => (b.id === focusBatch) - (a.id === focusBatch) || rank[standOf(a)] - rank[standOf(b)] || i - j).map(([b]) => b);
+    // Latest finalised batch first (owner, 3 Jan 2027), a batch given a higher priority on top: the server's order.
+    const shownCount = counts && (stand ? counts[stand] : counts.SHOWN);
 
     return (
         <div className="space-y-3">
@@ -765,15 +778,13 @@ export default function LineLoadingPage() {
                     <button type="button" onClick={load} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-sm font-bold"><RefreshCw size={14} /> Refresh</button>
                 </span>
             </div>
-            {rows?.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2">
-                    <div className="w-full sm:w-96"><SearchInput value={find} onChange={setFind} placeholder="Batch no., order, style, customer…" /></div>
-                    {[['', 'All'], ...STANDS].map(([k, l]) => {
-                        const n = k ? found.filter(b => standOf(b) === k).length : found.length;
-                        return <button key={k} type="button" onClick={() => setStand(k)} className={`min-h-[44px] px-4 rounded-xl border-2 text-sm font-black ${stand === k ? 'bg-slate-900 text-white border-slate-900' : k === 'READY' && n ? 'bg-amber-50 text-amber-800 border-amber-300' : 'bg-white text-slate-600 border-slate-200'}`}>{l} <span className="tabular-nums">{n}</span></button>;
-                    })}
-                </div>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+                <div className="w-full sm:w-96"><SearchInput value={find} onChange={setFind} placeholder="Batch no., order, style, customer…" /></div>
+                {[['', search || showDone ? 'All' : 'Open'], ...STANDS].map(([k, l]) => {
+                    const n = counts ? counts[k || 'SHOWN'] : null;
+                    return <button key={k} type="button" onClick={() => setStand(k)} className={`min-h-[44px] px-4 rounded-xl border-2 text-sm font-black ${stand === k ? 'bg-slate-900 text-white border-slate-900' : k === 'READY' && n ? 'bg-amber-50 text-amber-800 border-amber-300' : 'bg-white text-slate-600 border-slate-200'}`}>{l} <span className="tabular-nums">{n ?? '…'}</span></button>;
+                })}
+            </div>
             {kits?.length > 0 && (
                 <Link to="/v3/trim-orders?tab=kits:READY" className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 hover:border-emerald-400 px-4 py-3">
                     <Package size={20} className="text-emerald-600 shrink-0" />
@@ -787,18 +798,25 @@ export default function LineLoadingPage() {
             <PickupPanel canPickup={perms.replacePickup} tick={tick} lineName={lineFilter ? lineList.find(l => String(l.id) === String(lineFilter))?.name : null} />
             <ErrorBox text={error} />
             {msg && <p className="text-sm font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-2.5">{msg}</p>}
-            {!list ? (!error && <Loading />) : rows.length > 0 && list.length === 0 ? (
+            {!rows ? (!error && <Loading />) : rows.length === 0 && (search || stand) ? (
                 <div className="text-center py-14 bg-white rounded-[2rem] border-4 border-dashed border-slate-300">
-                    <p className="text-lg font-black text-slate-700">No batch matches{find.trim() ? ` “${find.trim()}”` : ''}{stand ? ` in “${STANDS.find(([k]) => k === stand)[1]}”` : ''}</p>
+                    <p className="text-lg font-black text-slate-700">No batch matches{search ? ` “${search}”` : ''}{stand ? ` in “${STANDS.find(([k]) => k === stand)[1]}”` : ''}</p>
                     <button type="button" onClick={() => { setFind(''); setStand(''); }} className="mt-3 min-h-[44px] px-5 rounded-xl bg-indigo-600 text-white font-black text-sm">Show all batches</button>
                 </div>
-            ) : list.length === 0 ? (
+            ) : rows.length === 0 ? (
                 <div className="text-center py-20 bg-white rounded-[2rem] border-4 border-dashed border-slate-300">
                     <Layers className="mx-auto text-slate-300" size={40} />
                     <h3 className="text-lg font-black text-slate-700 mt-2">{lineFilter ? 'Nothing on this line' : 'No active batches'}</h3>
                     <p className="text-sm text-slate-500">{lineFilter ? 'No batch has an open load on the chosen line — pick another line or show all lines.' : 'Batches appear here once they are finalised at cutting.'}</p>
                 </div>
-            ) : list.map(b => <BatchCard key={b.id} b={b} focus={b.id === focusBatch} busyId={busyId} onComplete={complete} onOpen={(bt, st) => setOpen({ batchId: bt.id, stageId: st.stage_type_id })} />)}
+            ) : rows.map(b => <BatchCard key={b.id} b={b} focus={b.id === focusBatch} busyId={busyId} onComplete={complete} onOpen={(bt, st) => setOpen({ batchId: bt.id, stageId: st.stage_type_id })} />)}
+            {rows?.length > 0 && (
+                <div className="flex flex-wrap items-center justify-center gap-4 py-2">
+                    <span className="text-sm font-bold text-slate-600">Showing {rows.length}{shownCount != null ? ` of ${Math.max(shownCount, rows.length)}` : ''} batches</span>
+                    {more && <button type="button" disabled={moreBusy} onClick={() => { setMoreBusy(true); setLimit(l => l + PAGE); }} className="min-h-[48px] px-6 rounded-xl bg-indigo-600 text-white font-black text-sm disabled:opacity-50 flex items-center gap-2">
+                        {moreBusy && <Loader2 size={16} className="animate-spin" />} Show {PAGE} more</button>}
+                </div>
+            )}
 
             {ost && (
                 <Modal title="" fullScreen hideCloseButton onClose={() => setOpen(null)}>
