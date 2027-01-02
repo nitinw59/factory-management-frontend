@@ -38,6 +38,14 @@ export const purchasingApi = {
     undoKeepExtra: (id, lineId) => api.delete(`/v3/purchasing/purchase-orders/${id}/lines/${lineId}/keep-extra`),
     shortClose: (id, reason) => api.post(`/v3/purchasing/purchase-orders/${id}/short-close`, { reason }),
 
+    // Deliveries (2 Jan 2027, migration 145): what suppliers still owe, passed dates, the store's questions — no prices
+    deliveries: () => api.get('/v3/purchasing/deliveries'),
+    deliveryDate: (line_ids, date, reason) => api.post('/v3/purchasing/deliveries/date', { line_ids, date, reason }),
+    deliveryAsk: (line_ids, note) => api.post('/v3/purchasing/deliveries/ask', { line_ids, note }),
+    deliveryAnswer: (askId, answer) => api.post(`/v3/purchasing/deliveries/asks/${askId}/answer`, { answer }),
+    deliveryPopup: () => api.get('/v3/purchasing/deliveries/popup'),
+    deliveryPopupSeen: (at) => api.post('/v3/purchasing/deliveries/popup/seen', { at }),
+
     // Goods receipt (GRN) — only against issued POs
     receivablePos: (params) => api.get('/v3/purchasing/receiving/pos', { params }),
     receivingView: (poId) => api.get(`/v3/purchasing/receiving/pos/${poId}`),

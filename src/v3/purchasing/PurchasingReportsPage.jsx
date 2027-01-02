@@ -88,7 +88,7 @@ export default function PurchasingReportsPage() {
                                         <td className={`${td} text-right tabular-nums`}>{fmt(r.ordered)}</td><td className={`${td} text-right tabular-nums`}>{fmt(r.received)}</td>
                                         <td className={`${td} text-right tabular-nums font-bold`}>{fmt(r.open_qty)} <span className="text-xs font-normal text-slate-500">{r.purchase_uom}</span></td>
                                         <td className={`${td} text-right tabular-nums`}>{inr(r.open_value)}</td>
-                                        <td className={`${td} whitespace-nowrap ${r.overdue ? 'text-rose-700 font-bold' : ''}`}>{fmtDate(r.due_date)}{r.overdue && <span className="block text-[11px]">{r.days_overdue} day(s) late</span>}</td>
+                                        <td className={`${td} whitespace-nowrap ${r.overdue ? 'text-rose-700 font-bold' : ''}`}>{fmtDate(r.due_date)}{r.overdue && <span className="block text-[11px]">{r.days_overdue} day(s) late</span>}{r.ordered_date && r.ordered_date !== r.due_date && <span className="block text-[11px] font-normal text-slate-500">ordered for {fmtDate(r.ordered_date)}</span>}</td>
                                     </tr>
                                 ))}
                             </tbody>

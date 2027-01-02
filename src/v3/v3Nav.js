@@ -56,6 +56,7 @@ export const NAV = [
     { to: '/v3/maintenance/report', label: 'Machine down', icon: ScanLine, key: 'maintenance.report', text: 'Scan a machine QR and report it to maintenance; confirm a repair' },
     { to: '/v3/maintenance/my-jobs', label: 'My jobs', icon: Wrench, key: 'maintenance.myJobs', text: 'Jobs the maintenance desk gave you' },
     { section: 'Goods in' },
+    { to: '/v3/purchasing/deliveries', label: 'Deliveries', icon: Truck, key: 'purchasing.deliveries', text: 'What suppliers still owe, passed dates, new dates' },
     { to: '/v3/purchasing/receive', label: 'Receive goods', icon: PackageOpen, key: 'purchasing.receive', text: 'Goods in against a PO (GRN)' },
     { to: '/v3/purchasing/direct', label: 'Direct purchase', icon: ShoppingBag, key: 'purchasing.direct', text: 'Spares / general items bought on a bill — no PO beforehand' },
     { to: '/v3/purchasing/grns', label: 'Goods receipts', icon: PackageCheck, key: 'purchasing.grns', text: 'GRNs and their status' },

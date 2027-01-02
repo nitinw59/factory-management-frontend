@@ -4,13 +4,14 @@
 // Layout (16 Oct 2026): one compact header — order facts, readiness chips, the order lines as chips (folded when
 // more than 3), one Download menu and a "⋯" menu (Recalculate); a sticky tab bar carrying the tab's filter and view.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import OrderTabs from '../orders/OrderTabs';
-import { Pencil, FileDown, AlertTriangle, ShieldCheck, MoreHorizontal, ChevronDown, ExternalLink } from 'lucide-react';
+import { Pencil, FileDown, AlertTriangle, ShieldCheck, MoreHorizontal, ChevronDown, ExternalLink, Package } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import Modal from '../../shared/Modal';
 import RaiseDialog from './RaiseDialog';
 import { planningApi } from '../api/planningApi';
+import { trimKitsApi } from '../api/trimKitsApi';
 import { apiError } from '../api/mastersApi';
 import { Field, inputCls, PrimaryButton, SecondaryButton, ErrorBox, Loading } from '../components/ui';
 import SalesOrderStatusBadge, { fmtDate } from '../salesOrders/SalesOrderStatusBadge';
@@ -90,6 +91,19 @@ export default function OrderRequirementsPage() {
     // merchandiser but store manager allocate trim and fabric store manager allocate fabric"): the store only.
     const myKinds = perms.plan_kinds || (perms.plan ? ['FABRIC', 'TRIM'] : []);
     const allocKinds = perms.alloc_kinds || [];
+    // Trim orders button (2 Jan 2027, owner: "add trim kits or trim orders button for store manager and admin user")
+    const navigate = useNavigate();
+    const showTrimOrders = Boolean(me?.menu?.['store.trimKits']) && [me?.role, ...(me?.granted_roles || []).map(g => g.role)].some(r => r === 'store_manager' || r === 'factory_admin');
+    const [trimOrders, setTrimOrders] = useState(null);   // { total, open }
+    useEffect(() => {
+        if (!showTrimOrders) return undefined;
+        let live = true;
+        setTrimOrders(null);
+        trimKitsApi.list({ order_id: orderId }).then(({ data: rows }) => {
+            if (live) setTrimOrders({ total: rows.length, open: rows.filter(t => t.status === 'OPEN' || t.status === 'PARTLY_ISSUED').length });
+        }).catch(() => {});
+        return () => { live = false; };
+    }, [orderId, showTrimOrders]);
     const canRaise = (k) => myKinds.includes(k);
     const canAlloc = (k) => allocKinds.includes(k);
     const [params] = useSearchParams();
@@ -103,6 +117,7 @@ export default function OrderRequirementsPage() {
         return want === 'MILESTONES' || (['FABRIC', 'TRIM'].includes(want) && matTabs.includes(want)) ? want : matTabs[0];
     });
     useEffect(() => { if ((tab === 'FABRIC' || tab === 'TRIM') && !matTabs.includes(tab)) setTab(matTabs[0]); }, [tab, matTabs.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+    const [show, setShow] = useState(() => (params.get('tab') === tab ? params.get('show') || '' : ''));   // ?show=RAISE: a count tapped on the Order BOMs list; gone once a tab is picked
     const [error, setError] = useState('');
     const [cell, setCell] = useState(null);           // drill-down { item, colour }
     const [fabFilter, setFabFilter] = useState('all'); // Fabric / Trims tab: all / short / covered
@@ -188,6 +203,12 @@ export default function OrderRequirementsPage() {
                     <span className="text-sm text-slate-500">{order.customer_name}{order.buyer_po_no ? ` · buyer PO ${order.buyer_po_no}` : ''} · first ship {shortDate(order.first_ship_date)}{order.revision_no ? ` · rev ${order.revision_no}` : ''}</span>
                     </div>
                     <span className="flex gap-2 shrink-0">
+                        {showTrimOrders && (
+                            <SecondaryButton disabled={trimOrders?.total === 0} onClick={() => navigate(`/v3/trim-orders?tab=ALL&q=${encodeURIComponent(order.order_no)}`)}
+                                title={trimOrders?.total === 0 ? 'No trim orders yet — one is made when a cut batch is finalised' : 'This order\'s trim orders and kits'}>
+                                <Package size={14} /> Trim orders &amp; kits{trimOrders ? ` (${trimOrders.total}${trimOrders.open ? ` · ${trimOrders.open} open` : ''})` : ''}
+                            </SecondaryButton>
+                        )}
                         <MenuButton title="Downloads" items={[
                             { label: 'Order BOM PDF — detailed', hint: 'Every garment colour on its own row', run: () => downloadOrderBomV2(planningApi, order.id, 'pdf', { summary: false }).catch(err => setError(apiError(err, err.message || 'Failed to make the Order BOM.'))) },
                             { label: 'Order BOM PDF — summary', hint: 'MATCH TO COLOR / BY SIZE / DTM rows', run: () => downloadOrderBomV2(planningApi, order.id, 'pdf', { summary: true }).catch(err => setError(apiError(err, err.message || 'Failed to make the Order BOM.'))) },
@@ -266,7 +287,7 @@ export default function OrderRequirementsPage() {
                 {[...(matTabs.includes('FABRIC') ? [['FABRIC', `Fabric (${data.totals.fabric_items}${data.items.some(i => i.kind === 'FABRIC' && i.shortfall > 0) ? ` · ${data.items.filter(i => i.kind === 'FABRIC' && i.shortfall > 0).length} short` : ''})`]] : []),
                     ...(matTabs.includes('TRIM') ? [['TRIM', `Trims (${data.totals.trim_items}${data.items.some(i => i.kind === 'TRIM' && i.shortfall > 0) ? ` · ${data.items.filter(i => i.kind === 'TRIM' && i.shortfall > 0).length} short` : ''})`]] : []),
                     ['CHANGES', `Changes (${data.changes.length + data.allocation_log.length})`], ...(approved ? [['MILESTONES', 'Milestones']] : [])].map(([k, label]) => (
-                    <button key={k} type="button" onClick={() => setTab(k)}
+                    <button key={k} type="button" onClick={() => { setShow(''); setTab(k); }}
                         className={`px-4 py-2 text-sm font-bold border-b-2 -mb-px ${tab === k ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>{label}</button>
                 ))}
                 {(tab === 'FABRIC' || tab === 'TRIM') && (
@@ -302,7 +323,7 @@ export default function OrderRequirementsPage() {
                         <button type="button" className="ml-auto text-xs font-bold text-slate-500 hover:underline" onClick={() => setDtmNote('')}>Dismiss</button>
                     </div>
                 )}
-                <MaterialRequirements key={tab} order={order} priorityKinds={perms?.plan_kinds || []} onChanged={load} onLink={setLinking} dtm={approved ? dtm : null} onDtmDone={(msg) => { setDtmNote(msg || ''); setLinksTick(t => t + 1); load(); }} canLink={canLink} data={data} kind={tab} approved={approved} showActions={(myKinds.length > 0 || allocKinds.length > 0 || (tab === 'TRIM' && canLink)) && approved} canRaise={canRaise} canAlloc={canAlloc} busy={busy}
+                <MaterialRequirements key={tab} initialPick={show} order={order} priorityKinds={perms?.plan_kinds || []} onChanged={load} onLink={setLinking} dtm={approved ? dtm : null} onDtmDone={(msg) => { setDtmNote(msg || ''); setLinksTick(t => t + 1); load(); }} canLink={canLink} data={data} kind={tab} approved={approved} showActions={(myKinds.length > 0 || allocKinds.length > 0 || (tab === 'TRIM' && canLink)) && approved} canRaise={canRaise} canAlloc={canAlloc} busy={busy}
                     filter={fabFilter} view={fabView}
                     onCell={(item, colour) => setCell({ item, colour })}
                     onAllocateFree={allocateFree}

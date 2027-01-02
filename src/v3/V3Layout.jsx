@@ -17,6 +17,7 @@ import { NAV, keyForPath, visibleNav, trailFor } from './v3Nav';
 import { V3AccessContext } from './V3Access';
 import { useV3Live, usePresence } from './live';
 import TagInbox from './components/TagInbox';
+import DeliveryPopup from './components/DeliveryPopup';
 
 const store = {
     get: (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
@@ -301,6 +302,7 @@ export default function V3Layout() {
                 </div>
                 {/* tagged in an order chat: on every 3.0 office page, only for the person tagged (23 Dec 2026) */}
                 <TagInbox />
+                <DeliveryPopup />
             </div>
         </V3AccessContext.Provider>
     );

@@ -25,12 +25,17 @@ const ROLE_ORDER = ['Shell fabric', 'Contrast fabric', 'Lining fabric', 'Pocketi
 const onPr = (it) => (it.pr_pending || 0) + (it.pr_approved || 0);
 // On a purchase order that arrives after the date cutting needs it.
 const latePo = (it) => (it.incoming_pos || []).some(p => p.late);
+// 2 Jan 2027 (owner: "most of the lines which are on po have already crossed delivery date"): a PO of this order past its date today —
+// not the same as late (due after cutting needs it).
+const overduePos = (it) => (it.incoming_pos || []).filter(p => p.days_overdue > 0);
+const overdueText = (p) => `${p.days_overdue} day${p.days_overdue === 1 ? '' : 's'} overdue`;
 // Summary chips (25 Oct 2026, owner: "9 + 54 = 63 … confusing … ignore minor quantity on other po in summary"): each
 // item counts in ONE chip — covered, or where the largest part of what's missing sits (free stock / to raise / on a
 // requisition without PO / on PO). Smaller parts elsewhere are not counted (still on the row: bar and PO chip).
 // Ties go to the stage furthest behind (to raise, requisition, PO, free stock).
 const BUCKETS = ['COVERED', 'FREE', 'RAISE', 'REQ', 'PO'];
 const mainOf = (it) => {
+    if (it.main) return it.main;   // from the server (2 Jan 2027), the same answer as the Order BOMs list; below: an older server
     if (it.shortfall <= 0) return 'COVERED';
     const po = (it.incoming_pos || []).reduce((n, p) => n + (p.qty || 0), 0);
     const parts = [['RAISE', it.to_raise || 0], ['REQ', Math.max(onPr(it) - po, 0)], ['PO', po], ['FREE', it.from_stock || 0]];
@@ -138,13 +143,13 @@ function PoChip({ p, it }) {
     // (9 Dec 2026) qty is this order's share of the PO line; the line's still-to-come quantity beside it when the PO is bigger
     const shared = p.line_open > p.qty + 0.0005;
     const share = shared ? `${fmtS(p.qty)} of ${fmtS(p.line_open)} ${u}` : `${fmtS(p.qty)} ${u}`;
-    const full = `${p.po_no} · ${fmt(p.qty, u)} ${u} for this order${shared ? ` (of ${fmt(p.line_open, u)} ${u} still to come on the PO)` : ''} · due ${p.due ? dmy(p.due) : '—'}${it.needed_by ? ` · needed by ${dmy(it.needed_by)}` : ''}${p.late ? ' — arrives late' : ''}${draft ? ' · draft — not sent to the supplier' : ''}`;
+    const full = `${p.po_no} · ${fmt(p.qty, u)} ${u} for this order${shared ? ` (of ${fmt(p.line_open, u)} ${u} still to come on the PO)` : ''} · due ${p.due ? dmy(p.due) : '—'}${it.needed_by ? ` · needed by ${dmy(it.needed_by)}` : ''}${p.days_overdue > 0 ? ` — ${overdueText(p)}` : p.late ? ' — arrives late' : ''}${draft ? ' · draft — not sent to the supplier' : ''}`;
     return (
         <>
             <button ref={btn} type="button" onClick={toggle} title={open ? undefined : full}
-                className={`inline-flex items-center gap-1 rounded px-1.5 py-px text-[11px] font-bold whitespace-nowrap border ${draft ? 'border-dashed' : ''} ${!mine ? 'bg-slate-50 text-slate-500 border-slate-200' : p.late ? 'bg-rose-50 text-rose-700 border-rose-300' : 'bg-sky-50 text-sky-800 border-sky-200'}`}>
+                className={`inline-flex items-center gap-1 rounded px-1.5 py-px text-[11px] font-bold whitespace-nowrap border ${draft ? 'border-dashed' : ''} ${!mine ? 'bg-slate-50 text-slate-500 border-slate-200' : p.days_overdue > 0 ? 'bg-rose-600 text-white border-rose-700' : p.late ? 'bg-rose-50 text-rose-700 border-rose-300' : 'bg-sky-50 text-sky-800 border-sky-200'}`}>
                 {p.first && <span className={meFirst ? 'text-amber-500' : 'text-slate-400'} title={`${p.first.order_no} goes first on this PO`}>★</span>}
-                PO {String(p.po_no).split('/').pop()} · {mine ? share : `${fmtS(p.line_open)} ${u} · for other orders`} · {p.due ? dmy(p.due) : '—'}{p.late && <AlertTriangle size={10} />}
+                PO {String(p.po_no).split('/').pop()} · {mine ? share : `${fmtS(p.line_open)} ${u} · for other orders`} · {p.due ? dmy(p.due) : '—'}{p.days_overdue > 0 && ` · ${overdueText(p)}`}{p.late && <AlertTriangle size={10} />}
                 {draft && <span className="rounded bg-amber-100 px-1 text-[9px] font-extrabold uppercase tracking-wide text-amber-800">{p.status === 'PENDING_APPROVAL' ? 'Awaiting approval' : 'Draft'}</span>}
             </button>
             {open && createPortal(
@@ -152,6 +157,8 @@ function PoChip({ p, it }) {
                     className="z-[1000] rounded-lg border border-slate-200 bg-white p-2.5 text-xs text-slate-700 shadow-xl space-y-0.5">
                     <PoLink id={p.po_id} className="font-bold text-indigo-700 hover:underline">{p.po_no}</PoLink>
                     <span className="block">{mine ? `${fmt(p.qty, u)} ${u} for this order` : 'Nothing for this order: other orders need it earlier'} · due {p.due ? dmy(p.due) : '—'}</span>
+                    {p.days_overdue > 0 && <span className="block font-bold text-rose-700">{overdueText(p)} — not delivered yet</span>}
+                    {p.ordered_due && p.ordered_due !== p.due && <span className="block text-slate-500">ordered for {dmy(p.ordered_due)}; this is the supplier's new date</span>}
                     {shared && <span className="block text-slate-500">The PO line has {fmt(p.line_open, u)} {u} still to come{p.line_ordered > p.line_open + 0.0005 ? ` (${fmt(p.line_ordered, u)} ordered)` : ''}; the rest is for other orders or spare.</span>}
                     {it.needed_by && <span className={`block ${p.late ? 'font-bold text-rose-700' : ''}`}>needed by {dmy(it.needed_by)}{p.late ? ' — the PO arrives after it' : ''}</span>}
                     {draft && <span className="block font-semibold text-amber-800">Draft — not sent to the supplier yet</span>}
@@ -444,7 +451,7 @@ function DownloadMenu({ options }) {
     );
 }
 
-export default function MaterialRequirements({ data, kind, approved, showActions, canRaise, canAlloc, filter, view, onCell, onAllocate, onRolls, onAllocateFree, onRaise, onLink, dtm, onDtmDone, canLink, busy, order, priorityKinds, onChanged }) {
+export default function MaterialRequirements({ data, kind, approved, showActions, canRaise, canAlloc, filter, view, onCell, onAllocate, onRolls, onAllocateFree, onRaise, onLink, dtm, onDtmDone, canLink, busy, order, priorityKinds, onChanged, initialPick = '' }) {
     const items = data.items.filter(i => i.kind === kind);
     // "This order first on this PO" (9 Dec 2026): the chip's box opens the dialog; saved → the page reloads.
     const [priority, setPriority] = useState(null);   // { p, it, mode }
@@ -453,12 +460,12 @@ export default function MaterialRequirements({ data, kind, approved, showActions
     const colours = data.colours;
     // Filters (16 Oct 2026): the tab bar's All / Short / Covered, plus a clicked count chip (covered / part / none),
     // a group (trim type, or fabric line + article) and a search on name, code and description.
-    const [coverPick, setCoverPick] = useState('');
+    const [coverPick, setCoverPick] = useState(BUCKETS.includes(initialPick) ? initialPick : '');   // ?show= from the Order BOMs list
     const [groupPick, setGroupPick] = useState('');
     const [q, setQ] = useState('');
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const shown = items.filter(i => (filter === 'short' ? i.shortfall > 0 : filter === 'covered' ? i.shortfall <= 0 : true)
-        && (!coverPick || (coverPick === 'PO_LATE' ? isLateMain(i) : mainOf(i) === coverPick))
+        && (!coverPick || (coverPick === 'PO_LATE' ? isLateMain(i) : coverPick === 'PO_OVERDUE' ? overduePos(i).length > 0 : mainOf(i) === coverPick))
         && (!groupPick || groupOf(i).key === groupPick)
         && (!words.length || words.every(w => `${i.label} ${nameOf(i)} ${i.info?.description || ''} ${i.usage.join(' ')}`.toLowerCase().includes(w))));
     const groupChoices = [...new Map(items.map(i => { const g = groupOf(i); return [g.key, g]; })).values()]
@@ -470,6 +477,7 @@ export default function MaterialRequirements({ data, kind, approved, showActions
     const freeToTake = items.filter(i => i.shortfall > 0 && i.free > 0);
     const toRaise = items.map(withSamples).filter(i => i.to_raise > 0);   // with what planned samples still need
     const late = items.filter(isLateMain);
+    const overdue = items.filter(i => overduePos(i).length > 0);
     // 25 Oct 2026 (owner: the metre / piece totals and "N items on a PO due after needed-by" were "irrelevant data"):
     // the totals added unlike items together (thread metres + fabric metres), so they're gone; what's left is what to
     // act on — items still to raise, and items whose PO arrives too late — as count chips that filter the list.
@@ -519,6 +527,7 @@ export default function MaterialRequirements({ data, kind, approved, showActions
                     {chip('REQ', bucket.REQ, 'bg-sky-50 text-sky-800 border-sky-200', 'on requisition', 'Mostly on a requisition with no purchase order yet — for purchasing')}
                     {chip('PO', bucket.PO, 'bg-sky-100 text-sky-900 border-sky-300', 'on PO', 'Mostly on a purchase order for this order')}
                     {late.length > 0 && chip('PO_LATE', late.length, 'bg-rose-600 text-white border-rose-700', 'of them late', `On PO, due after the date cutting needs it:\n${lateText}`)}
+                    {overdue.length > 0 && chip('PO_OVERDUE', overdue.length, 'bg-white text-rose-700 border-rose-500', 'overdue', `The PO's delivery date has passed and the goods are not in:\n${overdue.map(it => `${nameOf(it)}: ${overduePos(it).map(p => `${p.po_no} due ${dmy(p.due)}, ${overdueText(p)}`).join('; ')}`).join('\n')}`)}
                     <span className="font-normal text-slate-400" title="Each item counts once, where most of what's missing sits; smaller parts show on the item's row">= {items.length}</span>
                 </span>
                 <span className="ml-auto flex items-center gap-3">

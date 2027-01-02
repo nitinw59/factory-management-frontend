@@ -26,7 +26,7 @@ const readGroup = () => { try { return localStorage.getItem(GROUP_KEY) === '1'; 
 
 // What the list knows about a row: due date, lateness, value still to come, the tab it belongs to, the next step.
 function enrich(r, today) {
-    const due = r.delivery_date || r.first_delivery || null;
+    const due = (OPEN.includes(r.status) && r.next_due) || r.delivery_date || r.first_delivery || null;   // open: the earliest line still to come, the supplier's new date first
     const open = OPEN.includes(r.status);
     const late = open && due && due < today ? daysBetween(due, today) : 0;
     const total = r.total || 0, received = r.received_value || 0;   // no values for the stores
