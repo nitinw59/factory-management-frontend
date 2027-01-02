@@ -6,6 +6,7 @@ export const hrApi = {
     lists: () => api.get('/v3/hr/lists'),
     settings: () => api.get('/v3/hr/settings'),
     saveSettings: (data) => api.put('/v3/hr/settings', data),
+    attendanceNow: () => api.get('/v3/hr/attendance-now'),   // HR home: present / on the roll (3 Jan 2027)
     absentees: (date) => api.get('/v3/hr/absentees', { params: { date } }),
     call: (data) => api.post('/v3/hr/calls', data),
     carry: (callId, data) => api.post(`/v3/hr/calls/${callId}/carry`, data),   // { date, skip: true } | { skip: false }

@@ -17,6 +17,16 @@ import { PersonPanel, ExitModal, useHrLists, fmtDate, fmtWhen, HrKpi } from './h
 const TABS = [['', 'Absent'], ['missed', 'Missed punches'], ['fixes', 'Punch fixes'], ['report', 'Report']];
 const LEVEL = { LEFT: ['Treat as left', 'bg-rose-600 text-white'], VISIT: ['Visit', 'bg-amber-500 text-white'], CALL: ['Call', 'bg-slate-200 text-slate-700'] };
 const OUT_BTN = { COMING: 'bg-emerald-600 hover:bg-emerald-700', SICK: 'bg-sky-600 hover:bg-sky-700', LEAVE: 'bg-indigo-600 hover:bg-indigo-700', FAMILY: 'bg-violet-600 hover:bg-violet-700', QUIT: 'bg-rose-600 hover:bg-rose-700', NOT_REACHABLE: 'bg-slate-600 hover:bg-slate-700', WRONG_NUMBER: 'bg-slate-500 hover:bg-slate-600', OTHER: 'bg-slate-400 hover:bg-slate-500' };
+// The day's absentees by reason (owner, 3 Jan 2027: "group by reason"): what still needs HR first, then the reasons known.
+// Every absent person is in exactly one group — today's last call decides; someone an earlier call covers is "carried".
+const NO_REASON = ['NOT_REACHABLE', 'WRONG_NUMBER'];
+const GROUPS = [
+    ['NOT_CALLED', 'Not called yet', 'call them today'], ['LEFT_NOT_CALLED', 'Not called — past the limit', 'treat as left, record the exit'],
+    ['NOT_REACHABLE', null, 'no reason yet, try again'], ['WRONG_NUMBER', null, 'no reason yet, find the right number'],
+    ['QUIT', null, 'record the exit'], ['OTHER'], ['FAMILY'], ['LEAVE'], ['SICK'], ['COMING'],
+];
+const groupOf = (a) => (a.carried ? 'CARRIED' : a.called_today ? a.last_call.outcome : a.level === 'LEFT' ? 'LEFT_NOT_CALLED' : 'NOT_CALLED');
+const reasonKnown = (a) => !['NOT_CALLED', 'LEFT_NOT_CALLED', ...NO_REASON].includes(groupOf(a));
 const DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 export default function AbsenteesPage() {
@@ -60,6 +70,7 @@ function Absent({ data, lists, reload, onFlash, onPerson }) {
     const [calling, setCalling] = useState(null);   // { person, outcome }
     const [exiting, setExiting] = useState(null);
     const [showCarried, setShowCarried] = useState(false);
+    const [open, setOpen] = useState({});   // group → opened / folded by hand
     const [error, setError] = useState('');
     const carry = async (a, skip) => {
         setError('');
@@ -74,6 +85,10 @@ function Absent({ data, lists, reload, onFlash, onPerson }) {
     const carriedBy = [...carried.reduce((m, a) => m.set(a.carried.label, (m.get(a.carried.label) || 0) + 1), new Map())].sort((a, b) => b[1] - a[1]);
     const dueToday = carried.filter(a => a.carried.expected_back === data.date).length;   // the day they said they would be back, and still no punch
     const nextBack = carried.find(a => a.carried.expected_back > data.date)?.carried.expected_back;
+    const groups = GROUPS.map(([k, label, todo]) => ({ k, label: label || lists?.call_outcomes?.[k] || k, todo, people: list.filter(a => groupOf(a) === k) })).filter(g => g.people.length);
+    const isOpen = (k) => open[k] ?? (['NOT_CALLED', 'LEFT_NOT_CALLED'].includes(k) || Boolean(filter));   // the people nobody called are open (owner, 3 Jan 2027), the rest folded; a clicked box opens what it shows
+    const known = data.list.filter(reasonKnown).length;
+    const noReason = data.list.filter(a => NO_REASON.includes(groupOf(a))).length;
     const card = (a) => (
         <div key={a.id} className={`bg-white border rounded-xl p-3 ${a.level === 'LEFT' ? 'border-rose-200' : a.level === 'VISIT' ? 'border-amber-200' : 'border-slate-200'}`}>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -111,7 +126,7 @@ function Absent({ data, lists, reload, onFlash, onPerson }) {
         <div className="grid grid-cols-2 lg:grid-cols-6 gap-2 mb-3">
             <HrKpi i={0} label="On the roll" value={t.on_roll} sub={`${t.present} present`} tip={<>Everyone Active in the HR software's employee import, with no exit recorded in 3.0, who had joined by this day{data.may_hr ? '' : ' — on your lines'}.<br /><b>Present:</b> punched in this day, or a "worked, not punched" fix has been asked for.</>} />
             <HrKpi i={1} label="Attendance" value={t.attendance_pct == null ? '—' : `${t.attendance_pct}%`} sub={feed.punched ? `latest punch-in ${feed.latest_in || '—'}` : 'no punches yet'} tip={<>Present ÷ on the roll.<br /><b>Latest punch-in:</b> the latest punch time received for this day — it shows how fresh the attendance import from the HR software is. Before the import comes in, everyone shows absent.</>} />
-            <HrKpi i={2} label="Absent" value={t.absent} sub={`${t.called} called${t.carried ? ` · ${t.carried} carried` : ''}`} tip={<>On the roll with no punch this day (weekly off and holidays are never absent days).<br /><b>Called:</b> a call outcome has been recorded for this day.<br /><b>Carried:</b> no call today, but an earlier call's expected-back date has not come yet — that call counts for today (it can be skipped on the person's card).</>} />
+            <HrKpi i={2} label="Absent" value={t.absent} sub={`${known} reason known · ${t.absent - known} not`} tip={<>On the roll with no punch this day (weekly off and holidays are never absent days).<br /><b>Reason known:</b> {known} — a call this day gave a reason, or an earlier call still covers them.<br /><b>Not known:</b> {t.absent - known} — {noReason} called but not reached, {t.absent - known - noReason} not called.<br /><b>Calls:</b> {t.called} called, {t.carried} carried.<br /><b>Called:</b> a call outcome has been recorded for this day.<br /><b>Carried:</b> no call today, but an earlier call's expected-back date has not come yet — that call counts for today (it can be skipped on the person's card).</>} />
             <HrKpi i={3} label="Not called yet" value={t.not_called} sub="call them today" tip={<>Absent, no call recorded for this day yet, no earlier call carrying to today, and not "treat as left". Call every absent person the same day — click to show only them.</>} warn={t.not_called > 0} onClick={() => setFilter(filter === 'NOT_CALLED' ? '' : 'NOT_CALLED')} on={filter === 'NOT_CALLED'} />
             <HrKpi i={4} label="Visit" value={t.visit} tip={<>Absent {data.settings.visit_after_days} or more working days in a row (since their last punch; weekly off and holidays skipped) and no call covering it (an expected-back date still to come). A supervisor visits or calls the family. Click to show only them.</>} sub={`absent ${data.settings.visit_after_days}+ working days`} warn={t.visit > 0} onClick={() => setFilter(filter === 'VISIT' ? '' : 'VISIT')} on={filter === 'VISIT'} />
             <HrKpi i={5} label="Treat as left" value={t.left} tip={<>Absent {data.settings.left_after_days} or more working days and not covered by a call — or they said they have quit. HR records the exit with the reason (button on the card); they then drop off the roll. Click to show only them.</>} sub={`${data.settings.left_after_days}+ days, or has quit`} bad={t.left > 0} onClick={() => setFilter(filter === 'LEFT' ? '' : 'LEFT')} on={filter === 'LEFT'} />
@@ -119,6 +134,17 @@ function Absent({ data, lists, reload, onFlash, onPerson }) {
         <ErrorBox text={error} />
         {data.by_line.length > 1 && <div className="flex flex-wrap gap-1.5 mb-3">{[{ line: '', n: data.list.length }, ...data.by_line].map(x => <button key={x.line || 'all'} type="button" onClick={() => setLine(x.line)} className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${line === x.line ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white border-slate-200 text-slate-600'}`}>{x.line || 'All lines'} · {x.n}</button>)}</div>}
         <div className="space-y-2">
+            {groups.map(g => (
+                <div key={g.k} className={`rounded-xl border ${g.todo ? 'border-amber-200 bg-amber-50 text-amber-950' : 'border-slate-200 bg-slate-50 text-slate-800'}`}>
+                    <button type="button" onClick={() => setOpen(o => ({ ...o, [g.k]: !isOpen(g.k) }))} aria-expanded={isOpen(g.k)} className="w-full px-3 py-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-left text-sm">
+                        {isOpen(g.k) ? <ChevronDown size={18} className="shrink-0" /> : <ChevronRight size={18} className="shrink-0" />}
+                        <b className="text-base">{g.people.length} {g.label}</b>
+                        {g.todo && <span>{g.todo}</span>}
+                        <span className="ml-auto text-xs font-bold">{isOpen(g.k) ? 'Hide' : 'Show'}</span>
+                    </button>
+                    {isOpen(g.k) && <div className="px-2 pb-2 space-y-2">{g.people.map(card)}</div>}
+                </div>
+            ))}
             {carried.length > 0 && (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900">
                     <button type="button" onClick={() => setShowCarried(x => !x)} aria-expanded={showCarried} className="w-full px-3 py-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-left text-sm">
@@ -132,7 +158,6 @@ function Absent({ data, lists, reload, onFlash, onPerson }) {
                     {showCarried && <div className="px-2 pb-2 space-y-2">{carried.map(card)}</div>}
                 </div>
             )}
-            {list.filter(a => !a.carried).map(card)}
             {!list.length && <div className="bg-white border border-slate-200 rounded-xl px-4 py-8 text-center text-slate-500">{data.list.length ? 'Nobody here.' : 'Nobody absent.'}</div>}
         </div>
         {calling && <CallModal {...calling} date={data.date} lists={lists} onClose={() => setCalling(null)} onDone={(m) => { setCalling(null); onFlash(m); reload(); }} />}

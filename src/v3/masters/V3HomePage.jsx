@@ -13,6 +13,7 @@ import { trackerApi } from '../api/trackerApi';
 import { fmtDate } from '../salesOrders/SalesOrderStatusBadge';
 import { Dot } from '../tracker/trackerShared';
 import StoreHome from './StoreHome';
+import HrHome from '../hr/HrHome';
 
 // 26 Nov 2026: the trim store and the fabric store get their own layout (StoreHome.jsx — counters first, one orders
 // table, stock to allocate). Every other role keeps the page below as it was.
@@ -108,7 +109,13 @@ function OrderMaterialBanner({ m, changed }) {
     );
 }
 
+// HR's home is the attendance and nothing else (owner, 3 Jan 2027).
 export default function V3HomePage() {
+    const { me } = useV3Access();
+    return me.role === 'hr_manager' ? <HrHome /> : <MyWork />;
+}
+
+function MyWork() {
     const { me } = useV3Access();
     const [work, setWork] = useState(null);
     const [orders, setOrders] = useState(null);
