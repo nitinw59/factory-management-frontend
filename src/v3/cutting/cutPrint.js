@@ -33,6 +33,7 @@ const ratioLine = (b, sep = ' / ') => b.ratios.map(r => `${r.size}-${r.ratio}`).
 const cakeLine = (b) => (b.numbering_mode === 'MODE_2' && b.cake_numbering
     ? b.ratios.filter(r => r.ratio > 1).map(r => Array.from({ length: Math.min(r.ratio, 26) }, (_, i) => `${r.size}${String.fromCharCode(65 + i)}`).join(' / ')).join(', ') : '');
 const ORDER_MODE = { COLOUR: 'Order numbers, restart for each colour', ORDER: 'Order numbers, run across colours' };   // 1 Jan 2027, migration 141
+const dmyhm = (v) => `${dmy(v)} ${new Date(v).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
 const n4 = (n) => String(n).padStart(4, '0');
 const modeText = (b, short = false) => {
     if (b.order_numbering) return `${ORDER_MODE[b.order_numbering.mode]}${b.order_numbering.given ? '' : short ? ' (at finalise)' : ' - given when the batch is finalised'}`;
@@ -365,10 +366,16 @@ export function exportCutSheet(b, company = null, assets = {}) {
 // ── Numbering sheet (1 Jan 2027, piece numbers through the whole order) ──────────────────────────────
 // A4 portrait, for the cutter who numbers the pieces after finalise: stack by stack (size, cake), roll by roll, from–to, and where
 // the numbering machine has to be set: a run that carries on from the row above needs no setting.
-export function exportNumberingSheet(b, company = null, assets = {}) {
+// Before finalise (2 Jan 2027, owner) the same sheet is TENTATIVE — the numbers finalising now would give, said on every page; once
+// the batch is finalised it is the FINAL one.
+export function exportNumberingSheet(batch, company = null, assets = {}) {
+    const tent = batch.order_numbering?.given ? null : batch.order_numbering?.tentative;
+    if (!batch.order_numbering?.given && !tent?.ready) return;
+    const b = tent ? { ...batch, roll_numbers: tent.roll_numbers, bundle_ranges: [] } : batch;
+    const blocks = tent ? tent.blocks : b.order_numbering.blocks;
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
     const W = doc.internal.pageSize.width; const H = doc.internal.pageSize.height; const M = 10; const CW = W - 2 * M;
-    let y = letterhead(doc, { company, assets, title: 'NUMBERING SHEET', x0: M, width: CW, batch: b });
+    let y = letterhead(doc, { company, assets, title: tent ? 'NUMBERING SHEET - TENTATIVE' : 'NUMBERING SHEET - FINAL', x0: M, width: CW, batch: b });
     // Parts numbered alike share a table: FRONT, BACK, BELT cut from the shell rolls; POCKET from its own roll apart.
     const byPart = new Map();
     for (const n of b.roll_numbers || []) { if (!byPart.has(n.part_name)) byPart.set(n.part_name, []); byPart.get(n.part_name).push(n); }
@@ -380,8 +387,8 @@ export function exportNumberingSheet(b, company = null, assets = {}) {
     }
     autoTable(doc, {
         ...GRID, startY: y, margin: { left: M, right: M },
-        body: [['Order', b.line.order_no, 'Style', `${b.line.style_code} ${b.line.style_name || ''}`], ['Batch', b.batch_code, 'Numbering', modeText(b)],
-            ['Finalised', dmy(b.finalized_at), 'Numbers', b.order_numbering.blocks.map(x => `${x.colour ? `${x.colour} ` : ''}${n4(x.from)}-${n4(x.to)}`).join(', ')]],
+        body: [['Order', b.line.order_no, 'Style', `${b.line.style_code} ${b.line.style_name || ''}`], ['Batch', b.batch_code, 'Numbering', tent ? ORDER_MODE[b.order_numbering.mode] : modeText(b)],
+            [tent ? 'Worked out' : 'Finalised', tent ? `${dmyhm(tent.at)} - not finalised` : dmy(b.finalized_at), 'Numbers', blocks.map(x => `${x.colour ? `${x.colour} ` : ''}${n4(x.from)}-${n4(x.to)}`).join(', ')]],
         styles: { ...GRID.styles, fontSize: 8, cellPadding: 1.3 }, columnStyles: { 0: { fontStyle: 'bold', cellWidth: 20 }, 1: { cellWidth: 62 }, 2: { fontStyle: 'bold', cellWidth: 22 } },
     });
     y = doc.lastAutoTable.finalY + 5;
@@ -405,7 +412,7 @@ export function exportNumberingSheet(b, company = null, assets = {}) {
         body.push(['TOTAL', '', '', '', '', '', body.reduce((a, r) => a + r[6], 0), `${bundles}${t.parts.length > 1 ? ' per part' : ''}`, `${sets} setting(s)`]);
         if (y > H - 50) { doc.addPage(); y = 14; }
         autoTable(doc, {
-            ...GRID, startY: y, margin: { left: M, right: M, top: 14 },
+            ...GRID, startY: y, margin: { left: M, right: M, top: 14, bottom: 15 }, rowPageBreak: 'avoid',
             head: [[{ content: `${t.parts.join(', ')}${t.parts.length > 1 ? ' - the same number on every part' : ''}`, colSpan: 9, styles: { halign: 'left', fontSize: 9 } }], ['Size', 'Roll no.', 'Store tag', 'Colour', 'From', 'To', 'Garments', 'Bundles', 'Machine']],
             body, styles: { ...GRID.styles, fontSize: 9, cellPadding: 1.4, halign: 'center', valign: 'middle' },
             columnStyles: { 0: { fontStyle: 'bold', cellWidth: 16 }, 3: { halign: 'left', cellWidth: 30 }, 4: { fontStyle: 'bold', fontSize: 12 }, 5: { fontStyle: 'bold', fontSize: 12 }, 7: { cellWidth: 34 } },
@@ -418,8 +425,18 @@ export function exportNumberingSheet(b, company = null, assets = {}) {
         });
         y = doc.lastAutoTable.finalY + 6;
     }
+    if (tent) {
+        for (let p = 1; p <= doc.getNumberOfPages(); p += 1) {
+            doc.setPage(p); doc.setFont('helvetica', 'bold');
+            doc.setFontSize(9); doc.setTextColor(190, 18, 60);
+            doc.text('TENTATIVE - DO NOT MARK FABRIC. Numbers can change until the batch is finalised.', M, H - 9);
+            doc.saveGraphicsState(); doc.setGState(new doc.GState({ opacity: 0.1 }));
+            doc.setFontSize(84); doc.text('TENTATIVE', W / 2 + 12, H / 2 + 50, { align: 'center', angle: 50 });
+            doc.restoreGraphicsState(); doc.setTextColor(0);
+        }
+    }
     stampBatch(doc, b, { W, H, M });
-    doc.save(`NumberingSheet-${b.batch_code.replace(/[^\w-]+/g, '-')}.pdf`);
+    doc.save(`NumberingSheet-${tent ? 'TENTATIVE-' : ''}${b.batch_code.replace(/[^\w-]+/g, '-')}.pdf`);
 }
 
 // ── Pocketing lay slip (14 Dec 2026) ─────────────────────────────────

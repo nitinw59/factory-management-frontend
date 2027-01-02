@@ -263,6 +263,21 @@ export default function CutBatchPage() {
     };
     // Company letterhead (name + logo) on the cutting documents.
     const printDoc = async (fn) => { const lh = await loadLetterhead(); fn(b, lh.company, { logo: lh.logo }); };
+    const numberingSheet = async () => {
+        setBusy(true); setError('');
+        try {
+            const [{ data }, lh] = await Promise.all([cuttingApi.batch(id), loadLetterhead()]);
+            setB(data);
+            if (data.order_numbering?.given || data.order_numbering?.tentative?.ready) exportNumberingSheet(data, lh.company, { logo: lh.logo });
+            else setError(`The batch has changed — no numbering sheet now${data.order_numbering?.tentative?.why ? `: ${data.order_numbering.tentative.why}` : ''}.`);
+        } catch (err) { setError(apiError(err, 'Could not make the numbering sheet.')); } finally { setBusy(false); }
+    };
+    // Before finalise the pieces table shows the tentative numbers; until every roll is cut, none.
+    const tentative = !b.order_numbering?.given && b.order_numbering?.tentative?.ready ? b.order_numbering.tentative : null;
+    const pieceRows = !tentative ? b.piece_summary : b.piece_summary.map(p => {
+        const list = tentative.roll_numbers.filter(n => n.part_name === p.part_name && n.size === p.size && b.rolls.find(r => r.roll_sequence === n.roll_sequence)?.colour === p.colour);
+        return { ...p, first_no: Math.min(...list.map(n => n.first_no)), last_no: Math.max(...list.map(n => n.last_no)) };
+    });
     // Roll order (24 Oct 2026). Roll nos are handed out again top to bottom; a cut roll whose number or place changes
     // gets its pieces renumbered, so that asks for a reason first.
     const canOrder = perms.manage && open && b.rolls.length > 1;
@@ -300,7 +315,7 @@ export default function CutBatchPage() {
                 {perms.priority && b.status !== 'CANCELLED' && <button type="button" className="text-xs font-semibold text-indigo-700 hover:underline" onClick={() => { setFormError(''); setPrio({ priority: String(b.priority), note: b.priority_note || '' }); }}>Set priority</button>}
                 {b.priority_note && <span className="text-xs text-slate-500">— {b.priority_note}</span>}
             </div>
-            <p className="text-sm text-slate-500 mb-1">{b.line.customer_name} · {b.line.style_code} {b.line.style_name} · {b.order_numbering ? <>numbering: <b className="text-slate-700">{NUMBERING[b.order_numbering.mode].label.toLowerCase()}</b>{b.order_numbering.given ? ` (${blocksLabel(b.order_numbering.blocks)})` : ' — numbers are given at finalise'}{b.status !== 'CANCELLED' && <> <ChangeNumbering orderId={b.order_id} onChanged={load} /></>}</> : b.numbering_mode === 'MODE_2' ? `numbering continuous across rolls (mode 2)${b.cake_numbering && cakeText(b.ratios.map(r => ({ name: r.size, ratio: r.ratio }))) ? `, each cake separately (${cakeText(b.ratios.map(r => ({ name: r.size, ratio: r.ratio })))})` : ''}` : 'numbering per roll, running on through the sizes (mode 1)'} · layer {layerLabel(b.layer_length_in)} · ratio {b.ratios.map(r => `${r.size}:${r.ratio}`).join('  ')} ({b.ratio_sum}/lay)</p>
+            <p className="text-sm text-slate-500 mb-1">{b.line.customer_name} · {b.line.style_code} {b.line.style_name} · {b.order_numbering ? <>numbering: <b className="text-slate-700">{NUMBERING[b.order_numbering.mode].label.toLowerCase()}</b>{b.order_numbering.given ? ` (${blocksLabel(b.order_numbering.blocks)})` : tentative ? <> — <b className="text-amber-800">tentative {blocksLabel(tentative.blocks)}</b>, can change until finalised</> : ' — numbers are given at finalise'}{b.status !== 'CANCELLED' && <> <ChangeNumbering orderId={b.order_id} onChanged={load} /></>}</> : b.numbering_mode === 'MODE_2' ? `numbering continuous across rolls (mode 2)${b.cake_numbering && cakeText(b.ratios.map(r => ({ name: r.size, ratio: r.ratio }))) ? `, each cake separately (${cakeText(b.ratios.map(r => ({ name: r.size, ratio: r.ratio })))})` : ''}` : 'numbering per roll, running on through the sizes (mode 1)'} · layer {layerLabel(b.layer_length_in)} · ratio {b.ratios.map(r => `${r.size}:${r.ratio}`).join('  ')} ({b.ratio_sum}/lay)</p>
             {b.gate_override && <p className="text-sm text-rose-700 mb-1">Created under a release for cutting (order not fully allocated).</p>}
             {b.fabric_warnings?.length > 0 && (
                 <div className="my-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -326,7 +341,9 @@ export default function CutBatchPage() {
                 <span className="ml-auto flex gap-2">
                     {/* Lay sheet (A5, 2.0's): for the cutting table — blank boxes before cutting, filled after */}
                     <SecondaryButton onClick={() => printDoc(exportLaySheet)}><FileDown size={14} /> Lay sheet</SecondaryButton>
-                    {b.order_numbering?.given && <SecondaryButton onClick={() => printDoc(exportNumberingSheet)}><FileDown size={14} /> Numbering sheet</SecondaryButton>}
+                    {/* Tentative until the batch is finalised, then the final one (2 Jan 2027). Read again at the click: a page left open may be old. */}
+                    {(b.order_numbering?.given || b.order_numbering?.tentative) && <SecondaryButton disabled={busy || (!b.order_numbering.given && !b.order_numbering.tentative.ready)} onClick={numberingSheet}>
+                        <FileDown size={14} /> {b.order_numbering.given ? 'Numbering sheet (final)' : `Tentative numbering sheet${b.order_numbering.tentative.ready ? '' : ` — ${b.order_numbering.tentative.why}`}`}</SecondaryButton>}
                     {b.rolls.some(r => r.lays) && <SecondaryButton onClick={() => printDoc(exportCutSheet)}><FileDown size={14} /> Cut sheet</SecondaryButton>}
                     {b.status === 'CUT' && <SecondaryButton onClick={() => setBundleLabels(true)}><Barcode size={14} /> Bundle labels</SecondaryButton>}
                     {b.rolls.some(r => r.end_bits?.length) && <SecondaryButton onClick={() => setEndBitLabels(true)}><Barcode size={14} /> End bit labels</SecondaryButton>}
@@ -423,8 +440,8 @@ export default function CutBatchPage() {
             <Section tone="emerald" title={`Order ${b.line.order_no} line ${b.line.line_no} — all batches`} subtitle="Garments cut / planned · tap a colour for the breakdown">
                 <OrderGrid grid={b.grid} mine={batchGarments(b)} tone="emerald" bare />
             </Section>
-            <Section tone="amber" title={`#${b.floor_no} — pieces cut on this batch`} subtitle={b.batch_code}>
-                <BatchPieces rows={b.piece_summary} sizeOrder={b.grid.sizes.map(s => s.name)} showNumbers={!b.order_numbering || b.order_numbering.given} />
+            <Section tone="amber" title={`#${b.floor_no} — pieces cut on this batch`} subtitle={tentative ? `${b.batch_code} · piece numbers are tentative until the batch is finalised` : b.batch_code}>
+                <BatchPieces rows={pieceRows} sizeOrder={b.grid.sizes.map(s => s.name)} showNumbers={!b.order_numbering || b.order_numbering.given || Boolean(tentative)} />
             </Section>
             <Section tone="slate" title="History">
             <div className="px-4 py-3">
