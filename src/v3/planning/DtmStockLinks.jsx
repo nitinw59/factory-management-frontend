@@ -23,9 +23,13 @@ const colourText = (l) => (l.colours?.length ? l.colours.join(', ') : '');
 // sent for approval or approved zipper"): what approving does, said before it is done — the garment colours, that the match stays
 // for repeat orders of this fabric, and the other colours of the order that already get the same item (SO 0011: light grey linked
 // to YKK CNC 156, the navy zipper).
+// What approving allocates: the quantity asked, at most what is free now. A shortage doesn't stop the approval (2 Jan 2027, owner):
+// the rest stays on the order to buy under the item's code.
+const takes = (l) => (l.source_free == null ? l.qty : Math.min(l.qty, l.source_free));
+const isShort = (l) => l.status === 'PENDING' && l.qty > 0 && takes(l) < l.qty;
 const approveText = (l) => [
     `Approve? You have checked the shade against the fabric${l.dtm_reference ? ` (${l.dtm_reference})` : ''}.`,
-    `${l.source_label} becomes the ${l.quality} for ${colourText(l) || 'this need'} garments on ${l.order_no}${l.qty > 0 ? `, and ${fmt(l.qty, l.uom)} ${l.uom} is allocated` : ` — nothing is allocated (no stock); the whole need is bought under this code`}.`,
+    `${l.source_label} becomes the ${l.quality} for ${colourText(l) || 'this need'} garments on ${l.order_no}${isShort(l) ? `. Only ${fmt(takes(l), l.uom)} ${l.uom} is free: that is allocated, the other ${fmt(l.qty - takes(l), l.uom)} ${l.uom} is to buy` : l.qty > 0 ? `, and ${fmt(l.qty, l.uom)} ${l.uom} is allocated` : ` — nothing is allocated (no stock); the whole need is bought under this code`}.`,
     'The match stays for repeat orders of the same fabric.',
     l.also_used_for?.length ? `CAREFUL: ${l.source_label} is already the item for ${l.also_used_for.join(', ')} on this order. After approving, these colours share the same item.` : '',
 ].filter(Boolean).join('\n\n');
@@ -132,7 +136,7 @@ export function DtmLinksPanel({ orderId, tick, onChanged, onLinks }) {
                     <p className="px-4 pt-1 pb-1 text-sm font-bold text-slate-700">In-house links</p>
                     <table className="w-full text-sm min-w-[860px]">
                         <thead className="text-left text-xs font-bold text-slate-500 uppercase tracking-wider bg-slate-50">
-                            <tr><th className={th}>Need</th><th className={th}>Garment colour</th><th className={th}>Stock item</th><th className={`${th} text-right`}>To allocate</th><th className={th}>Status</th><th className={th}>By</th><th className={`${th} w-44`} /></tr>
+                            <tr><th className={th}>Need</th><th className={th}>Garment colour</th><th className={th}>Stock item</th><th className={`${th} text-right`}>Asked to allocate</th><th className={th}>Status</th><th className={th}>By</th><th className={`${th} w-44`} /></tr>
                         </thead>
                         <tbody>
                             {d.links.map(l => (
@@ -140,8 +144,8 @@ export function DtmLinksPanel({ orderId, tick, onChanged, onLinks }) {
                                     <td className={th}><span className="font-semibold text-slate-800">{l.quality}</span>{l.dtm_reference && <span className="block text-xs text-slate-500">{l.dtm_reference}</span>}</td>
                                     <td className={th}>{colourText(l) || '—'}</td>
                                     <td className={th}>{l.source_label}{l.note && <span className="block text-xs text-slate-500">{l.note}</span>}{l.also_used_for?.length > 0 && <span className="block text-xs font-bold text-amber-800">Already the item for {l.also_used_for.join(', ')} on this order</span>}</td>
-                                    <td className={`${th} text-right tabular-nums whitespace-nowrap`}>{l.qty > 0 ? `${fmt(l.qty, l.uom)} ${l.uom}` : <span className="text-xs font-bold text-amber-800">Match only — buy all</span>}</td>
-                                    <td className={th}><span className={`text-[11px] font-black px-2 py-0.5 rounded border ${STATUS[l.status][1]}`}>{STATUS[l.status][0]}</span>{l.decision_reason && <span className="block text-xs text-rose-700 mt-0.5">{l.decision_reason}</span>}</td>
+                                    <td className={`${th} text-right tabular-nums whitespace-nowrap`}>{l.qty > 0 ? `${fmt(l.qty, l.uom)} ${l.uom}` : <span className="text-xs font-bold text-amber-800">Match only — buy all</span>}{isShort(l) && <span className="block text-xs font-bold text-amber-800">{fmt(takes(l), l.uom)} free — {fmt(l.qty - takes(l), l.uom)} to buy</span>}</td>
+                                    <td className={th}><span className={`text-[11px] font-black px-2 py-0.5 rounded border ${STATUS[l.status][1]}`}>{STATUS[l.status][0]}</span>{l.decision_reason && <span className={`block text-xs mt-0.5 ${l.status === 'APPROVED' ? 'text-amber-800' : 'text-rose-700'}`}>{l.decision_reason}</span>}</td>
                                     <td className={`${th} text-xs text-slate-600`}>{l.requested_by_name || '—'}{l.requested_at && <span className="block text-slate-400">{when(l.requested_at)}</span>}{l.decided_by_name && <span className="block">{l.status === 'CANCELLED' ? 'cancelled by' : 'decided by'} {l.decided_by_name}</span>}</td>
                                     <td className={`${th} text-right whitespace-nowrap`}>
                                         {l.status === 'PENDING' && d.can_decide && <>
@@ -360,6 +364,7 @@ export function DtmLinkModal({ orderId, item, onClose, onDone }) {
 export function DtmLinkReview({ id, onClose, onDone }) {
     const [l, setL] = useState(null);
     const [reason, setReason] = useState(null);   // null: not rejecting
+    const [done, setDone] = useState(null);   // approved with less than asked: say what is left to buy before closing
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     useEffect(() => { planningApi.dtmLink(id).then(r => setL(r.data)).catch(err => setError(apiError(err, 'Failed to load the request.'))); }, [id]);
@@ -367,6 +372,21 @@ export function DtmLinkReview({ id, onClose, onDone }) {
         setBusy(true); setError('');
         try { await fn(); onDone(); } catch (err) { setError(apiError(err, 'Failed.')); setBusy(false); }
     };
+    const approve = async () => {
+        setBusy(true); setError('');
+        try { const { data } = await planningApi.approveDtmLink(l.id); if (data.short) { setDone(data); setBusy(false); } else onDone(); } catch (err) { setError(apiError(err, 'Failed.')); setBusy(false); }
+    };
+    const give = l ? takes(l) : 0;
+    const buy = l ? Math.max(0, (l.required ?? l.qty) - give) : 0;
+    if (done) return (
+        <Modal title="Approved" onClose={onDone}>
+            <div className="space-y-3 w-[min(560px,92vw)]">
+                <p className="text-sm text-slate-700">{done.source_label} is now the {done.quality} for {l.colours.join(', ') || 'this need'} on {done.order_no}. <b>{fmt(done.allocated, done.uom)} {done.uom} allocated.</b></p>
+                <p className="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2"><b>{fmt(Math.max(0, (l.required ?? done.qty) - done.allocated), done.uom)} {done.uom} still to buy.</b> The store raises the requisition for it from <Link to={`/v3/planning/orders/${done.order_id}?tab=TRIM`} className="font-semibold text-indigo-700 hover:underline">the order's BOM</Link> or the buy list.</p>
+                <div className="flex justify-end"><PrimaryButton onClick={onDone}>Close</PrimaryButton></div>
+            </div>
+        </Modal>
+    );
     const row = (k, v) => <tr className="border-t border-slate-100 first:border-t-0"><td className="py-1.5 pr-4 text-slate-500 whitespace-nowrap align-top">{k}</td><td className="py-1.5 font-semibold text-slate-800">{v}</td></tr>;
     return (
         <Modal title="DTM from in-house stock" onClose={onClose}>
@@ -380,18 +400,19 @@ export function DtmLinkReview({ id, onClose, onDone }) {
                         {row('Match to fabric', l.dtm_reference || '—')}
                         {row('Stock item', l.source_label)}
                         {row('Needed', `${fmt(l.required, l.uom)} ${l.uom}`)}
-                        {row('To allocate', l.qty > 0 ? `${fmt(l.qty, l.uom)} ${l.uom}` : 'Nothing — match only, the whole need is bought under this code')}
+                        {row('Asked to allocate', l.qty > 0 ? `${fmt(l.qty, l.uom)} ${l.uom}` : 'Nothing — match only, the whole need is bought under this code')}
                         {row('Free stock of this item', `${fmt(l.source_free, l.uom)} ${l.uom}`)}
                         {row('Asked by', l.requested_by_name || '—')}
                         {l.note && row('Note', l.note)}
                     </tbody></table>
                     {l.status !== 'PENDING' ? <p className="text-sm font-bold text-slate-600">This request is already {l.status.toLowerCase()}.</p> : !l.can_decide ? <p className="text-sm text-slate-600">Waiting for the merchandiser or factory admin.</p> : reason === null ? (
                         <>
-                            <p className="text-sm text-slate-600">Check the shade against the fabric first. Approving makes {l.source_label} the item for this fabric, on repeat orders too{l.qty > 0 ? ', and allocates the quantity to this order. Any balance is bought under the same code.' : '. Nothing is allocated: the need, and any requisition already raised for it, move to this code to be bought.'}</p>
+                            {isShort(l) && <p className="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2"><b>{give > 0 ? `${fmt(give, l.uom)} ${l.uom} allocated now, ${fmt(buy, l.uom)} ${l.uom} to buy.` : `Nothing is free now: all ${fmt(buy, l.uom)} ${l.uom} to buy.`}</b> The shortage doesn't stop the approval; the store raises the requisition for the rest.</p>}
+                            <p className="text-sm text-slate-600">Check the shade against the fabric first. Approving makes {l.source_label} the item for this fabric, on repeat orders too{l.qty > 0 ? `, and allocates ${isShort(l) ? 'what is free' : 'the quantity'} to this order. Any balance is bought under the same code.` : '. Nothing is allocated: the need, and any requisition already raised for it, move to this code to be bought.'}</p>
                             <div className="flex justify-end gap-2">
                                 <SecondaryButton onClick={onClose}>Close</SecondaryButton>
                                 <SecondaryButton disabled={busy} onClick={() => setReason('')}>Reject</SecondaryButton>
-                                <PrimaryButton busy={busy} disabled={busy} onClick={() => act(() => planningApi.approveDtmLink(l.id))}>Approve</PrimaryButton>
+                                <PrimaryButton busy={busy} disabled={busy} onClick={approve}>Approve</PrimaryButton>
                             </div>
                         </>
                     ) : (
